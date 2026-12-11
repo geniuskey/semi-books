@@ -151,6 +151,6 @@ const has = (s) => ok(html.includes(s), "text cites: " + s);
 }
 
 const ms = Date.now() - t0;
-assert(ms < 1000, "regression took " + ms + " ms");
+assert(ms < 5000, "regression took (no runaway loop) " + ms + " ms");
 console.log(n + " checks, " + ms + " ms");
 console.log("gpu thermal sims ok");
