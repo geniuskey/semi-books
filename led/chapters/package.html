@@ -1,0 +1,1378 @@
+<!doctype html>
+<!-- Copyright (c) 2026 geniuskey and LEDBook contributors.
+     Executable code: MIT (see ../LICENSE-MIT).
+     Text, illustrations, questions and explanations: CC-BY-4.0 (see ../LICENSE.md). -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>패키지·광학·열 · LEDBook</title>
+<meta name="description" content="LED 칩을 감싸는 패키지가 열과 빛을 어떻게 다루는가. 포탄형·PLCC·세라믹·COB·CSP 비교, 다이 접합과 플립칩, 층별 열저항과 열 퍼짐 저항으로 짠 열 회로, LX-Lamp 전기–열 반복 계산(T_j 85 °C, 1,700 lm), 카우어 사다리 과도 응답과 구조 함수, 봉지재 돔과 반사재, TIR 렌즈·반사경 배광, LX-W 3D 분해 모델을 시뮬레이터로 계산한다.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="stylesheet" href="../css/style.css">
+<script src="../js/common.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+.pk-steps { font: 12.5px/1.5 var(--mono, ui-monospace, monospace); color: var(--text-dim); margin-top: 6px; word-break: break-all; }
+.pk-steps b { color: var(--text); }
+.pk-pick { font-size: 13.5px; line-height: 1.55; }
+.pk-pick b { color: var(--text); }
+.pk-ray { fill: none; stroke-width: 1.8; }
+</style>
+<link rel="stylesheet" href="../../shared/css/book-ui.css">
+<script defer src="../../shared/js/book-ui.js"></script>
+<script defer src="../../shared/js/book-shell.js" data-book="led"></script>
+</head>
+<body data-chapter="package">
+<main class="chapter">
+  <header class="chapter-hero">
+    <div class="eyebrow">Chapter 12</div>
+    <h1>패키지·광학·열</h1>
+    <p class="lead">LX-1 칩은 1 mm² 위에서 0.43 W를 열로 바꾼다. 면적당 43 W/cm²로, 전기레인지 상판보다 몇 배 진하다. 이 열을 공기까지 빼내지 못하면 접합 온도가 올라 빛이 줄고(8장) 수명이 짧아진다(14장). 같은 패키지가 빛도 다룬다. 칩에서 나온 청색광을 형광체·봉지재·렌즈·반사재를 거쳐 원하는 방향으로 내보내야 한다. 이 장은 패키지를 <b>열이 아래로 내려가는 길</b>과 <b>빛이 위로 올라가는 길</b>로 나누어 계산한다. 열은 층마다 \(R = t/kA\)와 열 퍼짐 저항을 더한 열 회로로, 빛은 굴절·반사·배광으로 본다. 끝에서 LX-Lamp의 접합 온도 85 °C와 1,700 lm을 반복 계산으로 다시 만든다.</p>
+    <ul class="objectives">
+      <li>포탄형·PLCC·세라믹 고출력·COB·CSP 패키지의 구조와 열저항·광속·쓰임새를 비교한다.</li>
+      <li>다이 접합재(AuSn·솔더·은 소결·은 에폭시)와 칩 방향(플립칩 vs 수평형 + 와이어 본딩)이 열저항을 어떻게 바꾸는지 계산한다.</li>
+      <li>접합 → 범프 → 세라믹 → 솔더 → 구리 → 절연층 → 알루미늄 → TIM → 히트싱크 → 공기의 열 회로를 층별 \(t/kA\)와 열 퍼짐 저항으로 세우고 \(T_j\)를 구한다.</li>
+      <li>LX-Lamp에서 \(T_j\)와 발열이 서로 얽힌 문제를 고정점 반복으로 풀어 \(T_j\) ≈ 85 °C, 1,700 lm(기구 1,530 lm)을 재현한다.</li>
+      <li>카우어·포스터 RC 사다리로 과도 열 응답과 구조 함수를 읽는다.</li>
+      <li>봉지재 돔·굴절률 정합·황변, 반사재, TIR 렌즈와 반사경의 배광(광도 극좌표, 빔 각)을 계산한다.</li>
+    </ul>
+  </header>
+
+  <section id="family">
+    <h2>패키지 형태: 포탄형에서 CSP까지</h2>
+    <p>칩만으로는 LED를 쓸 수 없다. 전류를 넣을 단자, 칩을 습기·먼지에서 지킬 덮개, 열을 빼낼 길, 빛을 모을 광학이 필요하다. 이것을 한데 묶은 것이 <span class="term">패키지</span><span class="en">(package)</span>다. 패키지 형태는 다룰 수 있는 전력, 곧 <b>열을 얼마나 잘 빼는가</b>를 따라 변해 왔다. 1990년대 지시등의 <b>5 mm 포탄형</b>은 20 mA·0.06 W를 리드선 두 가닥으로 식혔다. 백라이트와 실내조명은 <b>PLCC</b><span class="en">(plastic leaded chip carrier)</span> 리드프레임 표면 실장형이 맡았다. 1 W 이상 조명에는 열전도가 좋은 세라믹 기판을 쓰는 <b>세라믹 고출력 패키지</b>(LX-W)가, 수십 W 다운라이트·투광등에는 칩 수십 개를 기판에 바로 붙이는 <span class="term">COB</span><span class="en">(chip on board)</span>가, 휴대폰 플래시와 백라이트에는 패키지를 칩 크기로 줄인 <span class="term">CSP</span><span class="en">(chip scale package)</span>가 쓰인다.</p>
+    <figure class="diagram">
+      <svg viewBox="0 0 900 290" role="img" aria-label="다섯 가지 LED 패키지 단면. 5 mm 포탄형, PLCC 리드프레임, 세라믹 고출력, COB, CSP">
+        <!-- 5 mm -->
+        <g>
+          <path d="M40 200 V110 A42 42 0 0 1 124 110 V200 Z" class="m-enc"/>
+          <rect x="60" y="150" width="9" height="110" class="m-metal"/><rect x="96" y="150" width="9" height="110" class="m-metal"/>
+          <path d="M52 150 h26 l-4 -16 h-18 z" class="m-ag"/>
+          <rect x="60" y="132" width="10" height="6" class="m-ingan"/>
+          <path d="M65 132 Q86 104 100 150" class="s-line" fill="none"/>
+          <text x="82" y="30" class="t t-b t-c">5 mm 포탄형</text>
+          <text x="82" y="50" class="t t-xs t-dim t-c">에폭시 렌즈 + 반사컵</text>
+          <text x="82" y="278" class="t t-xs t-c kt-heat">열: 리드 두 가닥</text>
+        </g>
+        <!-- PLCC -->
+        <g transform="translate(180,0)">
+          <rect x="0" y="150" width="140" height="36" class="m-mold"/>
+          <path d="M30 150 L44 186 H96 L110 150 Z" class="m-phos"/>
+          <rect x="4" y="186" width="58" height="10" class="m-cu"/><rect x="78" y="186" width="58" height="10" class="m-cu"/>
+          <rect x="58" y="176" width="16" height="9" class="m-ingan"/>
+          <path d="M66 176 Q90 158 96 186" class="s-line" fill="none"/>
+          <text x="70" y="30" class="t t-b t-c">PLCC 리드프레임</text>
+          <text x="70" y="50" class="t t-xs t-dim t-c">흰 수지 컵 + 형광체</text>
+          <text x="70" y="226" class="t t-xs t-c kt-heat">열: 구리 리드프레임</text>
+        </g>
+        <!-- ceramic -->
+        <g transform="translate(355,0)">
+          <path d="M18 160 A52 52 0 0 1 122 160 Z" class="m-enc"/>
+          <rect x="54" y="140" width="32" height="6" class="m-phos"/><rect x="56" y="146" width="28" height="10" class="m-sapph"/>
+          <rect x="58" y="156" width="6" height="4" class="m-au"/><rect x="76" y="156" width="6" height="4" class="m-au"/>
+          <rect x="10" y="160" width="120" height="24" class="m-cer"/>
+          <rect x="14" y="184" width="26" height="5" class="m-au"/><rect x="50" y="184" width="40" height="5" class="m-au"/><rect x="100" y="184" width="26" height="5" class="m-au"/>
+          <text x="70" y="30" class="t t-b t-c">세라믹 고출력</text>
+          <text x="70" y="50" class="t t-xs t-dim t-c">LX-W: AlN + 실리콘 돔</text>
+          <text x="70" y="226" class="t t-xs t-c kt-heat">열: 바닥 방열 패드</text>
+        </g>
+        <!-- COB -->
+        <g transform="translate(525,0)">
+          <rect x="0" y="176" width="190" height="22" class="m-al"/>
+          <rect x="0" y="170" width="190" height="6" class="m-pcb"/>
+          <rect x="20" y="138" width="150" height="32" class="m-phos"/>
+          <rect x="14" y="132" width="8" height="38" class="m-mold"/><rect x="168" y="132" width="8" height="38" class="m-mold"/>
+          <g class="m-ingan"><rect x="32" y="163" width="12" height="7"/><rect x="56" y="163" width="12" height="7"/><rect x="80" y="163" width="12" height="7"/><rect x="104" y="163" width="12" height="7"/><rect x="128" y="163" width="12" height="7"/><rect x="150" y="163" width="12" height="7"/></g>
+          <text x="95" y="30" class="t t-b t-c">COB</text>
+          <text x="95" y="50" class="t t-xs t-dim t-c">칩 수십 개 + 형광체 댐</text>
+          <text x="95" y="226" class="t t-xs t-c kt-heat">열: 기판 전체</text>
+        </g>
+        <!-- CSP -->
+        <g transform="translate(755,0)">
+          <rect x="28" y="140" width="80" height="14" class="m-phos"/>
+          <rect x="34" y="154" width="68" height="14" class="m-sapph"/>
+          <rect x="34" y="168" width="68" height="5" class="m-gan"/>
+          <rect x="38" y="173" width="22" height="8" class="m-au"/><rect x="76" y="173" width="22" height="8" class="m-au"/>
+          <rect x="0" y="181" width="136" height="12" class="m-pcb"/>
+          <text x="68" y="30" class="t t-b t-c">CSP</text>
+          <text x="68" y="50" class="t t-xs t-dim t-c">플립칩 + 형광체 막</text>
+          <text x="68" y="226" class="t t-xs t-c kt-heat">열: 범프 → 보드 직결</text>
+        </g>
+        <text x="450" y="255" class="t t-sm t-dim t-c">왼쪽에서 오른쪽으로: 다룰 수 있는 전력이 커지고(포탄형 → COB), 마지막 CSP는 기판을 없애 크기를 칩 수준으로 줄였다</text>
+      </svg>
+      <figcaption><b>그림 12-1.</b> 다섯 가지 패키지 단면(크기 비율은 맞추지 않음). 포탄형은 칩을 리드 끝 반사컵에 올리고 에폭시 렌즈로 덮는다. PLCC는 구리 리드프레임에 흰 수지 컵을 사출 성형하고 형광체 실리콘을 채운다. 세라믹 고출력(LX-W)은 AlN 기판 바닥의 방열 패드로 열을 뺀다. COB는 MCPCB나 세라믹 위에 칩을 직접 붙이고 둘레 댐 안에 형광체를 채운다. CSP는 플립칩 위에 형광체 막만 씌워 보드에 바로 솔더링한다.</figcaption>
+    </figure>
+    <div class="table-wrap"><table>
+      <thead><tr><th>형태</th><th>칩·구동(교육용 대표)</th><th>R<sub>th</sub> 접합–솔더점</th><th>광속(백색)</th><th>상대 원가/lm</th><th>쓰임새</th></tr></thead>
+      <tbody>
+        <tr><td>5 mm 포탄형</td><td>0.3 mm 칩, 20 mA</td><td class="n">150–250 K/W(리드)</td><td class="n">약 5–10 lm</td><td>높음</td><td>지시등·간판</td></tr>
+        <tr><td>PLCC 리드프레임</td><td>0.5 mm 칩, 60–150 mA</td><td class="n">15–40 K/W</td><td class="n">20–60 lm</td><td>가장 낮음</td><td>백라이트·전구·튜브</td></tr>
+        <tr><td>세라믹 고출력(LX-W)</td><td>1 mm 칩, 0.35–1.5 A</td><td class="n">2–6 K/W(LX-W 3.0)</td><td class="n">100–300 lm</td><td>중간</td><td>가로등·투광·자동차</td></tr>
+        <tr><td>COB</td><td>칩 수십 개</td><td class="n">0.2–1 K/W(전체)</td><td class="n">1,000–20,000 lm</td><td>낮음</td><td>다운라이트·스포트</td></tr>
+        <tr><td>CSP</td><td>1 mm 플립칩</td><td class="n">1–3 K/W</td><td class="n">100–250 lm</td><td>낮음–중간</td><td>플래시·백라이트·자동차</td></tr>
+      </tbody>
+    </table></div>
+    <p>표의 열저항은 "칩에서 패키지 바닥까지"다. 패키지가 아무리 좋아도 그 아래 보드와 방열판이 나쁘면 소용없다. 그래서 같은 칩이라도 어떤 형태에 담아 어떻게 붙이느냐에 따라 낼 수 있는 광속이 다르다. 아래 비교기는 다섯 형태에 같은 LX-1 에피를 칩 크기만 바꿔 넣고, 각 형태의 전형적인 실장 열저항으로 자기 가열까지 풀어 본다.</p>
+    <div class="sim" id="sim-fam">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>패키지 형태 비교기</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="fam-cv"></canvas></div>
+        <div class="sim-controls">
+          <label class="ctrl"><span>전류(정격 대비) <output id="fam-f-out"></output></span><input type="range" id="fam-f" min="0.1" max="3" step="0.01" value="1"></label>
+          <label class="ctrl"><span>주위 온도 T<sub>a</sub> <output id="fam-t-out"></output></span><input type="range" id="fam-t" min="0" max="85" step="1" value="40"></label>
+          <label class="ctrl"><span>실장 열저항 배율 <output id="fam-r-out"></output></span><input type="range" id="fam-r" min="0.25" max="4" step="0.05" value="1"></label>
+          <div class="ctrl"><span>막대</span><div class="seg" id="fam-v"><button data-value="lm" class="on">광속</button><button data-value="eff">lm/W</button><button data-value="lmmm">lm/mm²</button></div></div>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">세라믹(LX-W) T<sub>j</sub></span><span class="v" id="fam-o-cer">—</span></div>
+        <div class="stat"><span class="k">COB T<sub>j</sub> · 광속</span><span class="v" id="fam-o-cob">—</span></div>
+        <div class="stat"><span class="k">한계 초과</span><span class="v" id="fam-o-bad">—</span></div>
+      </div>
+      <div class="sim-note">모델: 칩 n개, 칩당 전류 I, 칩 활성 면적에 맞춰 직렬 저항·포화 전류를 비례시킨 <code>lxPoint(I,{T, active})</code>와 LX-W 형광체 변환. \(T_c = T_a + n(Q_c + Q_{ph})R_{ca}\), \(T_j = T_c + R_{jc}Q_c\)를 반복해 푼다. 막대 위 점은 \(T_j\)(오른쪽 축), 빨간 테두리는 전류 상한이나 \(T_j\) 상한(포탄형 100 °C, PLCC 115 °C, 세라믹·CSP 150 °C, COB 140 °C)을 넘은 것. 해볼 것: ① 기본(정격, 40 °C): 포탄형 9 lm, PLCC 44 lm, 세라믹 155 lm, COB 1,500 lm. lm/W는 모두 145–165 lm/W로 비슷하다. 같은 에피를 같은 전류 밀도로 쓰기 때문이다. ② lm/mm²로 바꾸면 CSP가 가장 크다(같은 광속을 1.2 mm 남짓한 크기에서 낸다). ③ 배율을 4로 올리면(방열을 아낀 기구) COB가 가장 먼저 뜨거워진다. 칩 36개의 열이 한 방열판으로 모이기 때문이다.</div>
+    </div>
+  </section>
+
+  <section id="attach">
+    <h2>다이 접합, 와이어 본딩과 플립칩</h2>
+    <p>칩을 기판에 붙이는 것을 <span class="term">다이 접합</span><span class="en">(die attach)</span>이라 한다. 접합층은 열이 지나가는 첫 관문이라 얇고 열전도가 좋고 빈 곳<span class="en">(void)</span>이 없어야 한다. 쓰는 재료는 넷이다. <b>은 에폭시 페이스트</b>는 싸고 공정이 쉽지만 열전도율이 수–수십 W/m·K에 그친다. <b>솔더</b>(SAC, 58 W/m·K)와 <b>AuSn 공정 접합</b>(약 57 W/m·K, 280 °C에서 녹는 금–주석 공정 합금)은 금속이라 좋고, AuSn은 녹는점이 높아 보드 리플로에서 다시 녹지 않는다. <b>은 소결</b>은 은 나노 입자를 250 °C 안팎에서 굳혀 100 W/m·K 이상을 낸다. 투명한 <b>실리콘 접착제</b>(0.2 W/m·K)는 수평형 저출력 칩에서 아래로 간 빛을 살리려고 쓰지만 열에는 가장 나쁘다. 접합과 본딩 공정 자체는 <a href="../../packaging/chapters/dieattach.html">PackagingBook 다이 접합 장</a>과 <a href="../../packaging/chapters/wirebond.html">와이어 본딩 장</a>에서 다룬다.</p>
+    <p>칩 방향이 더 크게 작용한다. 사파이어를 아래로 두는 <b>수평형</b><span class="en">(face-up)</span> 칩은 열이 MQW에서 사파이어 150 µm(35 W/m·K)를 통과해야 기판에 닿고, 전극은 금선 <span class="term">와이어 본딩</span><span class="en">(wire bonding)</span>으로 잇는다. 지름 25 µm·길이 1.5 mm 금선은 열저항이 약 9,600 K/W라 열 통로로는 없는 것과 같다. <span class="term">플립칩</span><span class="en">(flip chip)</span>은 칩을 뒤집어 p·n 전극을 범프로 기판에 바로 붙인다. 열이 GaN 수 µm와 금속 범프만 지나므로 칩 쪽 열저항이 크게 준다. LX-1이 플립칩인 이유다(10장 <a href="chip.html">칩 구조</a>, <a href="../../packaging/chapters/flipchip.html">PackagingBook 플립칩 장</a>).</p>
+    <figure class="diagram">
+      <svg viewBox="0 0 860 280" role="img" aria-label="수평형 칩과 와이어 본딩, 플립칩과 범프의 열 경로 비교">
+        <g>
+          <text x="200" y="24" class="t t-b t-c">수평형 + 와이어 본딩</text>
+          <rect x="40" y="210" width="320" height="34" class="m-cer"/>
+          <rect x="110" y="196" width="180" height="14" class="m-die"/>
+          <rect x="110" y="120" width="180" height="76" class="m-sapph"/>
+          <rect x="110" y="104" width="180" height="16" class="m-ngan"/>
+          <rect x="110" y="98" width="140" height="6" class="m-ingan"/>
+          <rect x="110" y="90" width="140" height="8" class="m-pgan"/>
+          <rect x="130" y="84" width="22" height="6" class="m-au"/><rect x="262" y="98" width="22" height="6" class="m-au"/>
+          <path d="M141 84 C 120 40, 70 60, 60 210" class="s-line" fill="none" stroke-width="2"/>
+          <path d="M273 98 C 300 50, 340 70, 340 210" class="s-line" fill="none" stroke-width="2"/>
+          <path d="M200 110 V 236" class="arr ks-heat" stroke-width="3"/>
+          <text x="300" y="160" class="t t-sm">사파이어 150 µm</text><text x="300" y="178" class="t t-sm kt-heat">≈ 4.3 K/W</text>
+          <text x="300" y="206" class="t t-sm">접합층</text>
+          <text x="58" y="74" class="t t-xs t-dim">금선 25 µm</text>
+        </g>
+        <g transform="translate(440,0)">
+          <text x="200" y="24" class="t t-b t-c">플립칩 + 범프</text>
+          <rect x="40" y="210" width="320" height="34" class="m-cer"/>
+          <rect x="116" y="196" width="34" height="14" class="m-au"/><rect x="183" y="196" width="34" height="14" class="m-au"/><rect x="250" y="196" width="34" height="14" class="m-au"/>
+          <rect x="110" y="190" width="180" height="6" class="m-ag"/>
+          <rect x="110" y="182" width="180" height="8" class="m-pgan"/>
+          <rect x="110" y="176" width="180" height="6" class="m-ingan"/>
+          <rect x="110" y="156" width="180" height="20" class="m-ngan"/>
+          <rect x="110" y="80" width="180" height="76" class="m-sapph"/>
+          <path d="M200 180 V 236" class="arr ks-heat" stroke-width="3"/>
+          <path d="M160 80 V 40" class="arr ks-light" stroke-width="3"/><path d="M240 80 V 40" class="arr ks-light" stroke-width="3"/>
+          <text x="300" y="120" class="t t-sm">빛은 사파이어 쪽으로</text>
+          <text x="300" y="200" class="t t-sm">범프(덮임 약 25 %)</text>
+          <text x="300" y="218" class="t t-sm kt-heat">칩+범프 ≈ 0.9 K/W</text>
+        </g>
+        <text x="430" y="270" class="t t-sm t-dim t-c">열(빨강)이 지나는 거리: 수평형은 사파이어 전체, 플립칩은 GaN 수 µm + 범프 10 µm</text>
+      </svg>
+      <figcaption><b>그림 12-2.</b> 칩 방향과 열 경로. 수평형은 MQW에서 난 열이 사파이어 기판을 지나 접합층에 닿는다. 사파이어 150 µm 하나가 1 mm²에서 약 4.3 K/W다. 플립칩은 열이 Ag 반사 전극과 범프로 바로 내려가고 빛은 위쪽 사파이어로 나간다. 범프가 칩 면적의 일부만 덮으므로(LX-1 가정 25 %) 범프층의 유효 열전도는 그만큼 줄어든다.</figcaption>
+    </figure>
+    <div class="sim" id="sim-att">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>다이 접합과 칩 방향</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="att-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>칩 방향</span><div class="seg" id="att-o"><button data-value="flip" class="on">플립칩</button><button data-value="up">수평형</button></div></div>
+          <div class="ctrl"><span>접합재</span><div class="seg" id="att-m"><button data-value="ausn" class="on">AuSn</button><button data-value="sac">SAC</button><button data-value="agsint">은 소결</button><button data-value="agepx">은 에폭시</button><button data-value="sil">실리콘</button></div></div>
+          <label class="ctrl"><span>접합층 두께 <output id="att-t-out"></output></span><input type="range" id="att-t" min="2" max="50" step="1" value="10"></label>
+          <label class="ctrl"><span>빈 곳(보이드) <output id="att-v-out"></output></span><input type="range" id="att-v" min="0" max="0.8" step="0.01" value="0"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">칩 + 접합 R<sub>th</sub></span><span class="v" id="att-o-c">—</span></div>
+        <div class="stat"><span class="k">R<sub>th,j-sp</sub>(+세라믹·솔더)</span><span class="v" id="att-o-j">—</span></div>
+        <div class="stat"><span class="k">ΔT 칩 안(0.429 W)</span><span class="v" id="att-o-d">—</span></div>
+        <div class="stat"><span class="k">LX-Lamp T<sub>j</sub></span><span class="v" id="att-o-t">—</span></div>
+      </div>
+      <div class="sim-note">층마다 \(R = t/(k\,A\,f)\)(f: 덮임률·(1 − 보이드)), 세라믹+솔더는 아래 열 회로 기본값 2.07 K/W를 더한다. 막대는 다섯 재료를 같은 칩 방향·두께로 비교한다. 해볼 것: ① 기본(플립칩, AuSn 10 µm): 칩+범프 0.93 K/W, R<sub>th,j-sp</sub> 2.99 K/W, LX-Lamp T<sub>j</sub> 85.2 °C. ② 수평형으로 바꾸면 사파이어 때문에 칩+접합이 약 5.0 K/W, R<sub>th,j-sp</sub>가 7.0 K/W로 2.3배가 된다. 그런데 LX-Lamp T<sub>j</sub>는 87.0 °C로 2 K만 오른다. LX-Lamp에서는 히트싱크 몫이 압도적이기 때문이다(아래 열 회로). ③ 플립칩 범프에 보이드 50 %면 R<sub>th,j-sp</sub> 3.87 K/W. ④ 실리콘 접착제를 범프 자리에 쓰면(있을 수 없는 조합이지만) 250 K/W, T<sub>j</sub> 약 217 °C.</div>
+    </div>
+  </section>
+
+  <section id="network">
+    <h2>열저항 회로: 접합에서 공기까지</h2>
+    <p>정상 상태 열 흐름은 전기 회로와 같은 꼴이다. 온도 차가 전압, 열 흐름(W)이 전류, <span class="term">열저항</span><span class="en">(thermal resistance)</span> \(R_{th}\)(K/W)이 저항이다. 두께 \(t\), 면적 \(A\), 열전도율 \(k\)인 평판 한 장의 열저항은</p>
+    <div class="formula">$$R_{th} = \frac{t}{k A}, \qquad \Delta T = R_{th}\,Q, \qquad T_j = T_a + \sum_i R_i\,Q_i$$<div class="where">직렬 층은 더한다. 예: AlN 0.5 mm를 방열 패드 4.8 mm²로 지나면 \(0.5\times10^{-3}/(170 \times 4.8\times10^{-6})\) = 0.61 K/W. 같은 두께의 실리콘 봉지재(0.2 W/m·K)라면 520 K/W다.</div></div>
+    <p>LX-W를 LX-Lamp 보드에 단 열 경로를 층별로 적으면 그림 12-3이다. 칩의 열 \(Q_c\)는 접합에서 솔더점까지(<span class="term">R<sub>th,j-sp</sub></span>) 지나고, 형광체 열 \(Q_{ph}\)는 형광체가 세라믹 위에 있으므로 솔더점부터 합류한다고 단순화한다(1장의 LX-Lamp 가정). 솔더점 아래 보드(LED 하나 몫)와 히트싱크는 둘을 합친 열이 지난다. 히트싱크는 LED 12개가 나눠 쓰므로 LED 하나에서 보면 \(12 \times 5.8\) = 69.6 K/W처럼 작용한다.</p>
+    <figure class="diagram">
+      <svg viewBox="0 0 880 330" role="img" aria-label="LX-W와 LX-Lamp 보드의 층 단면과 대응하는 열저항 사다리">
+        <g>
+          <rect x="140" y="28" width="60" height="10" class="m-gan"/>
+          <rect x="146" y="38" width="12" height="10" class="m-au"/><rect x="164" y="38" width="12" height="10" class="m-au"/><rect x="182" y="38" width="12" height="10" class="m-au"/>
+          <rect x="70" y="48" width="200" height="44" class="m-cer"/>
+          <rect x="130" y="92" width="80" height="10" class="m-sol"/>
+          <rect x="40" y="102" width="260" height="8" class="m-cu"/>
+          <rect x="40" y="110" width="260" height="12" class="m-pcb"/>
+          <rect x="40" y="122" width="260" height="56" class="m-al"/>
+          <rect x="40" y="178" width="260" height="8" class="m-tim"/>
+          <rect x="30" y="186" width="280" height="30" class="m-al"/>
+          <g class="m-al"><rect x="40" y="216" width="14" height="60"/><rect x="74" y="216" width="14" height="60"/><rect x="108" y="216" width="14" height="60"/><rect x="142" y="216" width="14" height="60"/><rect x="176" y="216" width="14" height="60"/><rect x="210" y="216" width="14" height="60"/><rect x="244" y="216" width="14" height="60"/><rect x="278" y="216" width="14" height="60"/></g>
+          <text x="20" y="38" class="t t-xs t-e">칩·범프</text>
+          <text x="64" y="74" class="t t-xs t-e">AlN 0.5 mm</text>
+          <text x="126" y="101" class="t t-xs t-e">솔더</text>
+          <text x="34" y="114" class="t t-xs t-e">Cu·절연층</text>
+          <text x="34" y="154" class="t t-xs t-e">Al 1.5 mm</text>
+          <text x="24" y="184" class="t t-xs t-e">TIM</text>
+          <text x="24" y="250" class="t t-xs t-e">히트싱크</text>
+          <path d="M170 40 C 170 120, 120 160, 90 270" class="arr ks-heat dash" stroke-width="2"/>
+          <path d="M170 40 C 170 120, 220 160, 250 270" class="arr ks-heat dash" stroke-width="2"/>
+          <text x="170" y="300" class="t t-sm t-c t-dim">열은 내려가며 옆으로 퍼진다</text>
+        </g>
+        <g transform="translate(360,0)">
+          <circle cx="40" cy="30" r="6" class="kf-heat"/><text x="54" y="35" class="t t-sm">T<tspan baseline-shift="sub" font-size="10">j</tspan> 85.2 °C</text>
+          <path d="M40 36 V 56" class="s-line"/>
+          <rect x="30" y="56" width="20" height="30" class="k-heat"/><text x="62" y="76" class="t t-sm">칩 GaN + 범프 AuSn 0.93</text>
+          <path d="M40 86 V 98" class="s-line"/>
+          <rect x="30" y="98" width="20" height="36" class="k-heat"/><text x="62" y="114" class="t t-sm">세라믹 AlN 1.85 (퍼짐 1.24)</text><text x="62" y="130" class="t t-sm">솔더 0.22 → R<tspan baseline-shift="sub" font-size="10">th,j-sp</tspan> 2.99 K/W</text>
+          <path d="M40 134 V 150" class="s-line"/>
+          <circle cx="40" cy="154" r="5" class="kf-heat"/><text x="54" y="158" class="t t-sm">T<tspan baseline-shift="sub" font-size="10">sp</tspan> 83.9 °C  ← Q<tspan baseline-shift="sub" font-size="10">ph</tspan> 0.160 W 합류</text>
+          <path d="M40 159 V 172" class="s-line"/>
+          <rect x="30" y="172" width="20" height="40" class="k-heat"/><text x="62" y="188" class="t t-sm">Cu 퍼짐 2.85 + 절연층 1.60</text><text x="62" y="204" class="t t-sm">Al 0.51 + TIM 0.04 → 보드 5.00 K/W</text>
+          <path d="M40 212 V 226" class="s-line"/>
+          <circle cx="40" cy="230" r="5" class="kf-heat"/><text x="54" y="234" class="t t-sm">T<tspan baseline-shift="sub" font-size="10">hs</tspan> 81.0 °C</text>
+          <path d="M40 235 V 248" class="s-line"/>
+          <rect x="30" y="248" width="20" height="36" class="k-heat"/><text x="62" y="264" class="t t-sm">히트싱크–공기 5.8 K/W(12개 공유, 7.07 W)</text>
+          <path d="M40 284 V 300" class="s-line"/><path d="M28 300 H52 M32 306 H48 M36 312 H44" class="s-line"/>
+          <text x="62" y="310" class="t t-sm">T<tspan baseline-shift="sub" font-size="10">a</tspan> 40 °C</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 12-3.</b> LX-W + LX-Lamp 보드의 층 단면(왼쪽)과 열 사다리(오른쪽, K/W, LED 하나 기준). 칩 열 0.429 W가 R<sub>th,j-sp</sub> 2.99 K/W를 지나 1.3 K를, 칩+형광체 열 0.589 W가 보드 5.0 K/W를 지나 2.9 K를 올린다. 12개 합 7.07 W가 히트싱크 5.8 K/W를 지나며 41 K를 올린다. 온도 상승 45 K 중 90 %가 히트싱크 몫이다.</figcaption>
+    </figure>
+    <h3>열 퍼짐 저항</h3>
+    <p>\(t/kA\)에서 \(A\)를 무엇으로 잡느냐가 문제다. 1 mm² 칩의 열은 3.5 mm 세라믹 전체로 곧바로 퍼지지 않는다. 좁은 열원에서 넓은 판으로 퍼지는 동안 열 흐름이 몰려 생기는 추가 저항을 <span class="term">열 퍼짐 저항</span><span class="en">(spreading resistance)</span>이라 한다. 반지름 \(a\)인 열원이 반지름 \(b\), 두께 \(t\)인 판 위에 있을 때 많이 쓰는 근사(Lee·Song·Au·Moran, 1995)는</p>
+    <div class="formula">$$R_{sp} = \frac{\psi}{\sqrt{\pi}\,k\,a}, \quad \psi = \tfrac12 (1-\varepsilon)^{3/2}\,\phi_c, \quad \phi_c = \frac{\tanh(\lambda\tau) + \lambda/Bi}{1 + (\lambda/Bi)\tanh(\lambda\tau)}$$<div class="where">\(\varepsilon = a/b\), \(\tau = t/b\), \(\lambda = \pi + 1/(\sqrt{\pi}\,\varepsilon)\), \(Bi = h b/k\)(판 바닥의 열전달 계수 \(h\), 아래층 열저항에서 \(h = 1/(R_{아래}A)\)). 정사각형은 같은 넓이의 원으로 바꾼다. 판 바닥이 아주 좋으면(\(Bi \to \infty\)) \(\phi_c = \tanh \lambda\tau\).</div></div>
+    <p>이 식으로 LX-W 세라믹을 계산하면 1차원 몫 0.61 K/W에 퍼짐 1.24 K/W가 더해진다. 보드의 구리 박(35 µm)은 더 극적이다. 1차원 저항은 0.004 K/W로 0이나 마찬가지지만, 얇은 구리가 4.8 mm² 패드의 열을 25 mm²로 퍼뜨리는 동안 바로 아래 절연층(2 W/m·K)이 열을 잘 받아 주지 않아(Bi 0.13) 퍼짐 저항이 2.85 K/W가 된다. 층 구조 전체 8.0 K/W 중 4.6 K/W가 퍼짐 몫이다. MCPCB 설계에서 구리를 두껍게(2 oz = 70 µm) 하면 보드 열저항이 5.0 → 3.9 K/W로 줄어드는 이유다.</p>
+    <figure class="diagram">
+      <svg viewBox="0 0 760 230" role="img" aria-label="좁은 열원에서 판으로 퍼지는 열 흐름. 두께가 얇으면 퍼지지 못하고 두꺼우면 1차원 저항이 늘어 최적 두께가 있다">
+        <g>
+          <rect x="30" y="90" width="300" height="24" class="m-cer"/>
+          <rect x="150" y="80" width="60" height="10" class="kf-heat"/>
+          <path d="M160 90 L 110 114 M180 90 V114 M200 90 L 250 114" class="arr ks-heat" stroke-width="1.6"/>
+          <text x="180" y="66" class="t t-sm t-c">얇은 판: 퍼지기 전에 바닥</text>
+          <rect x="30" y="114" width="300" height="10" class="m-tim"/>
+          <text x="180" y="150" class="t t-sm t-c kt-heat">퍼짐 저항 큼</text>
+        </g>
+        <g transform="translate(380,0)">
+          <rect x="30" y="60" width="300" height="80" class="m-cer"/>
+          <rect x="150" y="50" width="60" height="10" class="kf-heat"/>
+          <path d="M160 60 L 50 140 M172 60 L 120 140 M188 60 L 240 140 M200 60 L 310 140" class="arr ks-heat" stroke-width="1.6"/>
+          <text x="180" y="36" class="t t-sm t-c">두꺼운 판: 넓게 퍼지지만 길다</text>
+          <rect x="30" y="140" width="300" height="10" class="m-tim"/>
+          <text x="180" y="176" class="t t-sm t-c kt-heat">t/kA 늘어남</text>
+        </g>
+        <text x="380" y="214" class="t t-sm t-dim t-c">바닥 열전달이 나쁠수록(Bi 작음) 퍼짐이 중요해지고, 총 저항이 가장 작은 두께가 생긴다</text>
+      </svg>
+      <figcaption><b>그림 12-4.</b> 열 퍼짐. 열원이 판보다 작으면 열선이 열원 아래로 몰려 추가 저항이 생긴다. 판을 두껍게 하면 퍼짐 저항은 줄지만 1차원 저항 \(t/kA\)은 는다. 판 바닥 열전달이 나쁠수록 두꺼운 판의 퍼짐 효과가 커서 최적 두께가 1 mm 근처로 생긴다.</figcaption>
+    </figure>
+    <div class="sim" id="sim-sp">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>열 퍼짐 저항과 최적 두께</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="sp-cv"></canvas></div>
+        <div class="sim-controls">
+          <label class="ctrl"><span>열원 한 변 a <output id="sp-a-out"></output></span><input type="range" id="sp-a" min="0.2" max="3" step="0.05" value="1"></label>
+          <label class="ctrl"><span>판 한 변 b <output id="sp-b-out"></output></span><input type="range" id="sp-b" min="1" max="30" step="0.1" value="3.5"></label>
+          <label class="ctrl"><span>두께 t <output id="sp-t-out"></output></span><input type="range" id="sp-t" min="0.05" max="5" step="0.01" value="0.5"></label>
+          <label class="ctrl"><span>바닥 열전달 h <output id="sp-h-out"></output></span><input type="range" id="sp-h" min="3" max="5.3" step="0.01" value="3.7"></label>
+          <div class="ctrl"><span>판 재료</span><div class="seg" id="sp-k"><button data-value="170" class="on">AlN</button><button data-value="25">Al₂O₃</button><button data-value="400">Cu</button><button data-value="200">Al</button></div></div>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">1차원 t/kA</span><span class="v" id="sp-o-1">—</span></div>
+        <div class="stat"><span class="k">퍼짐 R<sub>sp</sub> · ψ</span><span class="v" id="sp-o-s">—</span></div>
+        <div class="stat"><span class="k">바닥 1/hA</span><span class="v" id="sp-o-h">—</span></div>
+        <div class="stat"><span class="k">최적 두께 · 최소 R</span><span class="v" id="sp-o-opt">—</span></div>
+      </div>
+      <div class="sim-note">곡선은 두께에 따른 1차원·퍼짐·바닥 저항과 합. 세로선은 현재 두께, 점은 최적 두께. h 슬라이더는 log₁₀(W/m²K). 해볼 것: ① 기본(1 mm 칩, 3.5 mm AlN 0.5 mm, h = 5,000 W/m²K): 1차원 0.24, 퍼짐 2.06, 바닥 16.3 K/W, 최적 두께 약 0.7 mm. ② Al₂O₃로 바꾸면 퍼짐이 크게 늘어 같은 두께에서 총 R이 수 K/W 오른다. ③ h를 10⁵으로 올리면(아래가 아주 좋은 방열) 바닥 몫이 0.8 K/W로 줄고 최적 두께가 얇은 쪽(약 0.6 mm)으로 간다. ④ a를 b에 가깝게 키우면 ψ → 0, 퍼짐이 사라진다.</div>
+    </div>
+    <p>이제 층 구조 전체를 한 번에 계산한다. 아래 시뮬레이터는 그림 12-3의 층을 그대로 쌓고, 층마다 1차원 저항과 퍼짐 저항을 구해 온도 분포를 그린다. 왼쪽 단면의 점은 열 흐름이다. 칩에서 나와 아래로 내려가며, 각 층의 색은 그 층의 온도다.</p>
+    <div class="sim" id="sim-net">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>층별 열 회로와 열 흐름</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="net-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>세라믹</span><div class="seg" id="net-c"><button data-value="aln" class="on">AlN 170</button><button data-value="alo">Al₂O₃ 25</button></div></div>
+          <label class="ctrl"><span>세라믹 두께 <output id="net-tc-out"></output></span><input type="range" id="net-tc" min="0.2" max="1.5" step="0.05" value="0.5"></label>
+          <div class="ctrl"><span>구리 박</span><div class="seg" id="net-cu"><button data-value="35" class="on">1 oz 35 µm</button><button data-value="70">2 oz</button><button data-value="105">3 oz</button></div></div>
+          <label class="ctrl"><span>절연층 k <output id="net-dk-out"></output></span><input type="range" id="net-dk" min="0.3" max="8" step="0.1" value="2"></label>
+          <label class="ctrl"><span>절연층 두께 <output id="net-dt-out"></output></span><input type="range" id="net-dt" min="30" max="200" step="5" value="80"></label>
+          <label class="ctrl"><span>히트싱크 R<sub>hs</sub> <output id="net-h-out"></output></span><input type="range" id="net-h" min="1" max="15" step="0.1" value="5.8"></label>
+          <label class="check"><input type="checkbox" id="net-run" checked> 열 흐름 애니메이션</label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">R<sub>th,j-sp</sub></span><span class="v" id="net-o-j">—</span></div>
+        <div class="stat"><span class="k">보드(LED당)</span><span class="v" id="net-o-b">—</span></div>
+        <div class="stat"><span class="k">퍼짐 몫</span><span class="v" id="net-o-s">—</span></div>
+        <div class="stat"><span class="k">T<sub>j</sub> · T<sub>sp</sub> · T<sub>hs</sub></span><span class="v" id="net-o-t">—</span></div>
+      </div>
+      <div class="sim-note">층(위 → 아래): GaN·Ag 5 µm(0.8 mm²) · AuSn 범프 10 µm(덮임 25 %) · 세라믹(방열 패드 4.8 mm²로, 칩 1 mm²에서 퍼짐) · SAC 솔더 60 µm · 구리 박(패드 25 mm²) · 절연층 · Al 1.5 mm(LED당 900 mm²) · TIM 0.1 mm(3 W/m·K). 각 층 \(R = t/kA + R_{sp}\), Bi는 그 아래층 저항 합으로. T<sub>j</sub>는 LX-Lamp 전체(12개, 350 mA, 40 °C)를 반복 계산으로 푼 값. 오른쪽 막대: 층별 온도 강하(K). 해볼 것: ① 기본: R<sub>th,j-sp</sub> 2.99, 보드 5.00 K/W, T<sub>j</sub> 85.2 °C. ② 세라믹을 Al₂O₃로 바꾸면 R<sub>th,j-sp</sub>가 13.5 K/W로 4.5배, T<sub>j</sub>는 약 90 °C. ③ 절연층 k를 8로(고열전도 필러) 올리면 보드가 2.9 K/W. ④ R<sub>hs</sub>를 반으로(2.9 K/W) 줄이면 T<sub>j</sub>가 약 21 K 내려간다. 층을 아무리 다듬어도 히트싱크 하나만 못하다.</div>
+    </div>
+    <div class="callout fab"><strong>LX-W의 R<sub>th,j-sp</sub> 3.0 K/W 분해</strong>LX 표의 R<sub>th,j-sp</sub> = 3.0 K/W를 이 장의 층 모델로 나누면 칩 GaN·Ag 0.05 + AuSn 범프 0.88 + AlN 세라믹 1.85(1차원 0.61 + 퍼짐 1.24) + SAC 솔더 0.22 = <b>2.99 K/W</b>다. 8장이 쓴 "칩·다이 접합 약 0.9 + 세라믹 약 2.1" 분해와 같다. 보드(LED당) 5.0 K/W도 구리 박 퍼짐 2.85 + 절연층(80 µm, 2 W/m·K) 1.60 + 알루미늄 퍼짐 0.51 + TIM 0.04 = <b>5.00 K/W</b>로 맞춘 값이다. 층 두께·면적 가운데 범프 덮임률 25 %, 절연층 80 µm, 구리 패드 5 × 5 mm, TIM 3 W/m·K는 이 장이 둔 교육용 가정이다.</div>
+  </section>
+
+  <section id="lamp">
+    <h2>LX-Lamp 열 설계: 전기–열 반복 계산</h2>
+    <p>열 회로만으로는 \(T_j\)가 바로 나오지 않는다. 발열 자체가 \(T_j\)에 따라 변하기 때문이다. \(T_j\)가 오르면 SRH가 늘어 IQE가 떨어지고(4·8장) 광출력이 줄어 칩 발열이 늘고, \(V_F\)는 −2 mV/K로 낮아져 전기 입력은 준다. 형광체도 열소광 \(1 - 0.0005(T-25)\)로 효율이 떨어져 열이 는다. 그래서 "온도를 가정 → 발열 계산 → 열 회로로 온도 계산"을 수렴할 때까지 되풀이한다. 이것이 <span class="term">전기–열 결합</span><span class="en">(electro-thermal coupling)</span> 반복이다.</p>
+    <div class="formula">$$T_{j}^{(k+1)} = g\big(T_j^{(k)}\big) = T_a + N R_{hs} Q(T_j^{(k)}) + R_b\,Q(T_j^{(k)}) + R_{th,j\text{-}sp}\,Q_c(T_j^{(k)})$$<div class="where">\(Q = Q_c + Q_{ph}\). \(Q_c = I V_F - P_{opt}\)(<code>lxPoint(0.35,{T})</code>), \(Q_{ph} = P_{opt}(1 - 0.737\,q_{th})\), \(q_{th} = 1 - 0.0005(T-25)\). LX-Lamp: \(N\) = 12, \(R_{hs}\) = 5.8, \(R_b\) = 5.0, \(R_{th,j\text{-}sp}\) = 3.0 K/W, \(T_a\) = 40 °C. 반복은 \(|g'| \lt 1\)이면 수렴한다(8장에서 루프 이득 약 0.025).</div></div>
+    <figure class="diagram">
+      <svg viewBox="0 0 760 200" role="img" aria-label="전기 열 되먹임 루프. 접합 온도가 효율과 전압을 바꾸고 발열이 열 회로를 거쳐 다시 접합 온도를 정한다">
+        <rect x="20" y="70" width="150" height="56" rx="8" class="k-heat"/><text x="95" y="94" class="t t-b t-c">T<tspan baseline-shift="sub" font-size="10">j</tspan> 가정</text><text x="95" y="114" class="t t-xs t-c t-dim">처음엔 T<tspan baseline-shift="sub" font-size="9">a</tspan> = 40 °C</text>
+        <rect x="220" y="20" width="200" height="56" rx="8" class="k-rad"/><text x="320" y="44" class="t t-b t-c">lxPoint(0.35, T)</text><text x="320" y="64" class="t t-xs t-c t-dim">IQE↓, V_F↓, 형광체 q_th↓</text>
+        <rect x="220" y="122" width="200" height="56" rx="8" class="k-heat"/><text x="320" y="146" class="t t-b t-c">발열 Q<tspan baseline-shift="sub" font-size="10">c</tspan> + Q<tspan baseline-shift="sub" font-size="10">ph</tspan></text><text x="320" y="166" class="t t-xs t-c t-dim">85 °C: 0.429 + 0.160 W</text>
+        <rect x="470" y="70" width="190" height="56" rx="8" class="k-elec"/><text x="565" y="94" class="t t-b t-c">열 회로</text><text x="565" y="114" class="t t-xs t-c t-dim">T_hs → T_sp → T_j</text>
+        <path d="M170 86 L 218 56" class="arr"/><path d="M320 76 V 120" class="arr"/><path d="M420 150 L 470 112" class="arr"/>
+        <path d="M660 98 C 730 98, 730 190, 400 192 C 120 192, 60 170, 80 128" class="arr dash"/>
+        <text x="700" y="60" class="t t-sm t-c">새 T<tspan baseline-shift="sub" font-size="10">j</tspan></text>
+        <text x="400" y="110" class="t t-xs t-c t-dim">수렴: 40 → 84.07 → 85.18 → 85.21 °C</text>
+      </svg>
+      <figcaption><b>그림 12-5.</b> 전기–열 되먹임 루프. 정전류 구동에서는 \(T_j\)가 1 K 오를 때 LED 한 개의 발열이 약 0.3 mW만 늘어 루프 이득이 작고, 반복 네 번째에 변화가 0.01 K 미만이 되어 수렴한다(8장과 같은 기준, 같은 출발점 \(T_a\)). 정전압 구동은 전류가 온도와 함께 늘어 이득이 커지고 폭주할 수 있다(8·13장).</figcaption>
+    </figure>
+    <div class="sim" id="sim-lamp">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>LX-Lamp 전기–열 반복</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="lamp-cv"></canvas></div>
+        <div class="sim-controls">
+          <label class="ctrl"><span>전류 <output id="lamp-i-out"></output></span><input type="range" id="lamp-i" min="0.05" max="1.5" step="0.01" value="0.35"></label>
+          <label class="ctrl"><span>히트싱크 R<sub>hs</sub> <output id="lamp-h-out"></output></span><input type="range" id="lamp-h" min="0.5" max="20" step="0.1" value="5.8"></label>
+          <label class="ctrl"><span>보드 R<sub>b</sub>(LED당) <output id="lamp-b-out"></output></span><input type="range" id="lamp-b" min="0.5" max="30" step="0.1" value="5"></label>
+          <label class="ctrl"><span>R<sub>th,j-sp</sub> <output id="lamp-j-out"></output></span><input type="range" id="lamp-j" min="0.5" max="30" step="0.1" value="3"></label>
+          <label class="ctrl"><span>주위 T<sub>a</sub> <output id="lamp-a-out"></output></span><input type="range" id="lamp-a" min="0" max="60" step="1" value="40"></label>
+          <button class="btn" id="lamp-reset">LX-Lamp 기본값</button>
+          <div class="pk-steps" id="lamp-steps"></div>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">T<sub>j</sub> · 반복 수</span><span class="v" id="lamp-o-t">—</span></div>
+        <div class="stat"><span class="k">T<sub>hs</sub> · T<sub>sp</sub></span><span class="v" id="lamp-o-hs">—</span></div>
+        <div class="stat"><span class="k">LED 광속 · 기구</span><span class="v" id="lamp-o-lm">—</span></div>
+        <div class="stat"><span class="k">스트링 · 입력 · 시스템 효율</span><span class="v" id="lamp-o-p">—</span></div>
+      </div>
+      <div class="sim-note">위: 반복 단계별 T<sub>j</sub>(계단)와 g(T) 곡선. 아래: 접합 온도에 따른 LED 광속(12개, 오른쪽)과 열(12개). 기구 광속 = LED 광속 × 확산판 0.90, 입력 = LED 전력 / 드라이버 0.92. 해볼 것: ① 기본: 40 → 84.07 → 85.18 → 85.21 °C(4단계, 변화 0.01 K 미만), 히트싱크 81.0 °C, 솔더점 83.9 °C, LED 하나 141.7 lm·2.83 V, 12개 1,701 lm, 기구 1,531 lm, 스트링 34.0 V, LED 11.9 W, 입력 12.9 W, 118 lm/W. ② R<sub>hs</sub>를 2.9 K/W로 반 줄이면 T<sub>j</sub> 64 °C, 광속 약 5 % 증가. ③ 전류를 0.7 A로 올리면 T<sub>j</sub> 약 150 °C까지 오르고 광속은 1.5배에 그친다(드룹 + 열 드룹). ④ R<sub>hs</sub> 20 K/W(작은 방열판)면 T<sub>j</sub> 약 196 °C. 수명이 몇 백 시간으로 준다(14장).</div>
+    </div>
+    <div class="callout fab"><strong>LX-Lamp 정상 상태</strong>350 mA·T<sub>a</sub> 40 °C에서 반복은 40 → 84.07 → 85.18 → 85.21 °C로, 네 번째 반복에서 변화가 0.01 K 미만이 되어 수렴한다(8장 <a href="droop.html">효율 저하</a>의 반복과 같은 계산). 이때 LED 한 개의 칩 열 0.429 W + 형광체 열 0.160 W = 0.589 W, 12개 7.07 W. 히트싱크 40 + 5.8 × 7.07 = <b>81.0 °C</b>, 솔더점 81.0 + 5.0 × 0.589 = <b>83.9 °C</b>, 접합 83.9 + 3.0 × 0.429 = <b>85.2 °C</b>. 그 온도에서 LED 한 개가 V<sub>F</sub> 2.83 V로 141.7 lm을 내고, 12개 <b>1,700 lm</b>, 확산판(0.90)을 지나 기구 <b>1,530 lm</b>, 입력 12.9 W에서 약 118 lm/W다. 처음 가정(40 °C)의 발열로 한 번만 계산하면 84.1 °C로 1 K 남짓 낮게 나온다. 3장 <a href="junction.html">V<sub>F</sub> 방법</a>으로 잰 T<sub>j</sub>, 8장 <a href="droop.html">열 드룹</a>이 이 값을 쓴다.</div>
+  </section>
+
+  <section id="transient">
+    <h2>과도 열 응답과 구조 함수</h2>
+    <p>전원을 켠 직후에는 열 회로의 저항만이 아니라 각 층의 <span class="term">열용량</span><span class="en">(heat capacity)</span> \(C_{th} = \rho c_p V\)(J/K)가 중요하다. 열이 먼저 칩을 데우고, 그다음 세라믹, 보드, 히트싱크 순으로 데운다. 층마다 저항과 열용량을 이어 붙이면 RC 사다리가 된다. 물리적 층 순서대로 R과 C를 번갈아 놓은 것이 <span class="term">카우어 회로</span><span class="en">(Cauer network)</span>, 측정한 가열 곡선을 지수 항의 합 \(Z_{th}(t) = \sum R_i (1 - e^{-t/\tau_i})\)으로 맞춘 것이 <span class="term">포스터 회로</span><span class="en">(Foster network)</span>다. 포스터 회로의 마디 온도는 물리적 의미가 없지만 계산이 쉽고, 카우어 회로는 마디가 실제 층에 대응한다. 둘은 수학적으로 서로 바꿀 수 있다.</p>
+    <figure class="diagram">
+      <svg viewBox="0 0 820 220" role="img" aria-label="카우어 사다리와 포스터 사다리의 구조 비교">
+        <g>
+          <text x="190" y="24" class="t t-b t-c">카우어: 층 순서대로 R–C</text>
+          <circle cx="30" cy="70" r="6" class="kf-heat"/><text x="30" y="52" class="t t-xs t-c">T<tspan baseline-shift="sub" font-size="9">j</tspan></text>
+          <path d="M36 70 H 60" class="s-line"/><rect x="60" y="62" width="50" height="16" class="k-heat"/><text x="85" y="96" class="t t-xs t-c">칩+범프</text>
+          <path d="M110 70 H 140" class="s-line"/><rect x="140" y="62" width="50" height="16" class="k-heat"/><text x="165" y="96" class="t t-xs t-c">세라믹</text>
+          <path d="M190 70 H 220" class="s-line"/><rect x="220" y="62" width="50" height="16" class="k-heat"/><text x="245" y="96" class="t t-xs t-c">보드</text>
+          <path d="M270 70 H 300" class="s-line"/><rect x="300" y="62" width="50" height="16" class="k-heat"/><text x="325" y="96" class="t t-xs t-c">히트싱크</text>
+          <path d="M350 70 H 370 V 160" class="s-line"/>
+          <g class="s-line"><path d="M36 70 V 120 M24 120 H48 M24 128 H48 M36 128 V160"/><path d="M125 70 V 120 M113 120 H137 M113 128 H137 M125 128 V160"/><path d="M205 70 V 120 M193 120 H217 M193 128 H217 M205 128 V160"/><path d="M285 70 V 120 M273 120 H297 M273 128 H297 M285 128 V160"/></g>
+          <path d="M20 160 H 380" class="s-line"/><text x="200" y="182" class="t t-xs t-c t-dim">C는 각 마디에서 주위(T_a)로</text>
+        </g>
+        <g transform="translate(420,0)">
+          <text x="190" y="24" class="t t-b t-c">포스터: RC 병렬 묶음의 직렬</text>
+          <circle cx="20" cy="90" r="6" class="kf-heat"/>
+          <g class="s-line">
+            <path d="M26 90 H40 M40 70 V110 M40 70 H50 M40 110 H50 M90 70 H100 M90 110 H100 M100 70 V110 M100 90 H120"/>
+            <path d="M120 70 V110 M120 70 H130 M120 110 H130 M170 70 H180 M170 110 H180 M180 70 V110 M180 90 H200"/>
+            <path d="M200 70 V110 M200 70 H210 M200 110 H210 M250 70 H260 M250 110 H260 M260 70 V110 M260 90 H280"/>
+            <path d="M280 70 V110 M280 70 H290 M280 110 H290 M330 70 H340 M330 110 H340 M340 70 V110 M340 90 H360"/>
+            <path d="M66 104 V116 M74 104 V116 M146 104 V116 M154 104 V116 M226 104 V116 M234 104 V116 M306 104 V116 M314 104 V116"/>
+          </g>
+          <g class="k-heat"><rect x="50" y="62" width="40" height="16"/><rect x="130" y="62" width="40" height="16"/><rect x="210" y="62" width="40" height="16"/><rect x="290" y="62" width="40" height="16"/></g>
+          <text x="70" y="140" class="t t-xs t-c">τ₁</text><text x="150" y="140" class="t t-xs t-c">τ₂</text><text x="230" y="140" class="t t-xs t-c">τ₃</text><text x="310" y="140" class="t t-xs t-c">τ₄</text>
+          <text x="190" y="182" class="t t-xs t-c t-dim">Z_th(t) = Σ R_i(1 − e^(−t/τ_i)), 마디는 물리적 층이 아니다</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 12-6.</b> 카우어 사다리와 포스터 사다리. 카우어는 층마다 R을 직렬로, C를 각 마디에서 땅(주위)으로 둔다. 포스터는 R‖C 묶음을 직렬로 잇는다. 8장의 V<sub>F</sub> 측정 시뮬레이터는 포스터 4항(0.5 ms, 20 ms, 3 s, 400 s)을 썼다. 아래 시뮬레이터는 층 물성에서 카우어 사다리를 만들어 직접 푼다.</figcaption>
+    </figure>
+    <p>가열 곡선 \(Z_{th}(t)\)를 적분 변환하면 접합에서부터 누적한 열저항 \(R_\Sigma\)(가로)와 누적 열용량 \(C_\Sigma\)(세로, 로그)의 관계, <span class="term">구조 함수</span><span class="en">(structure function)</span>를 얻는다. 기울기가 가파른 구간은 열용량이 크고 저항이 작은 층(금속·방열판), 평평한 구간은 저항이 크고 열용량이 작은 층(접합층·절연층)이다. JEDEC JESD51-14 방식의 과도 열 측정은 이 곡선의 꺾임으로 \(R_{th,j\text{-}c}\)를 읽고, 다이 접합 보이드나 TIM 들뜸 같은 불량을 곡선이 오른쪽으로 밀리는 것으로 찾는다. 자세한 측정은 <a href="../../packaging/chapters/thermal.html">PackagingBook 열 장</a>과 <a href="../../power/chapters/thermal.html">PowerBook 열 장</a>에서 다룬다.</p>
+    <div class="formula">$$C_i \frac{dT_i}{dt} = \frac{T_{i-1}-T_i}{R_{i-1}} - \frac{T_i - T_{i+1}}{R_i} + Q_i, \qquad C_{th} = \rho\,c_p\,t\,A, \quad \tau \approx R_{th}C_{th}$$<div class="where">LX-W 칩(사파이어 150 µm + GaN, 1 mm²): \(C\) ≈ 4.8 × 10⁻⁴ J/K, 칩+범프 0.93 K/W → \(\tau\) ≈ 0.45 ms. AlN 세라믹 3.5 × 3.5 × 0.5 mm: 0.015 J/K, 1.85 K/W → 27 ms. 알루미늄 베이스(LED당 900 mm² × 1.5 mm): 3.3 J/K. 히트싱크(알루미늄 300 g): 270 J/K, 5.8 K/W → 약 26분.</div></div>
+    <div class="sim" id="sim-tr">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>가열 곡선과 구조 함수(카우어 사다리)</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="tr-cv"></canvas></div>
+        <div class="sim-controls">
+          <label class="ctrl"><span>범프 보이드 <output id="tr-v-out"></output></span><input type="range" id="tr-v" min="0" max="0.8" step="0.01" value="0"></label>
+          <label class="ctrl"><span>TIM 두께 <output id="tr-m-out"></output></span><input type="range" id="tr-m" min="0.05" max="1" step="0.01" value="0.1"></label>
+          <label class="ctrl"><span>히트싱크 질량(Al) <output id="tr-c-out"></output></span><input type="range" id="tr-c" min="0.05" max="1.5" step="0.01" value="0.3"></label>
+          <div class="ctrl"><span>그래프</span><div class="seg" id="tr-g"><button data-value="heat" class="on">가열 곡선</button><button data-value="sf">구조 함수</button></div></div>
+          <label class="check"><input type="checkbox" id="tr-ref" checked> 기본값 곡선 겹쳐 보기</label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">정상 T<sub>j</sub></span><span class="v" id="tr-o-ss">—</span></div>
+        <div class="stat"><span class="k">1 ms · 1 s 뒤 T<sub>j</sub></span><span class="v" id="tr-o-e">—</span></div>
+        <div class="stat"><span class="k">상승 50 % · 90 %</span><span class="v" id="tr-o-t">—</span></div>
+        <div class="stat"><span class="k">칩 단 63 %</span><span class="v" id="tr-o-c">—</span></div>
+      </div>
+      <div class="sim-note">층마다 R·C를 4토막으로 나눈 카우어 사다리(33마디)를 후방 오일러로 푼다. 발열은 85 °C 값으로 고정(칩 0.429 W는 접합, 형광체 0.160 W는 솔더점). 히트싱크는 12개 공유라 LED 하나에 12 × 5.8 K/W, C/12. 해볼 것: ① 기본: 1 ms 뒤 T<sub>j</sub>가 0.4 K, 1 s 뒤 4 K 오른다. 칩 단(0.40 K)의 63 %는 약 0.46 ms(3장은 단일 지수 1 ms로 어림). 정상 85.2 °C의 절반까지 약 18분, 90 %까지 약 75분. ② 구조 함수에서 보이드 50 %를 주면 접합 근처의 평평한 구간이 0.9 K/W 길어진다. ③ TIM을 0.5 mm로 두껍게 하면 보드 뒤쪽 평평한 구간이 늘어난다. ④ 히트싱크 질량을 줄이면 정상 온도는 같고 도달 시간만 짧아진다.</div>
+    </div>
+  </section>
+
+  <section id="optics">
+    <h2>봉지재와 렌즈: 빛을 패키지 밖으로</h2>
+    <p>칩을 덮는 실리콘 <span class="term">봉지재</span><span class="en">(encapsulant)</span>는 세 가지 일을 한다. 칩과 와이어를 습기·충격에서 지키고, 형광체를 담고, <b>굴절률 정합</b>으로 칩에서 빛을 더 꺼낸다. GaN(2.45)에서 공기로 나가는 탈출 원뿔은 24.1°지만 실리콘(1.41) 쪽으로는 35.1°로 넓어진다(9장 <a href="extraction.html">광 추출</a>). 9장의 광선 추적에서 LX-1의 LEE는 공기 74 % → 메틸 실리콘 돔 85 % → 페닐 실리콘(1.53) 돔 86 %였다.</p>
+    <p>문제는 봉지재에서 공기로 나가는 두 번째 경계다. 봉지재 윗면이 <b>평평하면</b> 그 면에서도 임계각 45.2°(1.41 → 1.0) 밖의 빛이 전반사해 바닥으로 돌아간다. 바닥이 흰 반사재라면 다시 튀어 올라 일부가 나가지만, 돌 때마다 칩·반사재·형광체에 조금씩 흡수된다. 윗면을 <b>반구 돔</b>으로 만들면 칩에서 나온 빛이 돔 면에 거의 수직으로 닿아 전반사가 거의 없다. 칩 가장자리(돔 중심에서 \(r\))에서 나온 빛의 입사각은 \(\sin\theta_i \le r/R\)이므로, 돔 반지름이</p>
+    <div class="formula">$$R_{dome} \ge n\,r \qquad (\sin\theta_i \le r/R \le 1/n)$$<div class="where">이면 어떤 빛도 돔 면에서 전반사하지 않는다(바이어슈트라스 조건의 단순형). LX-1 반폭 0.5 mm, n = 1.41 → 0.71 mm. LX-W 돔 반지름 1.6 mm는 이 조건을 넉넉히 채운다. 수직 입사 프레넬 반사는 \(((n-1)/(n+1))^2\) = 2.9 %(1.41).</div></div>
+    <figure class="diagram">
+      <svg viewBox="0 0 820 260" role="img" aria-label="평평한 봉지재에서 전반사하는 광선과 반구 돔에서 수직에 가깝게 나가는 광선">
+        <g>
+          <text x="190" y="24" class="t t-b t-c">평평한 봉지</text>
+          <rect x="40" y="80" width="300" height="120" class="m-enc"/>
+          <rect x="30" y="80" width="10" height="130" class="m-mold"/><rect x="340" y="80" width="10" height="130" class="m-mold"/>
+          <rect x="30" y="200" width="320" height="10" class="m-mold"/>
+          <rect x="160" y="188" width="60" height="12" class="m-ingan"/>
+          <path d="M190 188 L 210 80 L 226 30" class="pk-ray ks-light"/>
+          <path d="M180 188 L 100 80 L 40 160" class="pk-ray ks-light dash"/>
+          <path d="M200 188 L 300 80 L 340 120" class="pk-ray ks-light dash"/>
+          <text x="80" y="70" class="t t-xs kt-heat">전반사(θ &gt; 45.2°)</text>
+          <text x="250" y="40" class="t t-xs">원뿔 안: 나감</text>
+          <text x="190" y="236" class="t t-xs t-c t-dim">흰 벽·바닥에서 재반사하며 일부 흡수</text>
+        </g>
+        <g transform="translate(420,0)">
+          <text x="190" y="24" class="t t-b t-c">반구 돔(R ≥ n·r)</text>
+          <path d="M60 200 A130 130 0 0 1 320 200 Z" class="m-enc"/>
+          <rect x="40" y="200" width="300" height="10" class="m-cer"/>
+          <rect x="160" y="188" width="60" height="12" class="m-ingan"/>
+          <path d="M170 188 L 90 115 L 50 80" class="pk-ray ks-light"/>
+          <path d="M210 188 L 300 130 L 344 102" class="pk-ray ks-light"/>
+          <path d="M190 188 L 196 70 L 198 36" class="pk-ray ks-light"/>
+          <path d="M190 200 L 60 200" class="dimline"/>
+          <text x="120" y="226" class="t t-xs t-c">R = 1.6 mm</text>
+          <text x="190" y="246" class="t t-xs t-c t-dim">모든 광선이 면에 거의 수직: 전반사 없음, 반사 약 3 %</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 12-7.</b> 봉지재 윗면 모양. 평평한 면은 임계각 밖의 빛을 바닥으로 돌려보내 재흡수 기회를 만든다. 돔은 칩이 돔 반지름의 1/n 안에 있으면 전반사가 없고, 남는 손실은 면마다 약 3 %의 프레넬 반사뿐이다. 돔은 배광도 램버시안에 가깝게 유지한다.</figcaption>
+    </figure>
+    <p>봉지재는 시간이 지나며 <span class="term">황변</span><span class="en">(yellowing)</span>한다. 고온과 강한 청색광에서 고분자 사슬이 산화해 청색을 흡수하는 발색단이 생긴다. 페닐 실리콘은 굴절률이 높아 추출에 유리하지만 메틸 실리콘보다 황변이 빨라, 고출력 조명에는 메틸 계열을 많이 쓴다. 에폭시는 청색·자외선에 훨씬 약해 포탄형에서 백색 LED로 넘어가며 실리콘으로 바뀌었다. 흡수 계수 α가 1 cm⁻¹만 돼도 1.6 mm 돔을 지나는 빛의 약 15 %를 잃는다. 수명 쪽 이야기는 <a href="reliability.html">14장</a>, 성형 공정은 <a href="../../packaging/chapters/molding.html">PackagingBook 몰딩 장</a>에서 다룬다.</p>
+    <div class="sim" id="sim-op">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>봉지재 모양·굴절률·황변: 단면 광선 추적</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="op-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>봉지 모양</span><div class="seg" id="op-s"><button data-value="dome" class="on">반구 돔</button><button data-value="flat">평평</button><button data-value="none">없음(공기)</button></div></div>
+          <label class="ctrl"><span>굴절률 n <output id="op-n-out"></output></span><input type="range" id="op-n" min="1.3" max="1.6" step="0.01" value="1.41"></label>
+          <label class="ctrl"><span>돔 반지름 <output id="op-r-out"></output></span><input type="range" id="op-r" min="0.55" max="2.5" step="0.05" value="1.6"></label>
+          <label class="ctrl"><span>바닥·벽 반사율 <output id="op-f-out"></output></span><input type="range" id="op-f" min="0.5" max="0.98" step="0.01" value="0.93"></label>
+          <label class="ctrl"><span>황변 흡수 α(450 nm) <output id="op-a-out"></output></span><input type="range" id="op-a" min="0" max="3" step="0.05" value="0"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">봉지재 → 공기 η<sub>enc</sub></span><span class="v" id="op-o-e">—</span></div>
+        <div class="stat"><span class="k">칩 LEE(9장)</span><span class="v" id="op-o-l">—</span></div>
+        <div class="stat"><span class="k">패키지 밖 몫</span><span class="v" id="op-o-t">—</span></div>
+        <div class="stat"><span class="k">바닥·벽 흡수 · 봉지재 흡수</span><span class="v" id="op-o-a">—</span></div>
+      </div>
+      <div class="sim-note">2차원 단면 몬테카를로(광선 4,000개, 고정 시드). 칩 윗면(폭 1 mm)에서 램버시안으로 나간 빛이 봉지재 면에서 프레넬 반사·굴절하고, 바닥(칩 자리 0.70, 나머지 반사율 R)과 벽에서 확산 반사한다. 평평한 봉지는 두께 0.6 mm, 폭 3.5 mm 컵. 칩 LEE는 9장 표(공기 0.74, 1.41 → 0.85, 1.53 → 0.86)에서 보간한다. 아래 막대는 공기로 나간 빛의 각도 분포(5° 칸). 해볼 것: ① 기본(돔 1.6 mm, n 1.41): η<sub>enc</sub> 0.99, 패키지 밖 0.84. ② 평평으로 바꾸면 η<sub>enc</sub> 0.93, 바닥 반사율을 0.6으로 낮추면 0.79까지. 평평한 봉지에서는 반사재 품질이 곧 효율이다. ③ 돔 반지름을 0.55 mm(n·r = 0.71 mm 아래)로 줄이면 가장자리 빛이 전반사하기 시작한다. ④ α를 1 cm⁻¹로 주면 돔에서 약 15 % 잃는다.</div>
+    </div>
+    <h3>반사재: 흰 벽과 은</h3>
+    <p>칩 아래와 옆으로 간 빛은 패키지 바닥과 벽이 되돌려 줘야 한다. PLCC의 흰 컵은 산화타이타늄 입자를 섞은 PPA·EMC·실리콘 몰딩 수지로, 확산 반사율이 약 90–95 %다. 리드프레임과 세라믹 패드는 은 도금으로 거울 반사율 약 95 %를 얻는다. 은은 공기 중 황 성분과 만나 검은 황화은이 되며 반사율이 떨어진다(<span class="term">은 황화</span><span class="en">(silver sulfidation)</span>, 14장). 수지 컵은 고온·청색광에 변색한다. 그래서 고출력 패키지는 세라믹 + 실리콘으로, 중저출력은 내열 EMC로 옮겨 갔다.</p>
+  </section>
+
+  <section id="secondary">
+    <h2>2차 광학: TIR 렌즈와 반사경</h2>
+    <p>LX-W는 반치 전각 120°의 <b>램버시안</b> 배광 \(I(\theta) = I_0\cos\theta\)을 낸다. 실내조명에는 알맞지만 스포트라이트·손전등·자동차 전조등에는 너무 넓다. 패키지 밖에 다는 렌즈나 반사경, 곧 <span class="term">2차 광학</span><span class="en">(secondary optics)</span>이 빛을 좁은 빔으로 모은다. 배광을 \(I(\theta) = I_0\cos^m\theta\)로 쓰면</p>
+    <div class="formula">$$\Phi = \int_0^{\pi/2} 2\pi\, I_0 \cos^m\theta \sin\theta\, d\theta = \frac{2\pi I_0}{m+1}, \qquad \cos^m\!\left(\tfrac{\mathrm{FWHM}}{2}\right) = \tfrac12$$<div class="where">램버시안 \(m = 1\): \(I_0 = \Phi/\pi\). LX-W 163 lm → <b>52 cd</b>(2장), 반치 전각 120°. 빔 30°(m = 20.0)로 모으면 효율 90 % 렌즈로 \(I_0 = 0.9 \times 163.5 \times 21/(2\pi)\) ≈ 490 cd, 약 9.5배.</div></div>
+    <p><span class="term">TIR 렌즈</span><span class="en">(total internal reflection lens)</span>는 가운데 볼록 렌즈가 축 근처 빛을 굴절로, 바깥 벽이 큰 각도의 빛을 전반사로 모은다. 모든 빛을 한 번씩 다루므로 효율이 85–92 %로 높다. <b>반사경</b>(포물면 컵)은 입구 반각 \(\theta_c\)보다 큰 각도의 빛 \(\cos^2\theta_c\)만 잡아 모으고, 축 근처의 빛 \(\sin^2\theta_c\)은 그대로 퍼져 나가 넓은 "새는 빛"<span class="en">(spill)</span>이 된다. 렌즈 설계 일반은 <a href="../../optics/chapters/geometric.html">OpticsBook 기하 광학 장</a>을 본다.</p>
+    <figure class="diagram">
+      <svg viewBox="0 0 860 260" role="img" aria-label="TIR 렌즈와 포물면 반사경의 광선 경로">
+        <g>
+          <text x="200" y="24" class="t t-b t-c">TIR 렌즈</text>
+          <path d="M120 220 L 60 60 H 340 L 280 220 Z" class="m-enc"/>
+          <path d="M170 220 Q 200 150 230 220" class="m-glass"/>
+          <rect x="185" y="218" width="30" height="10" class="m-phos"/>
+          <path d="M200 220 L 200 30" class="pk-ray ks-light"/><path d="M195 220 L 185 160 L 185 30" class="pk-ray ks-light"/><path d="M205 220 L 215 160 L 215 30" class="pk-ray ks-light"/>
+          <path d="M190 222 L 110 196 L 120 170 L 120 30" class="pk-ray ks-light"/><path d="M210 222 L 290 196 L 280 170 L 280 30" class="pk-ray ks-light"/>
+          <text x="60" y="190" class="t t-xs">측벽 전반사</text><text x="216" y="190" class="t t-xs">가운데 굴절</text>
+          <text x="200" y="250" class="t t-xs t-c t-dim">효율 약 90 %, 빔 5–60°</text>
+        </g>
+        <g transform="translate(440,0)">
+          <text x="200" y="24" class="t t-b t-c">포물면 반사경</text>
+          <path d="M80 50 Q 140 230 200 225 Q 260 230 320 50" class="s-line" fill="none" stroke-width="3"/>
+          <rect x="185" y="218" width="30" height="10" class="m-phos"/>
+          <path d="M195 220 L 110 140 L 110 30" class="pk-ray ks-light"/><path d="M205 220 L 290 140 L 290 30" class="pk-ray ks-light"/>
+          <path d="M200 220 L 160 40" class="pk-ray ks-light dash"/><path d="M200 220 L 240 40" class="pk-ray ks-light dash"/>
+          <path d="M200 220 L 200 50" class="dimline"/>
+          <text x="248" y="80" class="t t-xs">θ_c 안: 그대로 퍼짐(spill)</text>
+          <text x="30" y="160" class="t t-xs">θ_c 밖: 반사해 모임</text>
+          <text x="200" y="250" class="t t-xs t-c t-dim">잡는 몫 cos²θ_c × 반사율</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 12-8.</b> 2차 광학. TIR 렌즈는 축 근처 빛을 가운데 볼록면으로, 큰 각도의 빛을 측벽 전반사로 평행하게 만든다. 반사경은 입구 반각 \(\theta_c\)보다 바깥쪽 빛만 반사해 모으고, 안쪽 빛은 손대지 않아 빔 둘레에 넓은 빛이 남는다. 반사경 반사율은 알루미늄 약 90 %.</figcaption>
+    </figure>
+    <div class="sim" id="sim-bm">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>배광 극좌표와 빔 각</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="bm-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>광학</span><div class="seg" id="bm-m"><button data-value="lamb" class="on">맨 LX-W</button><button data-value="tir">TIR 렌즈</button><button data-value="refl">반사경</button></div></div>
+          <label class="ctrl"><span>목표 빔 FWHM <output id="bm-w-out"></output></span><input type="range" id="bm-w" min="6" max="90" step="1" value="30"></label>
+          <label class="ctrl"><span>렌즈 효율 <output id="bm-e-out"></output></span><input type="range" id="bm-e" min="0.7" max="0.95" step="0.01" value="0.9"></label>
+          <label class="ctrl"><span>반사경 입구 반각 θ<sub>c</sub> <output id="bm-c-out"></output></span><input type="range" id="bm-c" min="10" max="70" step="1" value="40"></label>
+          <div class="ctrl"><span>광원</span><div class="seg" id="bm-p"><button data-value="163.5" class="on">LX-W 25 °C</button><button data-value="141.8">LX-W 85 °C</button></div></div>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">축 광도 I<sub>0</sub></span><span class="v" id="bm-o-i">—</span></div>
+        <div class="stat"><span class="k">실제 FWHM</span><span class="v" id="bm-o-w">—</span></div>
+        <div class="stat"><span class="k">나간 광속 · 빔 안</span><span class="v" id="bm-o-f">—</span></div>
+        <div class="stat"><span class="k">2 m 축 조도</span><span class="v" id="bm-o-e">—</span></div>
+      </div>
+      <div class="sim-note">극좌표: 반지름이 광도(cd, 최대값으로 정규화), 회색 점선은 맨 LX-W 램버시안. 반사경은 잡은 빛 \(\Phi\cos^2\theta_c R\)을 cos<sup>m</sup> 빔으로, 새는 빛 \(\Phi\sin^2\theta_c\)을 θ<sub>c</sub>에서 잘린 램버시안으로 더한다. 조도 E = I₀/d²(2장 역제곱). 해볼 것: ① 맨 LX-W: I₀ 52.0 cd, FWHM 120°. 85 °C 광원이면 45.1 cd. ② TIR 30°: 492 cd(9.5배), 2 m에서 123 lx. ③ 반사경 30°, θ<sub>c</sub> 40°: 빔 몫이 줄어 341 cd, 새는 빛이 넓은 바닥을 만든다. θ<sub>c</sub>를 20°로 좁히면 486 cd로 TIR 렌즈와 비슷해진다(반사경이 깊어진다). ④ 목표 빔을 10°로 좁히면 I₀ 약 4,300 cd. 실제로는 광원 크기(LX-W 돔 3.2 mm) 때문에 렌즈 지름이 커야 한다(에탕듀).</div>
+    </div>
+    <div class="callout fab"><strong>LX-W 한 개로 만드는 스포트라이트</strong>맨 LX-W(163 lm, 25 °C)의 축 광도는 Φ/π = 52 cd다. 지름 약 20 mm TIR 렌즈(효율 0.90)로 30° 빔을 만들면 147 lm이 나가고 축 광도는 약 490 cd, 2 m 거리 축 조도는 123 lx다. 같은 광속으로 램버시안 52 cd일 때 13 lx이니 축 방향 밝기가 9.5배다. 광속은 오히려 10 % 줄었다. 2차 광학은 빛을 만들지 않고 방향만 바꾼다.</div>
+  </section>
+
+  <section id="model3d">
+    <h2>LX-W 3D 분해: 열은 아래로, 빛은 위로</h2>
+    <p>지금까지의 층을 한 모델로 모은다. 세라믹 AlN 기판(3.5 × 3.5 × 0.5 mm) 윗면에 금 도금 배선과 정전기 보호 제너 다이오드가 있고, 그 위에 LX-1 플립칩이 AuSn 범프로 붙는다. 칩을 YAG:Ce 형광체 층이 덮고, 맨 위에 반지름 1.6 mm 실리콘 돔이 있다. 바닥에는 양·음 전극과 가운데 방열 패드가 있다. 분해 슬라이더로 층을 띄우고, 열 화살표(아래로)와 빛 화살표(위로)를 켜 본다. 화살표 굵기는 350 mA·85 °C의 열(칩 0.429 W, 형광체 0.160 W)과 빛(백색 0.40 W)에 비례한다.</p>
+    <div class="sim" id="sim-x3">
+      <div class="sim-head"><span class="sim-tag three">3D</span><h3>LX-W 분해 모델: 열과 빛의 길</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view three" id="x3-v"></div>
+        <div class="sim-controls">
+          <label class="ctrl"><span>분해 <output id="x3-e-out"></output></span><input type="range" id="x3-e" min="0" max="1" step="0.01" value="0.45"></label>
+          <label class="ctrl"><span>전류 <output id="x3-i-out"></output></span><input type="range" id="x3-i" min="0.05" max="1.5" step="0.01" value="0.35"></label>
+          <label class="check"><input type="checkbox" id="x3-h" checked> 열 화살표(아래)</label>
+          <label class="check"><input type="checkbox" id="x3-l" checked> 빛 화살표(위)</label>
+          <label class="check"><input type="checkbox" id="x3-lb" checked> 라벨</label>
+          <button class="btn" id="x3-reset">시점 초기화</button>
+          <div class="step-desc pk-pick" id="x3-d">부품을 눌러 보세요.</div>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">T<sub>j</sub>(LX-Lamp 안)</span><span class="v" id="x3-o-t">—</span></div>
+        <div class="stat"><span class="k">칩 열 · 형광체 열</span><span class="v" id="x3-o-q">—</span></div>
+        <div class="stat"><span class="k">백색 출력 · 광속</span><span class="v" id="x3-o-l">—</span></div>
+      </div>
+      <div class="sim-note">전류를 바꾸면 LX-Lamp 전체(12개 직렬, 같은 열 회로)를 다시 풀어 화살표 굵기와 판독값이 바뀐다. 해볼 것: ① 350 mA: T<sub>j</sub> 85.2 °C, 열 0.43 + 0.16 W, 백색 0.40 W·142 lm. 빛 화살표보다 열 화살표가 굵다. ② 1.5 A로 올리면 열이 빛보다 훨씬 빨리 늘어난다(열 드룹, 8장). ③ 부품을 누르면 층별 열저항이 나온다.</div>
+    </div>
+    <figure class="diagram">
+      <svg viewBox="0 0 860 250" role="img" aria-label="LX-Lamp 모듈 구성. MCPCB 위 LX-W 12개, 히트싱크, 확산판, 드라이버">
+        <rect x="40" y="120" width="420" height="16" class="m-al"/><rect x="40" y="114" width="420" height="6" class="m-pcb"/>
+        <g class="m-cer"><rect x="52" y="104" width="22" height="10"/><rect x="86" y="104" width="22" height="10"/><rect x="120" y="104" width="22" height="10"/><rect x="154" y="104" width="22" height="10"/><rect x="188" y="104" width="22" height="10"/><rect x="222" y="104" width="22" height="10"/><rect x="256" y="104" width="22" height="10"/><rect x="290" y="104" width="22" height="10"/><rect x="324" y="104" width="22" height="10"/><rect x="358" y="104" width="22" height="10"/><rect x="392" y="104" width="22" height="10"/><rect x="426" y="104" width="22" height="10"/></g>
+        <path d="M30 70 Q 250 40 470 70" class="s-line dash" fill="none"/><text x="250" y="36" class="t t-sm t-c">확산판(투과 0.90)</text>
+        <rect x="40" y="136" width="420" height="10" class="m-tim"/>
+        <rect x="30" y="146" width="440" height="24" class="m-al"/>
+        <g class="m-al"><rect x="40" y="170" width="12" height="50"/><rect x="80" y="170" width="12" height="50"/><rect x="120" y="170" width="12" height="50"/><rect x="160" y="170" width="12" height="50"/><rect x="200" y="170" width="12" height="50"/><rect x="240" y="170" width="12" height="50"/><rect x="280" y="170" width="12" height="50"/><rect x="320" y="170" width="12" height="50"/><rect x="360" y="170" width="12" height="50"/><rect x="400" y="170" width="12" height="50"/><rect x="440" y="170" width="12" height="50"/></g>
+        <text x="250" y="96" class="t t-xs t-c">LX-W × 12 직렬, 350 mA, 34.0 V</text>
+        <text x="250" y="244" class="t t-sm t-c kt-heat">히트싱크–공기 5.8 K/W, T_hs 81 °C</text>
+        <rect x="520" y="80" width="150" height="70" rx="8" class="k-elec"/><text x="595" y="108" class="t t-b t-c">LX-Drv</text><text x="595" y="128" class="t t-xs t-c">벅 정전류, 효율 92 %</text>
+        <path d="M520 115 H 470" class="arr"/>
+        <text x="760" y="70" class="t t-sm t-c">입력 12.9 W</text>
+        <text x="760" y="100" class="t t-sm t-c kt-light">기구 1,530 lm</text>
+        <text x="760" y="130" class="t t-sm t-c">118 lm/W</text>
+        <text x="760" y="160" class="t t-sm t-c kt-heat">열 약 8.5 W</text>
+        <path d="M700 115 H 672" class="arr"/>
+      </svg>
+      <figcaption><b>그림 12-9.</b> LX-Lamp 구성. LX-W 12개를 알루미늄 MCPCB에 직렬로 붙이고 TIM을 사이에 두어 히트싱크에 단다. 드라이버 LX-Drv(<a href="driver.html">13장</a>)가 48 V에서 350 mA를 만든다. LED가 내는 열 7.07 W에 드라이버 손실 약 1.0 W가 더해져 입력 12.9 W 중 약 8.5 W가 열이 되고, 1,530 lm(약 4.4 W의 빛)만 기구 밖으로 나간다.</figcaption>
+    </figure>
+  </section>
+
+  <section class="keypoints" id="summary">
+    <h2>핵심 정리</h2>
+    <ol>
+      <li>패키지는 열을 빼는 능력에 따라 포탄형(150–250 K/W) → PLCC(15–40) → 세라믹 고출력(2–6, LX-W 3.0) → COB(전체 0.2–1) → CSP(1–3)로 발전했다. 같은 에피를 같은 전류 밀도로 쓰면 lm/W는 비슷하고, 낼 수 있는 광속과 면적당 광속이 다르다.</li>
+      <li>플립칩은 열이 GaN 수 µm와 범프만 지나 칩+범프가 약 0.9 K/W다. 수평형은 사파이어 150 µm 하나가 약 4.3 K/W를 더한다. 접합재는 AuSn·솔더·은 소결이 좋고, 보이드는 덮임 면적을 줄여 열저항을 키운다.</li>
+      <li>층 열저항은 \(t/kA\)에 열 퍼짐 저항을 더한다. LX-W R<sub>th,j-sp</sub> = 0.05 + 0.88 + 1.85 + 0.22 = 2.99 K/W, 보드 5.00 K/W이고, 층 구조 8.0 K/W 중 4.6 K/W가 퍼짐 몫이다. 퍼짐 저항 때문에 판에는 최적 두께가 있다.</li>
+      <li>LX-Lamp에서 온도 상승 45 K의 90 %는 히트싱크(12개 공유 5.8 K/W)가 만든다. 세라믹을 Al₂O₃로 바꾸는 것보다 히트싱크를 반으로 줄이는 효과가 훨씬 크다.</li>
+      <li>발열이 \(T_j\)에 따라 변하므로 \(T_j\)는 고정점 반복으로 푼다: 40 → 84.07 → 85.18 → 85.21 °C. 히트싱크 81.0 °C, 솔더점 83.9 °C, 1,700 lm, 기구 1,530 lm, 118 lm/W.</li>
+      <li>과도 응답은 층별 R·C 사다리로 계산한다. 칩 단은 약 0.5 ms, 세라믹 수십 ms, 보드 수 초, 히트싱크 수십 분. 구조 함수는 누적 R–C 곡선으로, 보이드·TIM 불량을 곡선이 밀리는 것으로 찾는다.</li>
+      <li>봉지재는 굴절률 정합으로 칩 LEE를 74 → 85 %로 올리고, 반구 돔(R ≥ n·r)은 봉지재–공기 면의 전반사를 없앤다. 평평한 봉지는 반사재 품질에 크게 좌우된다. 황변(α 1 cm⁻¹)은 돔에서 약 15 %를 잃게 한다.</li>
+      <li>2차 광학은 \(I_0 = (m+1)\Phi/2\pi\)로 축 광도를 키운다. LX-W 램버시안 52 cd가 TIR 30° 렌즈로 약 490 cd가 된다. 반사경은 \(\cos^2\theta_c\)만 모으고 나머지는 새는 빛이 된다.</li>
+    </ol>
+  </section>
+
+  <section class="quiz-sec" id="quiz">
+    <h2>확인 퀴즈</h2>
+    <div class="quiz">
+      <div class="quiz-q"><p>LX-1을 수평형(사파이어를 아래로)으로 붙이면 플립칩보다 열저항이 크게 느는 주된 이유는?</p><div class="opts">
+        <button class="opt">금선이 열을 너무 많이 가져가서</button>
+        <button class="opt" data-correct>MQW의 열이 사파이어 150 µm(35 W/m·K)를 통과해야 해서</button>
+        <button class="opt">AuSn을 쓸 수 없어서</button>
+        <button class="opt">빛이 아래로 나가 형광체가 데워져서</button>
+      </div><div class="quiz-exp">사파이어 150 µm를 1 mm²에서 지나면 \(150\times10^{-6}/(35\times10^{-6})\) ≈ 4.3 K/W다. 금선은 열저항이 약 9,600 K/W라 열 통로가 아니다. 플립칩은 GaN 수 µm와 범프만 지나 칩+범프 약 0.9 K/W다.</div></div>
+      <div class="quiz-q"><p>LX-Lamp에서 접합 온도를 가장 크게 낮추는 단일 변경은?</p><div class="opts">
+        <button class="opt">AlN 세라믹을 0.5 mm에서 0.3 mm로 얇게</button>
+        <button class="opt">범프 덮임률을 25 %에서 35 %로</button>
+        <button class="opt">구리 박을 1 oz에서 2 oz로</button>
+        <button class="opt" data-correct>히트싱크 열저항을 5.8에서 2.9 K/W로</button>
+      </div><div class="quiz-exp">히트싱크는 12개 LED의 열 7.07 W가 모두 지나므로 LED 하나에서 보면 69.6 K/W처럼 작용하고, 45 K 상승의 90 %(41 K)를 만든다. 반으로 줄이면 T<sub>j</sub>가 약 21 K 내려간다. 다른 변경은 1 K도 안 된다(구리 2 oz −0.7 K, 덮임률 35 % −0.1 K, 세라믹 0.3 mm는 거의 0).</div></div>
+      <div class="quiz-q"><p>보드의 구리 박(35 µm)은 1차원 저항이 0.004 K/W인데 열 회로에서 2.85 K/W를 차지한다. 왜인가?</p><div class="opts">
+        <button class="opt" data-correct>얇은 구리가 작은 패드의 열을 넓게 퍼뜨리는 동안 아래 절연층이 열을 잘 받지 않아 퍼짐 저항이 커서</button>
+        <button class="opt">구리의 열전도율이 실제로는 2 W/m·K라서</button>
+        <button class="opt">구리와 솔더 사이 접촉 저항 때문에</button>
+        <button class="opt">구리 박에서 형광체 열이 합류해서</button>
+      </div><div class="quiz-exp">구리는 400 W/m·K지만 35 µm로 얇아 옆으로 열을 나르는 단면이 작다. 아래 절연층(2 W/m·K)이 열을 잘 받지 않으면(Bi ≈ 0.13) 열이 패드 아래로 몰려 퍼짐 저항이 커진다. 2 oz 구리로 바꾸면 보드가 5.0 → 3.9 K/W다.</div></div>
+      <div class="quiz-q"><p>LX-Lamp의 \(T_j\)를 한 번의 계산이 아니라 반복으로 구하는 이유는?</p><div class="opts">
+        <button class="opt">열 회로가 비선형이라서</button>
+        <button class="opt">히트싱크가 12개라서</button>
+        <button class="opt" data-correct>발열(IQE·\(V_F\)·형광체 열소광)이 \(T_j\)에 따라 변하므로 \(T_j\)와 발열이 서로를 정해서</button>
+        <button class="opt">주위 온도가 시간에 따라 변해서</button>
+      </div><div class="quiz-exp">\(T_j\)가 오르면 IQE가 떨어져 칩 열이 늘고, \(V_F\)는 내려가 입력이 줄고, 형광체 효율도 떨어진다. 40 °C 발열로 한 번 계산하면 84.07 °C, 반복하면 85.18 → 85.21 °C로 수렴한다.</div></div>
+      <div class="quiz-q"><p>과도 열 측정의 구조 함수에서 다이 접합에 보이드가 생기면 어떻게 보이는가?</p><div class="opts">
+        <button class="opt">곡선 끝의 전체 열용량이 커진다</button>
+        <button class="opt" data-correct>접합 근처의 평평한(저항이 큰) 구간이 길어져 이후 곡선 전체가 오른쪽으로 밀린다</button>
+        <button class="opt">히트싱크 구간의 기울기가 가팔라진다</button>
+        <button class="opt">구조 함수는 보이드에 영향을 받지 않는다</button>
+      </div><div class="quiz-exp">보이드는 접합층의 저항을 늘리지만 열용량은 거의 바꾸지 않는다. 누적 R–C 곡선에서 그 층 구간의 가로 길이가 늘고, 그 뒤 구간이 통째로 오른쪽으로 밀린다. 보이드 50 %면 약 0.9 K/W 밀린다.</div></div>
+      <div class="quiz-q"><p>n = 1.41 실리콘 반구 돔에서 칩(반폭 0.5 mm)의 빛이 돔 면에서 전반사하지 않으려면 돔 반지름이 최소 얼마여야 하는가?</p><div class="opts">
+        <button class="opt">0.35 mm</button>
+        <button class="opt">0.50 mm</button>
+        <button class="opt" data-correct>약 0.71 mm</button>
+        <button class="opt">1.41 mm</button>
+      </div><div class="quiz-exp">중심에서 \(r\) 떨어진 점의 빛은 돔 면에서 \(\sin\theta_i \le r/R\)이다. 이것이 \(1/n\)보다 작으면 전반사가 없으므로 \(R \ge n r\) = 1.41 × 0.5 = 0.71 mm. LX-W의 1.6 mm는 넉넉하다.</div></div>
+      <div class="quiz-q"><p>LX-W(163 lm, 램버시안)에 효율 0.90인 TIR 렌즈를 달아 반치 전각 30° 빔(\(m\) ≈ 20)을 만들면 축 광도는 대략?</p><div class="opts">
+        <button class="opt">52 cd</button>
+        <button class="opt">147 cd</button>
+        <button class="opt">약 260 cd</button>
+        <button class="opt" data-correct>약 490 cd</button>
+      </div><div class="quiz-exp">\(I_0 = (m+1)\Phi/2\pi = 21 \times 0.9 \times 163.5/2\pi\) ≈ 490 cd. 맨 LX-W는 \(\Phi/\pi\) = 52 cd다. 광속은 10 % 줄지만 축 방향 밝기는 9.5배다.</div></div>
+      <div class="quiz-q"><p>고출력 조명 패키지에서 굴절률이 높은 페닐 실리콘(1.53) 대신 메틸 실리콘(1.41)을 많이 쓰는 이유로 가장 알맞은 것은?</p><div class="opts">
+        <button class="opt" data-correct>페닐 실리콘은 열·청색광에 황변이 빨라 수명 동안 잃는 빛이 LEE 이득(약 1 %p)보다 커서</button>
+        <button class="opt">메틸 실리콘의 열전도율이 100배 높아서</button>
+        <button class="opt">굴절률이 낮을수록 탈출 원뿔이 넓어져서</button>
+        <button class="opt">페닐 실리콘은 형광체를 섞을 수 없어서</button>
+      </div><div class="quiz-exp">9장 광선 추적에서 1.41 → 1.53은 LEE를 85 → 86 %로 1 %p 올린다. 반면 황변 흡수 α가 1 cm⁻¹만 돼도 돔에서 약 15 %를 잃는다. 두 실리콘 모두 열전도율은 약 0.2 W/m·K다.</div></div>
+      <div class="quiz-q"><p>LX-Lamp 히트싱크(알루미늄 300 g, 270 J/K, 5.8 K/W)를 켠 뒤 접합 온도가 정상값에 가까워지는 데 걸리는 시간 규모는?</p><div class="opts">
+        <button class="opt">약 1 ms</button>
+        <button class="opt">약 1 s</button>
+        <button class="opt" data-correct>수십 분(시상수 약 26분)</button>
+        <button class="opt">수십 시간</button>
+      </div><div class="quiz-exp">\(\tau = RC\) = 5.8 × 270 ≈ 1,570 s ≈ 26분. 칩 단(약 0.5 ms)과 세라믹(수십 ms)은 금방 차지만, 온도 상승의 90 %를 만드는 히트싱크가 천천히 데워져 정상 상태의 90 %까지 약 75분이 걸린다. 광속 측정 전에 안정화 시간을 두는 이유다.</div></div>
+    </div>
+  </section>
+</main>
+<script>
+/* model:net */
+/* LX-W·LX-Lamp 열 회로. 단위: 길이 m, 면적 m², k W/m·K, C J/K, R K/W, 온도 °C */
+var PK = { N: 12, Ta: 40, Rhs: 5.8, Rb: 5.0, Rj: 3.0, diff: 0.90, drv: 0.92, Tmax: 400, Csink: 270 };
+/* LX-W 백색 변환 0.737·LER 353 lm/W: 8장 LX-Lamp 반복(droop.html LAMP)과 같은 LX 표의 반올림 값을 써서 두 장의 반복 경로를 맞춘다 */
+var PK_EFF = 0.737, PK_LER = 353;
+/** 형광체 열소광(1장): 1 − 0.0005(T − 25) */
+function pkQth(T) { return Math.min(1, Math.max(0, 1 - 0.0005 * (T - 25))); }
+/** LED 한 개(LX-W): 전류 I, 접합 T → 칩 발열 Qc, 형광체 발열 Qph(빠져나가지 못한 광출력), 광속 */
+function pkLED(I, T, chip) {
+  var o = { T: T }; if (chip) { o.active = chip.active; o.diode = chip.diode; }
+  var p = LD.led.lxPoint(Math.max(0, I), o), white = p.Popt * PK_EFF * pkQth(T);
+  return { p: p, V: p.V, Pel: p.Pel, Popt: p.Popt, Qc: Math.max(0, p.heat), Qph: Math.max(0, p.Popt - white), white: white, lm: white * PK_LER };
+}
+/** 열 퍼짐 무차원 저항(Lee·Song·Au·Moran 1995 근사): ψ = ½(1−ε)^{3/2} φc */
+function pkPsi(eps, tau, Bi) {
+  eps = Math.min(1, Math.max(1e-6, eps));
+  var lam = Math.PI + 1 / (Math.sqrt(Math.PI) * eps), th = Math.tanh(lam * Math.max(0, tau));
+  var phi = !(Bi < Infinity) ? th : (th + lam / Bi) / (1 + (lam / Bi) * th);
+  return 0.5 * Math.pow(1 - eps, 1.5) * phi;
+}
+/** 층 목록(위 → 아래) → 층마다 1차원 R = t/(kA)와 퍼짐 R. 아래층 저항이 Bi(바닥 열전달)를 정한다. */
+function pkStack(L) {
+  var out = new Array(L.length), below = 0;
+  for (var i = L.length - 1; i >= 0; i--) {
+    var l = L[i], k = l.k * (l.cov == null ? 1 : Math.max(1e-4, l.cov)), A = l.A, r1 = l.t / (k * A);
+    var src = l.src || (i > 0 ? L[i - 1].A : A), rs = 0, Bi = Infinity;
+    if (src < A * 0.999) {
+      var a = Math.sqrt(src / Math.PI), b = Math.sqrt(A / Math.PI);
+      Bi = below > 0 ? b / (below * A * k) : Infinity;
+      rs = pkPsi(a / b, l.t / b, Bi) / (Math.sqrt(Math.PI) * k * a);
+    }
+    out[i] = { id: l.id, name: l.name, grp: l.grp, r1: r1, rs: rs, R: r1 + rs, Bi: Bi };
+    below += r1 + rs;
+  }
+  return out;
+}
+var PK_CER = { aln: { k: 170, rc: 2.42e6, name: "AlN" }, alo: { k: 25, rc: 3.03e6, name: "Al₂O₃" } };
+/** LX-W를 LX-Lamp MCPCB에 단 층 구조. o: cov(범프 덮임률) voids(빈 곳) cer tc(mm) cu(µm) dk dt(µm) tim(mm) timk */
+function pkLayers(o) {
+  o = Object.assign({ cov: 0.25, voids: 0, cer: "aln", tc: 0.5, cu: 35, dk: 2, dt: 80, tim: 0.1, timk: 3 }, o || {});
+  var c = PK_CER[o.cer] || PK_CER.aln, mm2 = 1e-6;
+  return [
+    { id: "gan", name: "칩 GaN·Ag", grp: "j", t: 5e-6, k: 130, A: 0.8 * mm2, src: 0.8 * mm2, C: 4.8e-4, mat: "gan" },
+    { id: "bump", name: "범프 AuSn", grp: "j", t: 10e-6, k: 57, cov: o.cov * (1 - o.voids), A: 0.8 * mm2, C: 4.4e-6, mat: "au" },
+    { id: "cer", name: "세라믹 " + c.name, grp: "j", t: o.tc * 1e-3, k: c.k, A: 4.8 * mm2, src: 1.0 * mm2, C: c.rc * 12.25 * mm2 * o.tc * 1e-3, mat: "cer" },
+    { id: "sol", name: "솔더 SAC", grp: "j", t: 60e-6, k: 58, A: 4.8 * mm2, C: 4.9e-4, mat: "sol" },
+    { id: "cu", name: "구리 박", grp: "b", t: o.cu * 1e-6, k: 400, A: 25 * mm2, C: 3.45e6 * 25 * mm2 * o.cu * 1e-6, mat: "cu" },
+    { id: "diel", name: "절연층", grp: "b", t: o.dt * 1e-6, k: o.dk, A: 25 * mm2, C: 2.0e6 * 25 * mm2 * o.dt * 1e-6, mat: "pcb" },
+    { id: "al", name: "Al 베이스", grp: "b", t: 1.5e-3, k: 200, A: 900 * mm2, C: 2.42e6 * 900 * mm2 * 1.5e-3, mat: "al" },
+    { id: "tim", name: "TIM", grp: "b", t: o.tim * 1e-3, k: o.timk, A: 900 * mm2, C: 2.0e6 * 900 * mm2 * o.tim * 1e-3, mat: "tim" }
+  ];
+}
+/** 층 구조 → R_th,j-sp, R_board 합 */
+function pkNet(o) {
+  var st = pkStack(pkLayers(o)), Rj = 0, Rb = 0, Rs = 0;
+  st.forEach(function (r) { if (r.grp === "j") Rj += r.R; else Rb += r.R; Rs += r.rs; });
+  return { st: st, Rj: Rj, Rb: Rb, Rspread: Rs };
+}
+/** g(T): 접합 온도 T를 가정했을 때 열 회로가 돌려주는 접합 온도 */
+function pkG(T, c) {
+  var L = pkLED(c.I, T, c.chip), Q = L.Qc + L.Qph, Ths = c.Ta + c.N * c.Rhs * Q, Tsp = Ths + c.Rb * Q;
+  return { T: Tsp + c.Rj * L.Qc, Ths: Ths, Tsp: Tsp, L: L, Q: Q };
+}
+/** 전기–열 고정점 반복 T_{k+1} = g(T_k), T_0 = T_a */
+function pkSolve(o) {
+  var c = Object.assign({ I: 0.35, Rj: PK.Rj, Rb: PK.Rb, Rhs: PK.Rhs, Ta: PK.Ta, N: PK.N }, o || {});
+  var T = c.Ta, path = [T], status = "slow", tol = c.tol || 0.01;
+  for (var k = 0; k < 300; k++) {
+    var g = pkG(T, c);
+    if (!isFinite(g.T) || g.T > PK.Tmax) { path.push(Math.min(isFinite(g.T) ? g.T : 1e4, 1e4)); status = "runaway"; T = g.T; break; }
+    path.push(g.T);
+    if (Math.abs(g.T - T) < tol) { T = g.T; status = "ok"; break; }
+    T = g.T;
+  }
+  var f = pkG(Math.min(isFinite(T) ? T : PK.Tmax, PK.Tmax), c), Pled = f.L.Pel * c.N, lm = f.L.lm * c.N;
+  return { T: T, path: path, status: status, Ths: f.Ths, Tsp: f.Tsp, led: f.L, Q: f.Q, Qtot: f.Q * c.N, lm: lm, lmLum: lm * PK.diff,
+    Pled: Pled, Vstr: f.L.V * c.N, Pin: Pled / PK.drv, sys: Pled > 0 ? (lm * PK.diff) / (Pled / PK.drv) : 0, c: c };
+}
+/** 층 경계 온도: 칩 열 Qc는 접합–솔더점 층을, Qc + Qph는 보드 층을 지난다. 위 → 아래 [T_위, T_아래] */
+function pkTemps(st, Qc, Qph, Tsp) {
+  var i, t = Tsp, rows = [];
+  for (i = 0; i < st.length; i++) if (st[i].grp === "b") { var d = st[i].R * (Qc + Qph); rows[i] = [t, t - d]; t -= d; }
+  t = Tsp;
+  for (i = st.length - 1; i >= 0; i--) if (st[i].grp === "j") { var dj = st[i].R * Qc; rows[i] = [t + dj, t]; t += dj; }
+  return rows;
+}
+/* /model:net */
+
+/* model:fam */
+/* 패키지 형태 비교(교육용 대표값). n: 칩 수, act: 칩 활성 면적 mm², I: 칩당 정격 A, Rjc: 칩 하나의 접합–케이스(솔더점) K/W, Rca: 패키지 전체의 케이스–공기 K/W(전형적 실장) */
+var FAM = [
+  { id: "t5", name: "5 mm 포탄형", n: 1, act: 0.07, I: 0.02, Imax: 0.03, Rjc: 150, Rca: 200, Tjm: 100, area: 19.6 },
+  { id: "plcc", name: "PLCC 리드프레임", n: 1, act: 0.2, I: 0.1, Imax: 0.15, Rjc: 25, Rca: 40, Tjm: 115, area: 9 },
+  { id: "cer", name: "세라믹 고출력", n: 1, act: 0.8, I: 0.35, Imax: 1.5, Rjc: 3.0, Rca: 15, Tjm: 150, area: 12.25 },
+  { id: "cob", name: "COB", n: 36, act: 0.2, I: 0.1, Imax: 0.15, Rjc: 12, Rca: 4.0, Tjm: 140, area: 361 },
+  { id: "csp", name: "CSP", n: 1, act: 0.8, I: 0.35, Imax: 1.0, Rjc: 1.5, Rca: 20, Tjm: 150, area: 1.44 }
+];
+function famChip(f) {
+  var LX = LD.led.LX;
+  return { active: f.act, diode: { Rs: (LX.diode.Rs * LX.chip.active) / f.act, Is: (LX.diode.Is * f.act) / LX.chip.active } };
+}
+/** 패키지 f를 정격의 frac배 전류, 주위 Ta에서: 자기 가열 반복 */
+function famPoint(f, frac, Ta, rs) {
+  var I = Math.max(0, frac) * f.I, chip = famChip(f), T = Ta, L = null, Tc = Ta, ok = false;
+  for (var k = 0; k < 200; k++) {
+    L = pkLED(I, T, chip);
+    Tc = Ta + f.n * (L.Qc + L.Qph) * f.Rca * (rs == null ? 1 : rs);
+    var Tn = Tc + f.Rjc * L.Qc;
+    if (!isFinite(Tn) || Tn > PK.Tmax) { T = PK.Tmax; break; }
+    if (Math.abs(Tn - T) < 1e-4) { T = Tn; ok = true; break; }
+    T = Tn;
+  }
+  var P = L.Pel * f.n, lm = L.lm * f.n;
+  return { I: I, Tj: T, Tc: Tc, lm: lm, P: P, lmW: P > 0 ? lm / P : 0, over: I > f.Imax + 1e-12, hot: T > f.Tjm, ok: ok, J: L.p.J };
+}
+/* /model:fam */
+
+/* model:attach */
+/* 칩 방향과 다이 접합재. k: W/m·K(AuSn·은 소결·은 에폭시는 교육용 대표값, SAC·실리콘은 LX 표) */
+var ATT = {
+  ausn: { name: "AuSn 공정", k: 57 }, sac: { name: "SAC 솔더", k: 58 }, agsint: { name: "은 소결", k: 150 },
+  agepx: { name: "은 에폭시", k: 20 }, sil: { name: "실리콘 접착제", k: 0.2 }
+};
+/** 칩·접합층(위 → 아래). flip: 플립칩(범프 덮임률 25 %), 아니면 사파이어를 아래로 둔 수평형 */
+function attLayers(o) {
+  var m = ATT[o.mat] || ATT.ausn, t = Math.max(0.5, o.t == null ? 10 : o.t) * 1e-6, v = Math.min(0.95, Math.max(0, o.voids || 0)), mm2 = 1e-6;
+  if (o.flip) return [
+    { name: "GaN·Ag", t: 5e-6, k: 130, A: 0.8 * mm2, src: 0.8 * mm2 },
+    { name: "범프 " + m.name, t: t, k: m.k, cov: 0.25 * (1 - v), A: 0.8 * mm2 }];
+  return [
+    { name: "GaN 7 µm", t: 7e-6, k: 130, A: 0.8 * mm2, src: 0.8 * mm2 },
+    { name: "사파이어 150 µm", t: 150e-6, k: 35, A: 1.0 * mm2 },
+    { name: "접합 " + m.name, t: t, k: m.k, cov: 1 - v, A: 1.0 * mm2 }];
+}
+/** 칩+접합 R, 세라믹+솔더(층 구조 기본값) 더해 R_th,j-sp */
+function attPoint(o) {
+  var st = pkStack(attLayers(o)), Rc = st.reduce(function (a, r) { return a + r.R; }, 0);
+  var net = pkNet({}), Rcer = net.st[2].R + net.st[3].R;
+  return { st: st, Rchip: Rc, Rcer: Rcer, Rj: Rc + Rcer };
+}
+/* /model:attach */
+
+/* model:spread */
+/** 정사각 열원(한 변 a mm)이 한 변 b mm, 두께 t mm, 열전도율 k인 판 위에 있고 판 바닥 열전달 계수가 h(W/m²K)일 때 */
+function spreadR(o) {
+  var As = o.a * o.a * 1e-6, Ab = o.b * o.b * 1e-6, a = Math.sqrt(As / Math.PI), b = Math.sqrt(Ab / Math.PI), t = Math.max(1e-6, o.t * 1e-3);
+  var r1 = t / (o.k * Ab), Bi = (o.h * b) / o.k, rs = a >= b ? 0 : pkPsi(a / b, t / b, Bi) / (Math.sqrt(Math.PI) * o.k * a), rh = 1 / (o.h * Ab);
+  return { r1: r1, rs: rs, rh: rh, R: r1 + rs + rh, Bi: Bi, eps: Math.min(1, a / b), tau: t / b };
+}
+/** 두께를 0.02–20 mm에서 훑어 총 R이 가장 작은 두께 */
+function spreadOpt(o) {
+  var best = { t: NaN, R: Infinity };
+  for (var i = 0; i <= 300; i++) {
+    var t = 0.02 * Math.pow(1000, i / 300), r = spreadR(Object.assign({}, o, { t: t }));
+    if (r.R < best.R) best = { t: t, R: r.R };
+  }
+  return best;
+}
+/* /model:spread */
+
+/* model:trans */
+/** 층마다 R·C를 m토막으로 나눈 카우어 사다리 + 히트싱크(12개가 나눠 쓰므로 LED 하나에 N·R_hs, C_hs/N) */
+function trLadder(o) {
+  o = o || {};
+  var L = pkLayers(o), st = pkStack(L), m = o.seg || 4, N = o.N || PK.N, R = [], C = [], tag = [];
+  st.forEach(function (r, i) { for (var j = 0; j < m; j++) { R.push(r.R / m); C.push(L[i].C / m); tag.push(i); } });
+  var Cs = o.Csink == null ? PK.Csink : o.Csink;
+  R.push(N * (o.Rhs == null ? PK.Rhs : o.Rhs)); C.push(Math.max(1e-3, Cs) / N); tag.push(L.length);
+  var sp = tag.indexOf(4);
+  return { R: R, C: C, tag: tag, st: st, L: L, sp: sp, hs: R.length - 1 };
+}
+/** 계단 입력(칩 Qc는 접합 마디, 형광체 Qph는 솔더점 마디) 응답: 후방 오일러 + 삼중 대각 풀이, 로그 시간 격자 */
+function trStep(o) {
+  o = o || {};
+  var lad = trLadder(o), R = lad.R, C = lad.C, M = R.length, Ta = o.Ta == null ? PK.Ta : o.Ta;
+  var Qc = o.Qc == null ? 0.429 : o.Qc, Qph = o.Qph == null ? 0.160 : o.Qph;
+  var q = new Array(M).fill(0); q[0] += Qc; q[lad.sp] += Qph;
+  var th = new Array(M).fill(0), ts = [], Tj = [], Tsp = [], Ths = [], tp = 0, n = o.n || 320, t0 = 1e-7, t1 = o.t1 || 3e4;
+  var a = new Array(M), b = new Array(M), c = new Array(M), d = new Array(M);
+  for (var s = 0; s <= n; s++) {
+    var t = t0 * Math.pow(t1 / t0, s / n), dt = t - tp; tp = t;
+    for (var i = 0; i < M; i++) {
+      var gl = i > 0 ? 1 / R[i - 1] : 0, gr = 1 / R[i];
+      a[i] = -gl; c[i] = i < M - 1 ? -gr : 0; b[i] = C[i] / dt + gl + gr; d[i] = (C[i] / dt) * th[i] + q[i];
+    }
+    for (i = 1; i < M; i++) { var w = a[i] / b[i - 1]; b[i] -= w * c[i - 1]; d[i] -= w * d[i - 1]; }
+    th[M - 1] = d[M - 1] / b[M - 1];
+    for (i = M - 2; i >= 0; i--) th[i] = (d[i] - c[i] * th[i + 1]) / b[i];
+    ts.push(t); Tj.push(Ta + th[0]); Tsp.push(Ta + th[lad.sp]); Ths.push(Ta + th[lad.hs]);
+  }
+  // 정상 상태(해석해)
+  var Rsum = function (i0, i1) { var s2 = 0; for (var k = i0; k < i1; k++) s2 += R[k]; return s2; };
+  var TjSS = Ta + Qc * Rsum(0, M) + Qph * Rsum(lad.sp, M);
+  return { t: ts, Tj: Tj, Tsp: Tsp, Ths: Ths, TjSS: TjSS, lad: lad };
+}
+/** 시간 t에서의 값(로그 보간) */
+function trAt(r, key, t) {
+  var ts = r.t, v = r[key];
+  if (t <= ts[0]) return v[0]; if (t >= ts[ts.length - 1]) return v[v.length - 1];
+  for (var i = 1; i < ts.length; i++) if (ts[i] >= t) { var f = Math.log(t / ts[i - 1]) / Math.log(ts[i] / ts[i - 1]); return v[i - 1] + f * (v[i] - v[i - 1]); }
+  return v[v.length - 1];
+}
+/** 누적 구조 함수: 접합에서부터 누적 R_th(가로)와 누적 C_th(세로) */
+function trStructure(lad) {
+  var pts = [], Rs = 0, Cs = 0;
+  for (var i = 0; i < lad.R.length; i++) { Cs += lad.C[i]; pts.push([Rs, Cs]); Rs += lad.R[i]; pts.push([Rs, Cs]); }
+  return pts;
+}
+/* /model:trans */
+
+/* model:optic */
+/* 2차원 단면 몬테카를로: 칩 윗면(|x| ≤ 0.5 mm)에서 램버시안으로 나온 빛이 봉지재를 지나 공기로 나가는 몫.
+   shape: "none"(봉지 없음) | "flat"(평평한 봉지, 반사컵 벽) | "dome"(반구 돔). 바닥: 칩 자리 반사율 0.70, 나머지 Rf(확산 반사). */
+var OPT = { chipHalf: 0.5, W: 1.75, Rchip: 0.70, leeAir: 0.74, lee141: 0.85, lee153: 0.86 };
+/** 칩 LEE(9장 몬테카를로 표에서 보간): 공기 0.74, 1.41 → 0.85, 1.53 → 0.86 */
+function optLEE(n) {
+  n = Math.min(1.8, Math.max(1, n));
+  if (n <= 1.41) return OPT.leeAir + ((OPT.lee141 - OPT.leeAir) * (n - 1)) / 0.41;
+  return Math.min(0.87, OPT.lee141 + ((OPT.lee153 - OPT.lee141) * (n - 1.41)) / 0.12);
+}
+function optFresnelT(n1, n2, ci) {
+  var si = Math.sqrt(Math.max(0, 1 - ci * ci)), st = (n1 / n2) * si;
+  if (st >= 1) return 0;
+  var ct = Math.sqrt(1 - st * st), rs = (n1 * ci - n2 * ct) / (n1 * ci + n2 * ct), rp = (n1 * ct - n2 * ci) / (n1 * ct + n2 * ci);
+  return 1 - 0.5 * (rs * rs + rp * rp);
+}
+function optRng(seed) { var s = seed >>> 0 || 1; return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+function optMC(o) {
+  o = Object.assign({ shape: "dome", n: 1.41, Rd: 1.6, h: 0.6, Rf: 0.93, alpha: 0, N: 4000, seed: 7, keep: 0 }, o || {});
+  var rnd = optRng(o.seed), esc = 0, hist = new Array(18).fill(0), paths = [], absF = 0, absV = 0, W = o.shape === "dome" ? o.Rd : OPT.W;
+  if (o.shape === "none") return { eta: 1, lee: OPT.leeAir, total: OPT.leeAir, hist: null, paths: [], absF: 0, absV: 0 };
+  var n = o.n;
+  for (var k = 0; k < o.N; k++) {
+    var x = (2 * rnd() - 1) * OPT.chipHalf, y = 1e-9, s0 = Math.asin(2 * rnd() - 1), dx = Math.sin(s0), dy = Math.cos(s0), wgt = 1, path = k < o.keep ? [[x, y]] : null;
+    for (var b = 0; b < 60 && wgt > 1e-4; b++) {
+      var sHit = Infinity, kind = "", nx = 0, ny = 0, s;
+      if (dy < 0) { s = -y / dy; if (s < sHit) { sHit = s; kind = "floor"; } }
+      if (o.shape === "dome") {
+        var B = x * dx + y * dy, Cc = x * x + y * y - o.Rd * o.Rd, D = B * B - Cc;
+        if (D >= 0) { s = -B + Math.sqrt(D); if (s > 1e-9 && s < sHit) { sHit = s; kind = "top"; } }
+      } else {
+        if (dy > 0) { s = (o.h - y) / dy; if (s < sHit) { sHit = s; kind = "top"; } }
+        if (dx > 0) { s = (W - x) / dx; if (s < sHit) { sHit = s; kind = "wallR"; } }
+        if (dx < 0) { s = (-W - x) / dx; if (s < sHit) { sHit = s; kind = "wallL"; } }
+      }
+      if (!(sHit < Infinity)) break;
+      var att = Math.exp(-o.alpha * sHit); absV += wgt * (1 - att); wgt *= att;
+      x += dx * sHit; y += dy * sHit; if (path) path.push([x, y]);
+      if (kind === "top") {
+        if (o.shape === "dome") { var r = Math.hypot(x, y) || 1; nx = x / r; ny = y / r; } else { nx = 0; ny = 1; }
+        var ci = Math.max(0, dx * nx + dy * ny), T = optFresnelT(n, 1, ci);
+        if (rnd() < T) {
+          var eta = n, ct = Math.sqrt(Math.max(0, 1 - eta * eta * (1 - ci * ci))), ex = eta * dx + (ct - eta * ci) * nx, ey = eta * dy + (ct - eta * ci) * ny;
+          var ang = Math.abs(Math.atan2(ex, Math.max(1e-12, ey))) * 180 / Math.PI; if (ey < 0) ang = 90;
+          hist[Math.min(17, Math.floor(ang / 5))] += wgt; esc += wgt;
+          if (path) { path.push([x + ex * 0.6, y + ey * 0.6]); paths.push({ p: path, out: true }); path = null; }
+          wgt = 0; break;
+        }
+        dx -= 2 * ci * nx; dy -= 2 * ci * ny; y = Math.max(y, 1e-9);
+      } else if (kind === "floor") {
+        var Rr = Math.abs(x) <= OPT.chipHalf ? OPT.Rchip : o.Rf; absF += wgt * (1 - Rr); wgt *= Rr; y = 1e-9;
+        var sd = Math.asin(2 * rnd() - 1); dx = Math.sin(sd); dy = Math.cos(sd);
+      } else {
+        absF += wgt * (1 - o.Rf); wgt *= o.Rf;
+        var sw = Math.asin(2 * rnd() - 1), sg = kind === "wallR" ? -1 : 1; dx = sg * Math.cos(sw); dy = Math.sin(sw); x = -sg * (W - 1e-9);
+      }
+    }
+    if (path) paths.push({ p: path, out: false });
+  }
+  var e = esc / o.N, lee = optLEE(n);
+  return { eta: e, lee: lee, total: lee * e, hist: hist.map(function (v) { return v / o.N; }), paths: paths, absF: absF / o.N, absV: absV / o.N };
+}
+/** 돔 조건: 칩 가장자리(반폭 r)에서 나온 빛이 돔 면에서 전반사하지 않으려면 R ≥ n·r */
+function optDomeMin(n, r) { return n * (r == null ? OPT.chipHalf : r); }
+/* /model:optic */
+
+/* model:beam */
+/** 배광 I(θ) = I0 cos^m θ: Φ = 2π I0/(m+1). 반치 전각 FWHM → m */
+function beamM(fwhm) { var h = Math.min(89.9, Math.max(0.5, fwhm / 2)) * Math.PI / 180; return Math.log(0.5) / Math.log(Math.cos(h)); }
+/** mode: lamb | tir | refl. Phi lm, fwhm(목표 빔) deg, eta(TIR 렌즈 효율), Rr(반사경 반사율), thc(반사경 입구 반각) deg */
+function beamDist(o) {
+  o = Object.assign({ mode: "lamb", Phi: 163.5, fwhm: 30, eta: 0.9, Rr: 0.9, thc: 40 }, o || {});
+  var m = beamM(o.fwhm), thc = o.thc * Math.PI / 180, parts;
+  if (o.mode === "lamb") parts = [{ m: 1, F: o.Phi, cut: Math.PI / 2 }];
+  else if (o.mode === "tir") parts = [{ m: m, F: o.Phi * o.eta, cut: Math.PI / 2 }];
+  else parts = [{ m: m, F: o.Phi * Math.cos(thc) * Math.cos(thc) * o.Rr, cut: Math.PI / 2 }, { m: 1, F: o.Phi * Math.sin(thc) * Math.sin(thc), cut: thc, trunc: true }];
+  function I(th) {
+    th = Math.abs(th); if (th > Math.PI / 2) return 0;
+    return parts.reduce(function (a, p) {
+      if (th > p.cut) return a;
+      var I0 = p.trunc ? p.F / (Math.PI * Math.max(1e-9, Math.sin(p.cut) * Math.sin(p.cut))) : (p.F * (p.m + 1)) / (2 * Math.PI);
+      return a + I0 * Math.pow(Math.cos(th), p.m);
+    }, 0);
+  }
+  var I0 = I(0), half = 90;
+  for (var d = 0; d <= 90; d += 0.05) if (I(d * Math.PI / 180) < 0.5 * I0) { half = d; break; }
+  var F = 0, Fb = 0, nS = 1800;
+  for (var i = 0; i < nS; i++) { var th = ((i + 0.5) / nS) * Math.PI / 2, dF = 2 * Math.PI * I(th) * Math.sin(th) * (Math.PI / 2 / nS); F += dF; if (th <= half * Math.PI / 180) Fb += dF; }
+  return { I: I, I0: I0, fwhm: 2 * half, F: F, Fbeam: Fb, m: m, eff: F / o.Phi };
+}
+/* /model:beam */
+
+/* ---------------- 공통 표시 도우미 ---------------- */
+var fx = function (v, d) { return isFinite(v) ? Number(v).toFixed(d == null ? 2 : d) : "—"; };
+var comma = function (v) { return isFinite(v) ? Math.round(v).toLocaleString("en-US") : "—"; };
+/** 온도 → 색(차가움 → 뜨거움) */
+function pkTcol(T, T0, T1) { var P = LD.palette(), f = Math.min(1, Math.max(0, (T - T0) / Math.max(1e-9, T1 - T0))); return LD.mix(P.optic || P.blue, P.heat || P.red, f); }
+
+/* 1. 패키지 형태 비교 */
+(function () {
+  var gF = LD.range("fam-f", function (v) { return fx(v * 100, 0) + " %"; }, function () { upd(); });
+  var gT = LD.range("fam-t", function (v) { return v + " °C"; }, function () { upd(); });
+  var gR = LD.range("fam-r", function (v) { return "× " + fx(v, 2); }, function () { upd(); });
+  var gV = LD.seg("fam-v", function () { cv.redraw(); });
+  var R = [];
+  function upd() {
+    R = FAM.map(function (f) { return famPoint(f, gF(), gT(), gR()); });
+    var c = R[2], b = R[3], bad = FAM.filter(function (f, i) { return R[i].over || R[i].hot; }).map(function (f) { return f.name; });
+    LD.stat("fam-o-cer", fx(c.Tj, 1) + " °C");
+    LD.stat("fam-o-cob", fx(b.Tj, 1) + " °C · " + comma(b.lm) + " lm");
+    LD.stat("fam-o-bad", bad.length ? bad.join(", ") : "없음");
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("fam-cv"), function (ctx, w, h) {
+    if (!R.length) return;
+    var P = LD.palette(), mode = gV(), box = { x: 52, y: 30, w: w - 104, h: h - 82 };
+    var val = function (i) { var r = R[i]; return mode === "lm" ? r.lm : mode === "eff" ? r.lmW : r.lm / FAM[i].area; };
+    var logY = mode !== "eff", vmax = Math.max.apply(null, R.map(function (r, i) { return val(i); }));
+    var y0 = logY ? 0.1 : 0, y1 = logY ? Math.pow(10, Math.ceil(Math.log10(Math.max(1, vmax)))) : Math.max(200, vmax * 1.1);
+    var A = LD.chart(ctx, box, { x: [0, 5], y: [y0, y1], logY: logY, yLabel: mode === "lm" ? "광속 (lm)" : mode === "eff" ? "발광 효율 (lm/W)" : "광속/면적 (lm/mm²)", xTicks: [], series: [], grid: true });
+    var bw = box.w / 5 * 0.56, Tmax = 160, YT = function (T) { return box.y + box.h * (1 - Math.min(1, Math.max(0, (T - 0) / Tmax))); };
+    R.forEach(function (r, i) {
+      var cx = A.X(i + 0.5), v = Math.max(y0, val(i)), y = A.Y(v);
+      ctx.fillStyle = LD.alpha(P.light, 0.8); ctx.fillRect(cx - bw / 2, y, bw, box.y + box.h - y);
+      if (r.over || r.hot) { ctx.strokeStyle = P.bad; ctx.lineWidth = 2.5; ctx.strokeRect(cx - bw / 2, y, bw, box.y + box.h - y); }
+      LD.text(ctx, mode === "eff" ? fx(v, 0) : v >= 100 ? comma(v) : fx(v, v >= 10 ? 0 : 1), cx, y - 4, { size: 12, align: "center", baseline: "bottom", color: P.text });
+      LD.text(ctx, FAM[i].name.replace(" 리드프레임", "").replace(" 고출력", ""), cx, box.y + box.h + 6, { size: 12, align: "center", baseline: "top", color: P.text });
+      ctx.fillStyle = P.heat; ctx.beginPath(); ctx.arc(cx, YT(r.Tj), 5, 0, 7); ctx.fill();
+      LD.text(ctx, fx(r.Tj, 0) + "°", cx + 8, YT(r.Tj), { size: 11, color: P.heat, baseline: "middle", halo: true });
+    });
+    ctx.strokeStyle = P.heat; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(box.x + box.w, box.y); ctx.lineTo(box.x + box.w, box.y + box.h); ctx.stroke();
+    [0, 40, 80, 120, 160].forEach(function (T) { LD.text(ctx, T + "", box.x + box.w + 5, YT(T), { size: 11, color: P.heat, baseline: "middle" }); });
+    LD.text(ctx, "T_j (°C)", box.x + box.w + 4, box.y - 14, { size: 11, color: P.heat });
+  }, { aspect: 0.55, minHeight: 260 });
+  upd();
+})();
+
+/* 2. 다이 접합과 칩 방향 */
+(function () {
+  var gO = LD.seg("att-o", function () { upd(); }), gM = LD.seg("att-m", function () { upd(); });
+  var gT = LD.range("att-t", function (v) { return v + " µm"; }, function () { upd(); });
+  var gV = LD.range("att-v", function (v) { return fx(v * 100, 0) + " %"; }, function () { upd(); });
+  var cur = null, all = [];
+  function upd() {
+    var o = { flip: gO() === "flip", t: gT(), voids: gV() };
+    cur = attPoint(Object.assign({ mat: gM() }, o));
+    all = Object.keys(ATT).map(function (k) { return { k: k, r: attPoint(Object.assign({ mat: k }, o)) }; });
+    var s = pkSolve({ Rj: cur.Rj }), q = pkSolve({});
+    LD.stat("att-o-c", fx(cur.Rchip, 2) + " K/W");
+    LD.stat("att-o-j", fx(cur.Rj, 2) + " K/W");
+    LD.stat("att-o-d", fx(cur.Rchip * q.led.Qc, 2) + " K");
+    LD.stat("att-o-t", s.status === "runaway" ? "폭주" : fx(s.T, 1) + " °C");
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("att-cv"), function (ctx, w, h) {
+    if (!cur) return;
+    var P = LD.palette(), box = { x: 92, y: 26, w: w - 112, h: h - 70 };
+    var A = LD.chart(ctx, box, { x: [0.1, 1000], logX: true, y: [0, 5], yTicks: [], xLabel: "R_{th,j-sp} (K/W)", series: [], vlines: [{ x: 3.0, color: P.dim, dash: [4, 3], label: "LX-W 3.0" }] });
+    var bh = box.h / 5 * 0.6;
+    all.forEach(function (a, i) {
+      var y = box.y + box.h / 5 * (i + 0.5) - bh / 2, xc = A.X(Math.max(0.1, a.r.Rchip)), xj = A.X(a.r.Rj), x0 = box.x;
+      ctx.fillStyle = LD.alpha(P.heat, a.k === gM() ? 0.85 : 0.4); ctx.fillRect(x0, y, xc - x0, bh);
+      ctx.fillStyle = LD.alpha(P.dim, 0.35); ctx.fillRect(xc, y, Math.max(0, xj - xc), bh);
+      if (a.k === gM()) { ctx.strokeStyle = P.text; ctx.lineWidth = 1.5; ctx.strokeRect(x0, y, xj - x0, bh); }
+      LD.text(ctx, ATT[a.k].name, box.x - 6, y + bh / 2, { size: 12, align: "right", baseline: "middle", color: P.text });
+      LD.text(ctx, fx(a.r.Rj, a.r.Rj >= 100 ? 0 : 2), xj + 4, y + bh / 2, { size: 11, baseline: "middle", color: P.text, halo: true });
+    });
+    LD.text(ctx, "진한 색: 칩+접합 · 회색: 세라믹+솔더 2.07 K/W", box.x, box.y - 12, { size: 11, color: P.dim });
+  }, { aspect: 0.5, minHeight: 240 });
+  upd();
+})();
+
+/* 3. 열 퍼짐 저항 */
+(function () {
+  var gA = LD.range("sp-a", function (v) { return fx(v, 2) + " mm"; }, function () { upd(); });
+  var gB = LD.range("sp-b", function (v) { return fx(v, 1) + " mm"; }, function () { upd(); });
+  var gT = LD.range("sp-t", function (v) { return fx(v, 2) + " mm"; }, function () { upd(); });
+  var gH = LD.range("sp-h", function (v) { return comma(Math.pow(10, v)) + " W/m²K"; }, function () { upd(); });
+  var gK = LD.seg("sp-k", function () { upd(); });
+  var o = null, r = null, opt = null;
+  function upd() {
+    o = { a: gA(), b: Math.max(gA(), gB()), k: +gK(), h: Math.pow(10, gH()) };
+    r = spreadR(Object.assign({ t: gT() }, o)); opt = spreadOpt(o);
+    LD.stat("sp-o-1", fx(r.r1, 3) + " K/W");
+    LD.stat("sp-o-s", fx(r.rs, 2) + " K/W · ψ " + fx(r.rs > 0 ? r.rs * Math.sqrt(Math.PI) * o.k * Math.sqrt(o.a * o.a * 1e-6 / Math.PI) : 0, 3));
+    LD.stat("sp-o-h", fx(r.rh, 2) + " K/W");
+    LD.stat("sp-o-opt", fx(opt.t, 2) + " mm · " + fx(opt.R, 2) + " K/W");
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("sp-cv"), function (ctx, w, h) {
+    if (!r) return;
+    var P = LD.palette(), S1 = [], S2 = [], S3 = [], S4 = [], ymax = 0;
+    for (var i = 0; i <= 120; i++) {
+      var t = 0.02 * Math.pow(500, i / 120), q = spreadR(Object.assign({ t: t }, o));
+      S1.push([t, q.r1]); S2.push([t, q.rs]); S3.push([t, q.rh]); S4.push([t, q.R]); ymax = Math.max(ymax, Math.min(q.R, 4 * opt.R));
+    }
+    LD.chart(ctx, null, {
+      x: [0.02, 10], logX: true, y: [0, ymax * 1.05], xLabel: "판 두께 t (mm)", yLabel: "R_{th} (K/W)", legend: "above",
+      series: [{ data: S4, color: P.heat, width: 2.6, label: "합" }, { data: S2, color: P.accent, width: 1.6, label: "퍼짐 R_{sp}" }, { data: S1, color: P.dim, width: 1.6, dash: [5, 3], label: "1차원 t/kA" }, { data: S3, color: P.optic, width: 1.4, dash: [2, 3], label: "바닥 1/hA" }],
+      vlines: [{ x: gT(), color: P.text }], points: [{ x: opt.t, y: opt.R, color: P.heat, r: 5, ring: true }]
+    });
+  }, { aspect: 0.55, minHeight: 250, hover: true });
+  upd();
+})();
+
+/* 4. 층별 열 회로와 열 흐름 */
+(function () {
+  var gC = LD.seg("net-c", function () { upd(); }), gCu = LD.seg("net-cu", function () { upd(); });
+  var gTc = LD.range("net-tc", function (v) { return fx(v, 2) + " mm"; }, function () { upd(); });
+  var gDk = LD.range("net-dk", function (v) { return fx(v, 1) + " W/m·K"; }, function () { upd(); });
+  var gDt = LD.range("net-dt", function (v) { return v + " µm"; }, function () { upd(); });
+  var gH = LD.range("net-h", function (v) { return fx(v, 1) + " K/W"; }, function () { upd(); });
+  var run = document.getElementById("net-run");
+  var N = null, S = null, T = null, parts = [];
+  for (var i = 0; i < 70; i++) parts.push({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.6 });
+  function upd() {
+    N = pkNet({ cer: gC(), tc: gTc(), cu: +gCu(), dk: gDk(), dt: gDt() });
+    S = pkSolve({ Rj: N.Rj, Rb: N.Rb, Rhs: gH() });
+    T = pkTemps(N.st, S.led.Qc, S.led.Qph, S.Tsp);
+    LD.stat("net-o-j", fx(N.Rj, 2) + " K/W");
+    LD.stat("net-o-b", fx(N.Rb, 2) + " K/W");
+    LD.stat("net-o-s", fx(N.Rspread, 2) + " / " + fx(N.Rj + N.Rb, 2) + " K/W");
+    LD.stat("net-o-t", S.status === "runaway" ? "폭주" : fx(S.T, 1) + " · " + fx(S.Tsp, 1) + " · " + fx(S.Ths, 1) + " °C");
+    cv.redraw();
+  }
+  var H = [10, 10, 30, 10, 8, 12, 34, 8, 30]; // 그림용 층 높이(실제 비율 아님), 마지막은 히트싱크
+  var Wd = [0.30, 0.30, 0.62, 0.45, 0.9, 0.9, 0.9, 0.9, 0.96];
+  var cv = LD.canvas(document.getElementById("net-cv"), function (ctx, w, h) {
+    if (!N) return;
+    var P = LD.palette(), lw = Math.min(260, w * 0.46), x0 = 10, top = 26, scale = (h - top - 18) / H.reduce(function (a, b) { return a + b; }, 0);
+    var Tj = S.T, Ta = S.c.Ta, ys = [], y = top;
+    LD.text(ctx, "단면(두께 비율 아님) · 색 = 온도", x0, 12, { size: 11, color: P.dim });
+    var mats = N.st.map(function (r, i) { return pkLayers()[i].mat; }).concat(["al"]);
+    H.forEach(function (hh, i) {
+      var hpx = hh * scale, ww = lw * Wd[i], xx = x0 + (lw - ww) / 2;
+      var Tm = i < T.length ? 0.5 * (T[i][0] + T[i][1]) : 0.5 * (S.Ths + Ta);
+      LD.matRect(ctx, xx, y, ww, hpx, mats[i], { alpha: 0.45 });
+      ctx.fillStyle = LD.alpha(pkTcol(Tm, Ta, Math.max(Ta + 1, Tj)), 0.55); ctx.fillRect(xx, y, ww, hpx);
+      ys.push([y, hpx, xx, ww]); y += hpx;
+    });
+    // 열 흐름 점: 위(칩)에서 아래로, 층 폭만큼 퍼진다
+    var total = y - top;
+    parts.forEach(function (p) {
+      var py = top + p.y * total, li = 0; for (var k = 0; k < ys.length; k++) if (py >= ys[k][0]) li = k;
+      var L = ys[li], px = L[2] + L[3] * (0.5 + (p.x - 0.5) * Math.min(1, 0.25 + p.y * 1.3));
+      ctx.fillStyle = P.heat; ctx.globalAlpha = 0.85; ctx.beginPath(); ctx.arc(px, py, 2.2, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    });
+    // 오른쪽: 층별 온도 강하 막대
+    var names = N.st.map(function (r) { return r.name; }).concat(["히트싱크"]);
+    var drops = T.map(function (t) { return t[0] - t[1]; }).concat([S.Ths - Ta]);
+    var bx = x0 + lw + 96, bw = w - bx - 44, dmax = Math.max.apply(null, drops), lh = (h - top - 18) / drops.length;
+    LD.text(ctx, "층별 온도 강하 ΔT (K)", bx - 86, 12, { size: 11, color: P.dim });
+    drops.forEach(function (d, i) {
+      var yy = top + i * lh + lh * 0.2, bl = Math.max(1, (bw * d) / Math.max(1e-9, dmax));
+      LD.text(ctx, names[i], bx - 6, yy + lh * 0.3, { size: 11, align: "right", baseline: "middle", color: P.text });
+      ctx.fillStyle = LD.alpha(P.heat, 0.75); ctx.fillRect(bx, yy, bl, lh * 0.6);
+      LD.text(ctx, d >= 10 ? fx(d, 1) : fx(d, 2), bx + bl + 4, yy + lh * 0.3, { size: 11, baseline: "middle", color: P.text, halo: true });
+    });
+  }, { aspect: 0.62, minHeight: 300 });
+  var loop = LD.loop(document.getElementById("net-cv"), function (dt) {
+    if (!run.checked || !S) return;
+    var sp = 0.08 + 0.12 * Math.min(2, (S.led.Qc + S.led.Qph) / 0.589);
+    parts.forEach(function (p) { p.y += dt * sp * p.v; if (p.y > 1) { p.y -= 1; p.x = Math.random(); } });
+    cv.redraw();
+  });
+  run.addEventListener("change", function () { if (run.checked) loop.start(); });
+  upd();
+})();
+
+/* 5. LX-Lamp 전기–열 반복 */
+(function () {
+  var gI = LD.range("lamp-i", function (v) { return fx(v * 1000, 0) + " mA"; }, function () { upd(); });
+  var gH = LD.range("lamp-h", function (v) { return fx(v, 1) + " K/W"; }, function () { upd(); });
+  var gB = LD.range("lamp-b", function (v) { return fx(v, 1) + " K/W"; }, function () { upd(); });
+  var gJ = LD.range("lamp-j", function (v) { return fx(v, 1) + " K/W"; }, function () { upd(); });
+  var gA = LD.range("lamp-a", function (v) { return v + " °C"; }, function () { upd(); });
+  document.getElementById("lamp-reset").addEventListener("click", function () { gI.set(0.35); gH.set(5.8); gB.set(5); gJ.set(3); gA.set(40); upd(); });
+  var S = null;
+  function cfg() { return { I: gI(), Rhs: gH(), Rb: gB(), Rj: gJ(), Ta: gA() }; }
+  function upd() {
+    S = pkSolve(cfg());
+    var st = S.status === "runaway" ? "폭주" : S.path.length - 1 + "단계";
+    LD.stat("lamp-o-t", fx(S.T, 2) + " °C · " + st);
+    LD.stat("lamp-o-hs", fx(S.Ths, 1) + " · " + fx(S.Tsp, 1) + " °C");
+    LD.stat("lamp-o-lm", comma(S.lm) + " · " + comma(S.lmLum) + " lm");
+    LD.stat("lamp-o-p", fx(S.Vstr, 1) + " V · " + fx(S.Pin, 1) + " W · " + fx(S.sys, 0) + " lm/W");
+    document.getElementById("lamp-steps").innerHTML = "반복: " + S.path.slice(0, 8).map(function (t, k) { return (k === S.path.length - 1 ? "<b>" : "") + fx(t, 2) + (k === S.path.length - 1 ? "</b>" : ""); }).join(" → ") + (S.path.length > 8 ? " …" : "") + " °C<br>LED 1개: 칩 열 " + fx(S.led.Qc, 3) + " W + 형광체 열 " + fx(S.led.Qph, 3) + " W, V<sub>F</sub> " + fx(S.led.V, 2) + " V, " + fx(S.led.lm, 1) + " lm";
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("lamp-cv"), function (ctx, w, h) {
+    if (!S) return;
+    var P = LD.palette(), c = Object.assign({ N: PK.N }, cfg()), Ta = c.Ta, Tm = Math.min(PK.Tmax, Math.max(Ta + 60, S.T * 1.15));
+    var gl = [], dg = [], lmS = [], qS = [];
+    for (var i = 0; i <= 80; i++) { var T = Ta + ((Tm - Ta) * i) / 80, g = pkG(T, c); gl.push([T, Math.min(g.T, Tm * 2)]); dg.push([T, T]); lmS.push([T, g.L.lm * c.N]); qS.push([T, g.Q * c.N]); }
+    var web = []; for (var k = 0; k < S.path.length - 1 && k < 12; k++) { web.push([S.path[k], S.path[k]]); web.push([S.path[k], S.path[k + 1]]); }
+    var hTop = Math.round(h * 0.56);
+    LD.chart(ctx, { x: 52, y: 26, w: w - 70, h: hTop - 56 }, {
+      x: [Ta, Tm], y: [Ta, Tm], xLabel: "가정한 T_j (°C)", yLabel: "g(T) (°C)", legend: "above",
+      series: [{ data: gl, color: P.heat, width: 2.2, label: "g(T)" }, { data: dg, color: P.dim, width: 1, dash: [4, 3], label: "g = T" }, { data: web, color: P.accent, width: 1.6, label: "반복" }],
+      points: [{ x: S.T, y: S.T, color: P.heat, r: 5, ring: true }]
+    });
+    var lmMax = Math.max.apply(null, lmS.map(function (p) { return p[1]; })) * 1.1, qMax = Math.max.apply(null, qS.map(function (p) { return p[1]; })) * 1.1;
+    LD.chart(ctx, { x: 52, y: hTop + 22, w: w - 70, h: h - hTop - 62 }, {
+      x: [Ta, Tm], y: [0, Math.max(lmMax, 1)], xLabel: "T_j (°C)", yLabel: "광속 (lm)", legend: "above",
+      series: [{ data: lmS, color: P.light, width: 2.2, label: "LED 12개 광속" }, { data: qS.map(function (p) { return [p[0], (p[1] / Math.max(1e-9, qMax)) * lmMax]; }), color: P.heat, width: 1.6, dash: [5, 3], label: "열 12개(최대 " + fx(qMax / 1.1, 1) + " W에 맞춤)" }],
+      vlines: [{ x: S.T, color: P.heat }]
+    });
+  }, { aspect: 0.85, minHeight: 380 });
+  upd();
+})();
+
+/* 6. 가열 곡선과 구조 함수 */
+(function () {
+  var gV = LD.range("tr-v", function (v) { return fx(v * 100, 0) + " %"; }, function () { upd(); });
+  var gM = LD.range("tr-m", function (v) { return fx(v, 2) + " mm"; }, function () { upd(); });
+  var gC = LD.range("tr-c", function (v) { return fx(v * 1000, 0) + " g"; }, function () { upd(); });
+  var gG = LD.seg("tr-g", function () { cv.redraw(); });
+  var ref = document.getElementById("tr-ref"); ref.addEventListener("change", function () { cv.redraw(); });
+  var base = trStep({}), R = null, fmtT = function (s) { return s < 1 ? fx(s * 1000, 2) + " ms" : s < 120 ? fx(s, 1) + " s" : fx(s / 60, 0) + "분"; };
+  function upd() {
+    R = trStep({ voids: gV(), tim: gM(), Csink: gC() * 900 });
+    var Ta = PK.Ta, fin = R.TjSS - Ta, find = function (f) { for (var i = 0; i < R.t.length; i++) if (R.Tj[i] - Ta >= f * fin) return R.t[i]; return NaN; };
+    var rc = trStep({ voids: gV(), tim: gM(), Csink: gC() * 900, Qph: 0, n: 200, t1: 1 }), chipR = (R.lad.st[0].R + R.lad.st[1].R) * 0.429, t63 = NaN;
+    for (var i = 0; i < rc.t.length; i++) if (rc.Tj[i] - Ta >= 0.632 * chipR) { t63 = rc.t[i]; break; }
+    LD.stat("tr-o-ss", fx(R.TjSS, 1) + " °C");
+    LD.stat("tr-o-e", "+" + fx(trAt(R, "Tj", 1e-3) - Ta, 2) + " K · +" + fx(trAt(R, "Tj", 1) - Ta, 1) + " K");
+    LD.stat("tr-o-t", fmtT(find(0.5)) + " · " + fmtT(find(0.9)));
+    LD.stat("tr-o-c", fmtT(t63) + " (" + fx(chipR, 2) + " K)");
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("tr-cv"), function (ctx, w, h) {
+    if (!R) return;
+    var P = LD.palette();
+    if (gG() === "heat") {
+      var mk = function (r, key) { return r.t.map(function (t, i) { return [t, r[key][i]]; }); };
+      var ser = [{ data: mk(R, "Tj"), color: P.heat, width: 2.4, label: "T_j" }, { data: mk(R, "Tsp"), color: P.accent, width: 1.6, label: "T_{sp}" }, { data: mk(R, "Ths"), color: P.optic, width: 1.6, label: "T_{hs}" }];
+      if (ref.checked) ser.push({ data: mk(base, "Tj"), color: P.dim, width: 1.2, dash: [4, 3], label: "기본 T_j" });
+      LD.chart(ctx, null, { x: [1e-6, 3e4], logX: true, y: [PK.Ta, Math.max(90, R.TjSS + 5)], xLabel: "켠 뒤 시간 t (s)", yLabel: "온도 (°C)", legend: "above", series: ser,
+        vlines: [{ x: 1e-3, color: P.faint, label: "1 ms" }, { x: 1, color: P.faint, label: "1 s" }, { x: 60, color: P.faint, label: "1분" }, { x: 3600, color: P.faint, label: "1시간" }] });
+    } else {
+      var sf = trStructure(R.lad), sb = trStructure(base.lad), xm = sf[sf.length - 1][0];
+      var ser2 = [{ data: sf.map(function (p) { return [p[0], Math.max(1e-6, p[1])]; }), color: P.heat, width: 2.2, label: "누적 구조 함수" }];
+      if (ref.checked) ser2.push({ data: sb.map(function (p) { return [p[0], Math.max(1e-6, p[1])]; }), color: P.dim, width: 1.2, dash: [4, 3], label: "기본값" });
+      var cum = 0, marks = [];
+      R.lad.st.forEach(function (s, i) { cum += s.R; if (i === 3 || i === 7) marks.push({ x: cum, color: P.faint, label: i === 3 ? "솔더점" : "히트싱크 입구" }); });
+      LD.chart(ctx, null, { x: [0, Math.min(xm * 1.02, 90)], y: [1e-6, 1e3], logY: true, xLabel: "누적 R_{th} (K/W, LED 하나)", yLabel: "누적 C_{th} (J/K)", legend: "above", series: ser2, vlines: marks });
+    }
+  }, { aspect: 0.6, minHeight: 280, hover: true });
+  upd();
+})();
+
+/* 7. 봉지재 광선 추적 */
+(function () {
+  var gS = LD.seg("op-s", function () { upd(); });
+  var gN = LD.range("op-n", function (v) { return fx(v, 2); }, function () { upd(); });
+  var gR = LD.range("op-r", function (v) { return fx(v, 2) + " mm"; }, function () { upd(); });
+  var gF = LD.range("op-f", function (v) { return fx(v, 2); }, function () { upd(); });
+  var gA = LD.range("op-a", function (v) { return fx(v, 2) + " cm⁻¹"; }, function () { upd(); });
+  var M = null, o = null;
+  var upd = LD.debounce ? LD.debounce(run, 40) : run;
+  function run() {
+    o = { shape: gS(), n: gS() === "none" ? 1 : gN(), Rd: gR(), Rf: gF(), alpha: gA() / 10, keep: 36 };
+    M = optMC(o);
+    LD.stat("op-o-e", fx(M.eta, 3));
+    LD.stat("op-o-l", fx(M.lee, 3));
+    LD.stat("op-o-t", fx(M.total, 3));
+    LD.stat("op-o-a", fx(M.absF * 100, 1) + " % · " + fx(M.absV * 100, 1) + " %");
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("op-cv"), function (ctx, w, h) {
+    if (!M) return;
+    var P = LD.palette(), hh = Math.round(h * 0.68), sc = Math.min((w - 20) / 5.4, (hh - 30) / 2.7), cx = w / 2, cy = hh - 14;
+    var X = function (x) { return cx + x * sc; }, Y = function (y) { return cy - y * sc; };
+    if (o.shape === "dome") { ctx.beginPath(); ctx.arc(cx, cy, o.Rd * sc, Math.PI, 0); ctx.closePath(); ctx.fillStyle = LD.alpha(P.optic, 0.15); ctx.fill(); ctx.strokeStyle = P.optic; ctx.stroke(); }
+    else if (o.shape === "flat") { ctx.fillStyle = LD.alpha(P.optic, 0.15); ctx.fillRect(X(-OPT.W), Y(o.h), 2 * OPT.W * sc, o.h * sc); ctx.strokeStyle = P.dim; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X(-OPT.W), Y(o.h + 0.1)); ctx.lineTo(X(-OPT.W), Y(0)); ctx.lineTo(X(OPT.W), Y(0)); ctx.lineTo(X(OPT.W), Y(o.h + 0.1)); ctx.stroke(); ctx.lineWidth = 1; }
+    LD.matRect(ctx, X(-2.5), Y(0), 5 * sc, 10, "cer", { alpha: 0.7 });
+    ctx.fillStyle = LD.led.wlCSS(450); ctx.fillRect(X(-OPT.chipHalf), Y(0) - 5, 2 * OPT.chipHalf * sc, 5);
+    if (o.shape === "dome") { var rm = optDomeMin(o.n); ctx.setLineDash([3, 3]); ctx.strokeStyle = P.dim; ctx.beginPath(); ctx.arc(cx, cy, rm * sc, Math.PI, 0); ctx.stroke(); ctx.setLineDash([]); LD.text(ctx, "n·r = " + fx(rm, 2) + " mm", X(-rm) - 4, Y(0.05), { size: 11, color: P.dim, align: "right" }); }
+    M.paths.forEach(function (pp) {
+      ctx.strokeStyle = LD.alpha(pp.out ? LD.led.wlCSS(450) : P.dim, pp.out ? 0.85 : 0.45); ctx.lineWidth = 1.2; ctx.beginPath();
+      pp.p.forEach(function (q, i) { var px = X(q[0]), py = Y(q[1]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.stroke();
+    });
+    if (o.shape === "none") LD.text(ctx, "봉지 없음: 칩 LEE 0.74(9장), 빛은 공기로 바로 나간다", cx, hh / 2, { size: 12, align: "center", color: P.dim });
+    if (M.hist) {
+      var bx = 50, bw = w - 70, by = hh + 26, bh = h - by - 18, mx = Math.max.apply(null, M.hist) || 1;
+      LD.text(ctx, "공기로 나간 빛의 각도 분포(축 0° → 90°)", bx, hh + 12, { size: 11, color: P.dim });
+      M.hist.forEach(function (v, i) { var x = bx + (bw * i) / 18, hgt = (bh * v) / mx; ctx.fillStyle = LD.alpha(P.light, 0.75); ctx.fillRect(x + 1, by + bh - hgt, bw / 18 - 2, hgt); });
+      [0, 30, 60, 90].forEach(function (d) { LD.text(ctx, d + "°", bx + (bw * d) / 90, by + bh + 2, { size: 11, align: "center", baseline: "top", color: P.dim }); });
+    }
+  }, { aspect: 0.72, minHeight: 300 });
+  run();
+})();
+
+/* 8. 배광 극좌표 */
+(function () {
+  var gM = LD.seg("bm-m", function () { upd(); });
+  var gW = LD.range("bm-w", function (v) { return v + "°"; }, function () { upd(); });
+  var gE = LD.range("bm-e", function (v) { return fx(v, 2); }, function () { upd(); });
+  var gC = LD.range("bm-c", function (v) { return v + "°"; }, function () { upd(); });
+  var gP = LD.seg("bm-p", function () { upd(); });
+  var B = null, L0 = null;
+  function upd() {
+    var Phi = +gP();
+    B = beamDist({ mode: gM(), Phi: Phi, fwhm: gW(), eta: gE(), thc: gC() }); L0 = beamDist({ mode: "lamb", Phi: Phi });
+    LD.stat("bm-o-i", comma(B.I0) + " cd");
+    LD.stat("bm-o-w", fx(B.fwhm, 1) + "°");
+    LD.stat("bm-o-f", fx(B.F, 0) + " lm · " + fx(B.Fbeam, 0) + " lm");
+    LD.stat("bm-o-e", fx(B.I0 / 4, 1) + " lx");
+    cv.redraw();
+  }
+  var cv = LD.canvas(document.getElementById("bm-cv"), function (ctx, w, h) {
+    if (!B) return;
+    var P = LD.palette(), r0 = Math.min(w / 2 - 20, h - 46), cx = w / 2, cy = 24 + r0, Im = Math.max(B.I0, L0.I0);
+    ctx.strokeStyle = P.grid; ctx.lineWidth = 1;
+    [0.25, 0.5, 0.75, 1].forEach(function (f) { ctx.beginPath(); ctx.arc(cx, cy, r0 * f, Math.PI, 2 * Math.PI); ctx.stroke(); });
+    for (var d = -90; d <= 90; d += 30) { var a = (d * Math.PI) / 180; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + r0 * Math.sin(a), cy - r0 * Math.cos(a)); ctx.stroke(); LD.text(ctx, d + "°", cx + (r0 + 10) * Math.sin(a), cy - (r0 + 10) * Math.cos(a), { size: 11, align: "center", baseline: "middle", color: P.dim }); }
+    var draw = function (D, col, wd, dash) {
+      ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.setLineDash(dash || []); ctx.beginPath();
+      for (var k = -900; k <= 900; k++) { var th = (k / 10) * Math.PI / 180, rr = (r0 * D.I(th)) / Im, x = cx + rr * Math.sin(th), y = cy - rr * Math.cos(th); k === -900 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+      ctx.stroke(); ctx.setLineDash([]);
+    };
+    draw(L0, P.dim, 1.4, [4, 3]); draw(B, P.light, 2.6);
+    var hf = (B.fwhm / 2) * Math.PI / 180; ctx.strokeStyle = P.accent; ctx.setLineDash([2, 3]);
+    [-hf, hf].forEach(function (a) { ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + r0 * Math.sin(a), cy - r0 * Math.cos(a)); ctx.stroke(); }); ctx.setLineDash([]);
+    LD.text(ctx, "최대 " + comma(Im) + " cd", 10, 14, { size: 12, color: P.text });
+    LD.text(ctx, "FWHM " + fx(B.fwhm, 0) + "°", w - 10, 14, { size: 12, color: P.accent, align: "right" });
+  }, { aspect: 0.56, minHeight: 230 });
+  upd();
+})();
+
+/* 9. 3D LX-W 분해 */
+(function () {
+  var desc = document.getElementById("x3-d"), S = null, layout = function () {}, arrows = function () {};
+  var gE = LD.range("x3-e", function (v) { return fx(v * 100, 0) + " %"; }, function () { layout(); });
+  var gI = LD.range("x3-i", function (v) { return fx(v * 1000, 0) + " mA"; }, function () { upd(); });
+  function upd() {
+    S = pkSolve({ I: gI() });
+    LD.stat("x3-o-t", S.status === "runaway" ? "폭주" : fx(S.T, 1) + " °C");
+    LD.stat("x3-o-q", fx(S.led.Qc, 3) + " · " + fx(S.led.Qph, 3) + " W");
+    LD.stat("x3-o-l", fx(S.led.white, 3) + " W · " + fx(S.led.lm, 0) + " lm");
+    arrows();
+  }
+  upd();
+  var el = document.getElementById("x3-v");
+  var T = LD.three(el, { camera: [4.6, 3.6, 5.6], target: [0, 0.9, 0], fov: 36 });
+  if (!T) { ["x3-e", "x3-h", "x3-l", "x3-lb", "x3-reset"].forEach(function (id) { document.getElementById(id).disabled = true; }); return; }
+  var THREE = T.THREE, root = new THREE.Group(); T.scene.add(root);
+  var net = pkNet({}), st = net.st, rt = function (i) { return fx(st[i].R, 2) + " K/W"; };
+  var M = {
+    cer: T.material(0xe9e5dc, { roughness: 0.85 }), au: T.material(0xd4a63a, { roughness: 0.3, metalness: 0.85 }), ag: T.material(0xdfe3e8, { roughness: 0.25, metalness: 0.9 }),
+    gan: T.material(0x5a6e8c, { roughness: 0.45 }), mqw: T.material(0x7048e8, { roughness: 0.4, emissive: 0x2a1a80 }),
+    sapph: T.material(0xcfe3f5, { roughness: 0.08, transparent: true, opacity: 0.55 }), phos: T.material(0xf0d63a, { roughness: 0.65, transparent: true, opacity: 0.62, depthWrite: false }),
+    enc: T.material(0xdff1fb, { roughness: 0.05, transparent: true, opacity: 0.2, depthWrite: false }), zen: T.material(0x30363f, { roughness: 0.5 })
+  };
+  M.enc.side = THREE.DoubleSide;
+  var pick = [], G = { base: new THREE.Group(), chip: new THREE.Group(), phos: new THREE.Group(), dome: new THREE.Group() };
+  Object.keys(G).forEach(function (k) { root.add(G[k]); });
+  function box(w, t, d, m, x, y, z, g, info) {
+    var me = new THREE.Mesh(new THREE.BoxGeometry(w, t, d), m); me.position.set(x, y + t / 2, z); g.add(me);
+    if (info) { me.userData.info = info; pick.push(me); }
+    if (!m.transparent && T.edges) T.edges(me, 0x0b1220, 0.22);
+    return me;
+  }
+  var base = box(3.5, 0.5, 3.5, M.cer, 0, 0, 0, G.base, "<b>세라믹 AlN 기판</b> 3.5 × 3.5 × 0.5 mm, 170 W/m·K. 칩 1 mm²의 열을 바닥 방열 패드(4.8 mm²)로 퍼뜨린다. 열저항 " + rt(2) + "(1차원 " + fx(st[2].r1, 2) + " + 퍼짐 " + fx(st[2].rs, 2) + "). Al₂O₃였다면 약 12.4 K/W.");
+  var padInfo = "<b>바닥 패드</b> 양쪽 전극과 가운데 방열 패드(1.6 × 3.0 mm). SAC 솔더 60 µm로 MCPCB에 붙는다. 솔더 " + rt(3) + ". 여기가 솔더점(T<sub>sp</sub>)이다.";
+  box(0.6, 0.04, 3.0, M.au, -1.35, -0.04, 0, G.base, padInfo); box(0.6, 0.04, 3.0, M.au, 1.35, -0.04, 0, G.base, padInfo); box(1.6, 0.04, 3.0, M.au, 0, -0.04, 0, G.base, padInfo);
+  var trInfo = "<b>윗면 배선 패드</b> 금 도금 구리. 칩의 p·n 범프가 붙고 비아로 바닥 전극에 이어진다.";
+  box(0.75, 0.03, 1.2, M.au, -0.42, 0.5, 0, G.base, trInfo); box(0.75, 0.03, 1.2, M.au, 0.42, 0.5, 0, G.base, trInfo);
+  box(0.36, 0.16, 0.3, M.zen, 1.05, 0.5, -1.0, G.base, "<b>ESD 제너 다이오드</b> LED와 반대 방향 병렬. 정전기 서지를 우회시킨다(3장). 열 경로에는 거의 기여하지 않는다.");
+  var c0 = 0.53;
+  [[-0.3, -0.25], [-0.3, 0.25], [0.3, -0.25], [0.3, 0.25]].forEach(function (p) { box(0.22, 0.05, 0.22, M.au, p[0], c0, p[1], G.chip, "<b>AuSn 범프</b> 10 µm, 칩 면적의 약 25 %를 덮는다. 전류와 열을 동시에 나른다. 열저항 " + rt(1) + ". 보이드가 생기면 이 값이 커진다."); });
+  box(1.0, 0.03, 1.0, M.ag, 0, c0 + 0.05, 0, G.chip, "<b>Ag 반사 전극</b> p-GaN 오믹 전극 겸 거울(반사율 약 95 %). 아래로 간 빛을 위로 돌려보내고, 열은 바로 범프로 내려보낸다.");
+  var mqw = box(1.0, 0.03, 1.0, M.mqw, 0, c0 + 0.08, 0, G.chip, "<b>MQW·GaN 에피</b> 열이 나는 곳(접합). 350 mA·85 °C에서 칩 열 0.429 W. GaN·Ag 층 열저항 " + rt(0) + ".");
+  box(1.0, 0.05, 1.0, M.gan, 0, c0 + 0.11, 0, G.chip, "<b>n-GaN</b> 4 µm + u-GaN 3 µm. 전류를 퍼뜨린다(10장).");
+  var sap = box(1.0, 0.15, 1.0, M.sapph, 0, c0 + 0.16, 0, G.chip, "<b>사파이어(PSS) 150 µm</b> 플립칩에서는 빛이 나가는 창이고 열 경로 밖에 있다. 대신 칩 열용량의 대부분(약 4.6 × 10⁻⁴ J/K)을 차지해 칩 열 시상수(약 0.5 ms)를 정한다.");
+  var chipTop = c0 + 0.31;
+  var ph = box(1.16, chipTop - c0 + 0.08, 1.16, M.phos, 0, c0, 0, G.phos, "<b>YAG:Ce 형광체 층</b> 청색의 81.7 %를 황색으로 바꾼다. 스토크스 손실과 재흡수로 85 °C에서 약 0.16 W의 열이 나며, 이 열은 세라믹을 거쳐 솔더점으로 간다(이 장의 단순화).");
+  var dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), M.enc); dome.position.y = 0.5; G.dome.add(dome);
+  dome.userData.info = "<b>실리콘 돔</b> 메틸 실리콘 n = 1.41, 반지름 1.6 mm(≥ n·r = 0.71 mm라 전반사 없음). 칩 LEE를 0.74 → 0.85로 올린다. 열전도율 0.2 W/m·K라 열은 거의 위로 가지 않는다."; pick.push(dome);
+  var labs = [], lab = function (t, obj, pos) { var L = T.label(t, pos); L.obj = obj; labs.push(L); return L; };
+  lab("AlN 세라믹", base, [1.75, 0, 1.75]); lab("LX-1 플립칩", sap, [0.5, 0.075, 0.5]); lab("AuSn 범프", mqw, [-0.5, -0.06, 0.5]);
+  lab("YAG:Ce 형광체", ph, [-0.58, 0.2, -0.58]); lab("실리콘 돔", dome, [-1.1, 1.1, 0]); lab("ESD 제너", base, [1.05, 0.33, -1.0]);
+  var lbBox = document.getElementById("x3-lb"); lbBox.addEventListener("change", function () { labs.forEach(function (L) { L.setVisible(lbBox.checked); }); });
+  layout = function () { var e = gE(); G.chip.position.y = e * 0.6; G.phos.position.y = e * 1.35; G.dome.position.y = e * 2.2; };
+  layout();
+  // 화살표: 열(아래, 칩·형광체), 빛(위)
+  var aH = new THREE.Group(), aL = new THREE.Group(); root.add(aH); root.add(aL);
+  var P = LD.palette(), cH = new THREE.Color(0xd9480f), cL = new THREE.Color(0xf2c230);
+  function arrow(g, from, dir, len, col, w) {
+    var a = new THREE.ArrowHelper(new THREE.Vector3(dir[0], dir[1], dir[2]).normalize(), new THREE.Vector3(from[0], from[1], from[2]), len, col, Math.min(0.35, len * 0.35), Math.min(0.22, w * 2.4));
+    a.line.material.linewidth = 2; a.cone.raycast = function () {}; a.line.raycast = function () {}; g.add(a); return a;
+  }
+  var hBox = document.getElementById("x3-h"), lBox = document.getElementById("x3-l");
+  arrows = function () {
+    if (!S) return;
+    while (aH.children.length) aH.remove(aH.children[0]);
+    while (aL.children.length) aL.remove(aL.children[0]);
+    var k = 2.2, qc = S.led.Qc, qp = S.led.Qph, wl = S.led.white;
+    arrow(aH, [0, -0.1, 0], [0, -1, 0], 0.4 + k * qc, cH, 0.03 + qc * 0.08);
+    arrow(aH, [0.9, -0.1, 0.9], [0, -1, 0], 0.4 + k * qp, cH, 0.03 + qp * 0.08);
+    [[0, 0], [0.7, 0.4], [-0.7, 0.4], [0, -0.75]].forEach(function (p, i) { var d = [p[0] * 0.5, 1, p[1] * 0.5]; arrow(aL, [p[0] * 0.3, 2.4, p[1] * 0.3], d, 0.4 + k * wl * (i === 0 ? 1 : 0.7), cL, 0.03 + wl * 0.08); });
+    aH.visible = hBox.checked; aL.visible = lBox.checked;
+  };
+  hBox.addEventListener("change", arrows); lBox.addEventListener("change", arrows);
+  arrows();
+  var oldLayout = layout; layout = function () { oldLayout(); aL.position.y = gE() * 2.2; };
+  layout();
+  T.pick(pick, { click: function (obj) { desc.innerHTML = obj && obj.userData.info ? obj.userData.info : "부품을 눌러 보세요."; } });
+  if (T.fit) T.fit(root, { pad: 1.1 });
+  document.getElementById("x3-reset").addEventListener("click", function () { if (T.fit) T.fit(root, { pad: 1.1, dir: [4.6, 3.6, 5.6] }); });
+})();
+</script>
+</body>
+</html>

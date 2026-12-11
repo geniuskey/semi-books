@@ -3,7 +3,7 @@
 
 Usage: python3 tools/sync-catalog.py [path/to/books/data/books.json]
 Default source: migration/books.json. An external portal catalog is optional.
-InfraBook, CMPBook, ThinFilmBook, PlasmaBook, PowerBook and GPUBook metadata live in LOCAL below. Chapter and simulator counts come from the sources.
+InfraBook, CMPBook, ThinFilmBook, PlasmaBook, PowerBook, GPUBook and LEDBook metadata live in LOCAL below. Chapter and simulator counts come from the sources.
 """
 import json
 import re
@@ -20,7 +20,7 @@ ORDER = [
     ("dopingbook", "doping"), ("yieldbook", "yield"), ("failurebook", "failure"), ("tcadbook", "tcad"),
     ("infrabook", "infra"),
     ("packagingbook", "packaging"), ("testbook", "test"), ("memorybook", "memory"), ("opticsbook", "optics"),
-    ("sensorbook", "sensor"), ("displaybook", "display"), ("powerbook", "power"), ("chipindustrybook", "industry"),
+    ("sensorbook", "sensor"), ("displaybook", "display"), ("ledbook", "led"), ("powerbook", "power"), ("chipindustrybook", "industry"),
 ]
 
 # 이 저장소 안에 있는 책 (포털 목록에 아직 없거나, 이 저장소가 원본인 책)
@@ -69,6 +69,15 @@ LOCAL = {
         "color": "#2b8a3e", "colorDark": "#69db7c",
         "topics": ["CPU vs GPU 면적", "SM·워프 스케줄러", "텐서 코어·수 표현", "온칩 SRAM·루프라인", "HBM 대역폭", "다이·수율·칩렛", "2.5D 패키징", "전력·발열·링크"],
         "motif": "gpu",
+    },
+    "ledbook": {
+        "id": "ledbook", "code": "LED", "title": "LEDBook", "subtitle": "LED 교과서",
+        "headline": "전기가 빛이 되기까지",
+        "description": "p-n 접합에서 형광체·패키지·드라이버까지. 빛을 내는 반도체를 소자 물리부터 조명 제품까지 다루는 편. 캐리어 주입과 재결합, InGaN 양자 우물과 MOCVD 에피, 효율 저하와 열, 광 추출과 칩 구조, 백색 형광체와 색, 패키지 열저항, 정전류 구동과 디밍, 수명, 마이크로 LED와 자외선·레이저까지. 가상 기준 소자 LX-1·LX-W의 전류·온도·형광체를 직접 바꿔 보며 배우는 LED 교과서.",
+        "url": "led/", "stage": "device", "status": "published", "chapters": 18,
+        "color": "#4c3ddb", "colorDark": "#a49bff",
+        "topics": ["접합·재결합", "InGaN·양자 우물", "MOCVD 에피", "효율 저하", "광 추출·칩", "백색 형광체·색", "패키지·열·구동", "마이크로 LED·UV"],
+        "motif": "led",
     },
     "cmpbook": {
         "id": "cmpbook", "code": "CMP", "title": "CMPBook", "subtitle": "반도체 CMP·세정 교과서",

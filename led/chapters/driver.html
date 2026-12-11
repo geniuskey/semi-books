@@ -1,0 +1,1123 @@
+<!doctype html>
+<!-- Copyright (c) 2026 geniuskey and LEDBook contributors.
+     Executable code: MIT (see ../LICENSE-MIT).
+     Text, illustrations, questions and explanations: CC-BY-4.0 (see ../LICENSE.md). -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>구동 회로와 디밍 · LEDBook</title>
+<meta name="description" content="LED를 전압이 아니라 전류로 구동하는 이유, 직렬·병렬 스트링의 전류 불균형과 열 폭주, 저항·리니어·벅 정전류 드라이버, PWM과 아날로그 디밍의 효율·색, 플리커 지표와 IEEE 1789, 교류 직결과 역률, 인지 밝기에 맞춘 조광 곡선을 LX-Lamp·LX-Drv 값으로 계산한다.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="stylesheet" href="../css/style.css">
+<script src="../js/common.js"></script>
+<style>
+figure.diagram svg .t-mono, figure.diagram svg .t-sm, figure.diagram svg .t-faint, figure.diagram svg .t-dim { font-size: 12px; }
+.sim-view canvas { display: block; width: 100%; }
+.dv-w { fill: none; stroke: var(--text-dim); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.dv-e { fill: none; stroke: var(--elec); stroke-width: 2.2; stroke-linejoin: round; }
+.dv-l { fill: none; stroke: var(--light); stroke-width: 2.2; stroke-linejoin: round; }
+.dv-h { fill: none; stroke: var(--heat); stroke-width: 2; stroke-linejoin: round; }
+.dv-flow { fill: none; stroke-width: 3; stroke-dasharray: 7 7; animation: dvflow 1.1s linear infinite; }
+.dv-on { stroke: var(--elec); } .dv-off { stroke: var(--heat); }
+@keyframes dvflow { to { stroke-dashoffset: -28; } }
+@media (prefers-reduced-motion: reduce) { .dv-flow { animation: none; } }
+td.up { color: var(--bad); font-weight: 700; } td.dn { color: var(--ok); font-weight: 700; }
+</style>
+<link rel="stylesheet" href="../../shared/css/book-ui.css">
+<script defer src="../../shared/js/book-ui.js"></script>
+<script defer src="../../shared/js/book-shell.js" data-book="led"></script>
+</head>
+<body data-chapter="driver">
+<main class="chapter">
+  <header class="chapter-hero">
+    <div class="eyebrow">Chapter 13</div>
+    <h1>구동 회로와 디밍</h1>
+    <p class="lead">LX-1에 걸린 전압을 2 % 올리면 전류는 27 % 는다. 접합이 85 °C로 데워지면 같은 전압에서 전류가 56 % 는다. LED는 전압으로 다루기에는 너무 가파른 소자라서, 조명용 LED는 거의 모두 <b>정전류</b>로 구동한다. 이 장은 LX-Lamp(LX-W 12개 직렬, 350 mA, 34.0 V)를 움직이는 드라이버 <b>LX-Drv</b>(48 V 입력 정전류 벅, 400 kHz, 220 µH, 4.7 µF, 효율 92 %)를 처음부터 설계해 본다. 스트링을 어떻게 묶을지, 저항·리니어·스위칭 중 무엇을 쓸지, 인덕터 전류는 얼마나 출렁이는지, 밝기를 줄일 때 PWM과 전류 조절 중 무엇이 나은지, 빛의 깜빡임(플리커)은 얼마나 허용되는지, 교류에 바로 물리면 무엇을 잃는지를 계산한다. 효율 사슬에서는 맨 앞의 "벽 콘센트 → LED 단자" 항, 드라이버 효율을 다룬다.</p>
+    <ul class="objectives">
+      <li>LED의 동적 저항으로 전압 구동이 위험한 이유(전압·온도·V<sub>F</sub> 빈 편차에 대한 전류 민감도)를 계산한다.</li>
+      <li>병렬 스트링의 V<sub>F</sub> 편차 몬테카를로로 전류 불균형을 구하고, 열 되먹임이 불균형을 키워 전류 독점으로 가는 조건을 찾는다.</li>
+      <li>저항·리니어 정전류·벅 구동의 효율과 입력 변동 내성을 비교한다.</li>
+      <li>벅 정전류 드라이버의 듀티, 인덕터 리플 ΔI = (V<sub>in</sub> − V<sub>o</sub>)D/(Lf), 출력 커패시터 뒤 LED 리플, CCM/DCM 경계를 계산한다.</li>
+      <li>PWM 디밍과 아날로그 디밍의 광속·발광 효율·파장·색좌표 차이를 계산하고, 조광 곡선을 인지 밝기(CIE L*)에 맞춘다.</li>
+      <li>퍼센트 플리커와 플리커 지수를 파형에서 적분하고, IEEE 1789 권고 영역에 LX-Drv와 교류 직결 램프를 놓는다. 역률과 평활 커패시터 크기를 계산한다.</li>
+    </ul>
+  </header>
+
+  <!-- ============================================================ 1 -->
+  <section id="why">
+    <h2>왜 전압이 아니라 전류로 구동하는가</h2>
+    <p>3장 <a href="junction.html">p-n 접합</a>에서 LX-1의 I–V를 \(V = n\frac{kT}{q}\ln(I/I_s + 1) + I R_s\)로 맞췄다. 이 식을 전류에 대해 미분하면 동작점에서 전압이 조금 변할 때 전류가 얼마나 변하는지, 곧 <span class="term">동적 저항</span> <span class="en">(dynamic resistance)</span>이 나온다.</p>
+    <div class="formula">$$r_d = \frac{dV}{dI} = \frac{n kT/q}{I} + R_s,\qquad \frac{\Delta I}{I} \approx \frac{\Delta V}{I\,r_d}$$
+      <div class="where">LX-1, 350 mA: \(nkT/q\) = 51.4 mV, \(r_d\) = 0.147 + 0.5 = <b>0.647 Ω</b>. 2.95 V의 2 %(59 mV)는 \(I r_d\) = 0.226 V의 26 %에 해당한다. 직렬 저항이 없다면 \(r_d\) = 0.147 Ω이라 같은 2 %가 전류를 3배 넘게 바꾼다. 실제 칩은 \(R_s\)가 있어 덜 가파르지만 그래도 "전압 2 % → 전류 27 %"다.</div></div>
+    <p>여기에 두 가지 흔들림이 더 있다. 같은 웨이퍼에서 나온 칩도 V<sub>F</sub>가 조금씩 다르다. 그래서 칩을 V<sub>F</sub> 구간(<span class="term">빈</span> <span class="en">(bin)</span>)으로 나누어 팔지만 한 빈 안에도 수십 mV의 편차가 남는다. 이 장은 같은 빈 안의 편차를 <b>σ = 40 mV</b>(350 mA 기준, 교육용 가정)로 둔다. 그리고 V<sub>F</sub>는 온도에 따라 −2.0 mV/K로 내려간다. 접합이 25 → 85 °C로 데워지면 V<sub>F</sub>가 120 mV 내려가므로, 전압을 고정해 두면 전류가 크게 는다. 더 많은 전류는 더 많은 열을 내고, 열은 V<sub>F</sub>를 더 낮춘다. 이 되먹임은 8장 <a href="droop.html">효율 저하</a>의 자기 가열 계산이 다뤘다(정전압 구동은 히트싱크 9 K/W에서 폭주). 정전류로 구동하면 전류가 고정되므로 이 고리가 끊어진다.</p>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 280" role="img" aria-label="지수 I-V 곡선에서 작은 전압 폭이 큰 전류 폭이 되고, 정전류는 전압이 변해도 전류가 일정하다">
+        <line x1="60" y1="240" x2="420" y2="240" class="s-axis"/><line x1="60" y1="240" x2="60" y2="20" class="s-axis"/>
+        <text x="420" y="262" class="t-dim t-e" text-anchor="end">전압 V</text><text x="66" y="30" class="t-dim">전류 I</text>
+        <path d="M60 238 C 200 236, 250 225, 290 180 S 340 60, 360 22" class="dv-e"/>
+        <path d="M200 238 C 290 236, 330 222, 360 180 S 400 60, 410 30" class="dv-h" stroke-dasharray="6 4"/>
+        <text x="395" y="58" class="t kt-heat">85 °C</text><text x="292" y="58" class="t kt-elec">25 °C</text>
+        <rect x="294" y="20" width="18" height="220" class="f-acc-soft"/>
+        <line x1="60" y1="140" x2="303" y2="140" class="s-faint" stroke-dasharray="3 3"/>
+        <rect x="60" y="96" width="250" height="72" class="f-bad-soft" opacity="0.6"/>
+        <text x="72" y="114" class="t kt-elec">ΔV 2 % (59 mV)</text><text x="72" y="134" class="t t-b">→ ΔI −25 … +27 %</text>
+        <text x="72" y="158" class="t-dim">85 °C면 같은 전압에서 +56 %</text>
+        <!-- 정전류 -->
+        <line x1="500" y1="240" x2="850" y2="240" class="s-axis"/><line x1="500" y1="240" x2="500" y2="20" class="s-axis"/>
+        <text x="850" y="262" class="t-dim t-e" text-anchor="end">입력·온도·빈 변화</text><text x="506" y="30" class="t-dim">LED 전류</text>
+        <line x1="500" y1="140" x2="840" y2="140" class="dv-l"/><text x="690" y="130" class="t kt-light t-c">정전류: 350 mA 그대로</text>
+        <path d="M500 190 L560 175 L620 150 L680 112 L740 70 L800 38" class="dv-w" stroke-dasharray="5 4"/>
+        <text x="760" y="88" class="t-dim">정전압</text>
+        <text x="670" y="200" class="t-dim t-c">드라이버가 V를 움직여 I를 지킨다</text>
+        <text x="670" y="220" class="t-dim t-c">(되먹임: 전류 감지 저항 → 제어기)</text>
+      </svg>
+      <figcaption><b>그림 13-1.</b> 왼쪽: LX-1의 I–V는 동작점에서 매우 가파르다. 전압 2 % 폭(파란 띠)이 전류 −25 … +27 %가 되고, 85 °C 곡선(주황 점선)은 120 mV 왼쪽으로 밀려 같은 전압에서 전류가 56 % 많다. 오른쪽: 정전류 드라이버는 전류를 재어 전압을 움직이므로 입력·온도·빈이 바뀌어도 LED 전류가 일정하다.</figcaption>
+    </figure>
+
+    <div class="sim" id="sim-iv">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>전압 구동 vs 전류 구동: LX-1 한 개</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="iv-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>구동</span><div class="seg" id="iv-m"><button data-value="v" class="on">정전압 2.95 V</button><button data-value="i">정전류 350 mA</button></div></div>
+          <label class="ctrl"><span>전압 변화 ΔV/V <output id="iv-dv-out"></output></span><input type="range" id="iv-dv" min="-5" max="5" step="0.5" value="0"></label>
+          <label class="ctrl"><span>접합 온도 T<sub>j</sub> <output id="iv-t-out"></output></span><input type="range" id="iv-t" min="0" max="125" step="1" value="25"></label>
+          <label class="ctrl"><span>V<sub>F</sub> 빈 편차(칩) <output id="iv-b-out"></output></span><input type="range" id="iv-b" min="-120" max="120" step="10" value="0"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">LED 전류</span><span class="v" id="iv-i">—</span></div>
+        <div class="stat"><span class="k">350 mA 대비</span><span class="v" id="iv-d">—</span></div>
+        <div class="stat"><span class="k">LED 전압</span><span class="v" id="iv-v">—</span></div>
+        <div class="stat"><span class="k">동적 저항 r<sub>d</sub></span><span class="v" id="iv-r">—</span></div>
+      </div>
+      <div class="sim-note">실선은 지금 조건의 I–V, 회색 점선은 25 °C·편차 0의 기준 곡선. 정전압이면 수직선(전압)과 곡선의 교점이, 정전류면 수평선(350 mA)과의 교점이 동작점이다. 해볼 것: ① 정전압에서 ΔV +2 %: 0.444 A(+27 %), −2 %: 0.262 A(−25 %). ② 전압은 그대로 두고 T<sub>j</sub> 85 °C: 0.545 A(+56 %). ③ 빈 편차 −80 mV(2σ): 0.478 A, +80 mV: 0.232 A. ④ 정전류로 바꾸면 세 경우 모두 350 mA이고 전압만 움직인다(85 °C에서 2.83 V). ⑤ 낮은 전류일수록 더 가파르다: 10 mA에서 2 %면 24 mA(2.4배).</div>
+    </div>
+    <div class="callout fab"><strong>LX-1을 전압으로 켜면</strong>25 °C에서 350 mA가 흐르도록 2.95 V를 걸고 그대로 두면, 접합이 85 °C로 데워지는 동안 전류는 0.545 A까지 오른다. 광출력보다 발열이 먼저 늘고(드룹), 발열은 다시 T<sub>j</sub>를 올린다. 같은 칩을 정전류 350 mA로 켜면 V<sub>F</sub>만 2.95 → 2.83 V로 내려가고 모든 것이 LX 표의 85 °C 동작점(142 lm/LED)에 머문다. 12개 스트링이면 2 % 전압 오차가 12개 모두에 같은 방향으로 걸리므로 결과는 같다.</div>
+  </section>
+
+  <!-- ============================================================ 2 -->
+  <section id="strings">
+    <h2>직렬 스트링과 병렬 스트링</h2>
+    <p>LED 여러 개를 쓸 때 가장 안전한 연결은 <span class="term">직렬 스트링</span> <span class="en">(series string)</span>이다. 같은 전류가 모든 LED를 지나므로 V<sub>F</sub> 편차는 스트링 전압만 바꿀 뿐 밝기를 바꾸지 않는다. LX-Lamp가 LX-W 12개를 직렬로 묶은 이유다. 단점은 전압이다. 12개면 34.0 V, 50개면 140 V가 넘어 감전 안전 기준(SELV, 직류 약 60 V 이하)을 넘고, 한 개가 끊어지면(개방 고장) 스트링 전체가 꺼진다. 그래서 큰 조명은 스트링 여러 개를 병렬로 묶는다. 병렬로 묶으면 모든 스트링에 같은 전압이 걸리므로, 앞 절의 "전압 구동" 문제가 스트링 사이에서 되살아난다.</p>
+    <div class="formula">$$V = \sum_{i=1}^{12} V_{F,i}(I_k) + I_k R_b - 0.024\,(T_k - 25),\qquad \sum_k I_k = n \times 350\ \text{mA}$$
+      <div class="where">스트링 k의 전류 \(I_k\)는 공통 전압 V에서 이 식을 만족해야 한다. LED 한 개의 편차가 σ = 40 mV이면 12개 합의 편차는 \(40\sqrt{12}\) ≈ 139 mV. 스트링의 동적 저항이 12 × 0.65 ≈ 7.8 Ω이므로 전류 편차는 약 139/7.8 ≈ 18 mA(5 %)다. \(R_b\)는 스트링마다 넣는 균형 저항(밸러스트), 0.024 V/K는 12 × 2 mV/K.</div></div>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 250" role="img" aria-label="직렬 스트링, 정전류 하나에 묶인 병렬 스트링, 균형 저항, 스트링별 정전류 비교">
+        <g>
+          <rect x="10" y="20" width="190" height="210" rx="10" class="f-surface"/>
+          <text x="105" y="42" class="t t-b t-c">① 직렬 1줄</text>
+          <rect x="35" y="60" width="44" height="26" rx="6" class="k-elec"/><text x="57" y="78" class="t-dim t-c">CC</text>
+          <path d="M79 73 H150 V210" class="dv-w"/>
+          <g class="ks-light"><path d="M140 95 L160 95 L150 110 Z M140 110 H160" class="dv-l"/><path d="M140 125 L160 125 L150 140 Z M140 140 H160" class="dv-l"/><path d="M140 155 L160 155 L150 170 Z M140 170 H160" class="dv-l"/></g>
+          <text x="105" y="196" class="t-dim t-c">편차 → 전압만 바뀜</text><text x="105" y="216" class="t kt-ok t-c">전류 균형 완벽</text>
+        </g>
+        <g>
+          <rect x="220" y="20" width="200" height="210" rx="10" class="f-surface"/>
+          <text x="320" y="42" class="t t-b t-c">② 병렬 4줄 + CC 1개</text>
+          <rect x="240" y="60" width="44" height="26" rx="6" class="k-elec"/><text x="262" y="78" class="t-dim t-c">CC</text>
+          <path d="M284 73 H400 M310 73 V180 M340 73 V180 M370 73 V180 M400 73 V180" class="dv-w"/>
+          <path d="M302 100 L318 100 L310 112 Z M332 100 L348 100 L340 112 Z M362 100 L378 100 L370 112 Z M392 100 L408 100 L400 112 Z" class="dv-l"/>
+          <path d="M302 135 L318 135 L310 147 Z M332 135 L348 135 L340 147 Z M362 135 L378 135 L370 147 Z M392 135 L408 135 L400 147 Z" class="dv-l"/>
+          <text x="320" y="200" class="t-dim t-c">같은 전압, 다른 V<tspan baseline-shift="sub" font-size="9">F</tspan> 합</text><text x="320" y="220" class="t kt-heat t-c">전류 ±5 %, 열 되먹임</text>
+        </g>
+        <g>
+          <rect x="440" y="20" width="200" height="210" rx="10" class="f-surface"/>
+          <text x="540" y="42" class="t t-b t-c">③ 병렬 + 균형 저항</text>
+          <rect x="460" y="60" width="44" height="26" rx="6" class="k-elec"/><text x="482" y="78" class="t-dim t-c">CC</text>
+          <path d="M504 73 H620 M530 73 V180 M560 73 V180 M590 73 V180 M620 73 V180" class="dv-w"/>
+          <path d="M522 100 L538 100 L530 112 Z M552 100 L568 100 L560 112 Z M582 100 L598 100 L590 112 Z M612 100 L628 100 L620 112 Z" class="dv-l"/>
+          <rect x="524" y="140" width="12" height="26" class="k-heat"/><rect x="554" y="140" width="12" height="26" class="k-heat"/><rect x="584" y="140" width="12" height="26" class="k-heat"/><rect x="614" y="140" width="12" height="26" class="k-heat"/>
+          <text x="540" y="200" class="t-dim t-c">R<tspan baseline-shift="sub" font-size="9">b</tspan>가 r<tspan baseline-shift="sub" font-size="9">d</tspan>에 더해짐</text><text x="540" y="220" class="t-dim t-c">불균형↓, 손실 I²R<tspan baseline-shift="sub" font-size="9">b</tspan></text>
+        </g>
+        <g>
+          <rect x="660" y="20" width="190" height="210" rx="10" class="f-surface"/>
+          <text x="755" y="42" class="t t-b t-c">④ 스트링마다 CC</text>
+          <path d="M680 73 H830 M700 73 V180 M740 73 V180 M780 73 V180 M820 73 V180" class="dv-w"/>
+          <path d="M692 100 L708 100 L700 112 Z M732 100 L748 100 L740 112 Z M772 100 L788 100 L780 112 Z M812 100 L828 100 L820 112 Z" class="dv-l"/>
+          <rect x="690" y="140" width="20" height="22" rx="4" class="k-elec"/><rect x="730" y="140" width="20" height="22" rx="4" class="k-elec"/><rect x="770" y="140" width="20" height="22" rx="4" class="k-elec"/><rect x="810" y="140" width="20" height="22" rx="4" class="k-elec"/>
+          <text x="755" y="200" class="t-dim t-c">리니어 CC 여러 개</text><text x="755" y="220" class="t kt-ok t-c">균형 완벽, 부품↑</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 13-2.</b> LED를 묶는 네 가지 방법. 직렬(①)은 전류가 같아 균형이 완벽하지만 전압이 높다. 정전류 하나에 스트링을 병렬로 묶으면(②) V<sub>F</sub> 합이 낮은 스트링이 전류를 더 가져간다. 균형 저항(③)은 스트링의 실효 저항을 키워 불균형을 줄이고, 스트링마다 전류원을 두면(④) 문제가 사라진다. 백라이트 드라이버 IC가 채널마다 전류 싱크를 두는 이유다.</figcaption>
+    </figure>
+
+    <p>병렬 스트링의 진짜 위험은 열이다. 전류를 더 가져간 스트링은 더 뜨거워지고, 뜨거워진 스트링은 V<sub>F</sub>가 내려가 전류를 더 가져간다. 되먹임의 크기는 루프 이득으로 잴 수 있다.</p>
+    <div class="formula">$$g = R_{th}\,\frac{dQ}{dI}\,\frac{dI}{dT} \approx R_{th}\times\underbrace{2.0\ \text{W/A}}_{\text{LED당 발열 증가}}\times\underbrace{\frac{12 \times 2\ \text{mV/K}}{7.8\ \Omega}}_{3.1\ \text{mA/K}}\approx \frac{R_{th}}{160\ \text{K/W}}$$
+      <div class="where">\(R_{th}\)는 스트링마다 따로 걸리는 열저항(LED 한 개의 접합–주위, 다른 스트링과 나누지 않는 몫). 불균형은 대략 \(1/(1-g)\)배로 커지고, g가 1에 가까워지면 한 스트링이 전류를 독점한다. 다른 스트링의 전류가 줄어 그쪽 g가 낮아지는 효과 때문에 실제 문턱은 이 어림보다 조금 낮다(아래 시뮬레이터에서 약 140 K/W).</div></div>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 760 210" role="img" aria-label="병렬 스트링의 열 되먹임 고리">
+        <rect x="20" y="80" width="150" height="54" rx="10" class="k-elec"/><text x="95" y="104" class="t t-c">스트링 k의 I<tspan baseline-shift="sub" font-size="9">k</tspan>↑</text><text x="95" y="124" class="t-dim t-c">V<tspan baseline-shift="sub" font-size="9">F</tspan> 합이 낮은 줄</text>
+        <rect x="230" y="20" width="150" height="54" rx="10" class="k-heat"/><text x="305" y="44" class="t t-c">발열 Q<tspan baseline-shift="sub" font-size="9">k</tspan>↑</text><text x="305" y="64" class="t-dim t-c">≈ 2.0 W/A × ΔI</text>
+        <rect x="440" y="20" width="150" height="54" rx="10" class="k-heat"/><text x="515" y="44" class="t t-c">T<tspan baseline-shift="sub" font-size="9">k</tspan>↑</text><text x="515" y="64" class="t-dim t-c">R<tspan baseline-shift="sub" font-size="9">th</tspan> × ΔQ</text>
+        <rect x="590" y="130" width="150" height="54" rx="10" class="k-elec"/><text x="665" y="154" class="t t-c">V<tspan baseline-shift="sub" font-size="9">F</tspan> 합↓</text><text x="665" y="174" class="t-dim t-c">−24 mV/K (12개)</text>
+        <path d="M170 96 L228 56" class="arr"/><path d="M380 47 H438" class="arr"/><path d="M590 60 L650 128" class="arr"/>
+        <path d="M590 165 H180 L120 138" class="arr-bad"/>
+        <text x="390" y="200" class="t-dim t-c">같은 공통 전압에서 전류가 더 몰린다 — 이득 g = R<tspan baseline-shift="sub" font-size="9">th</tspan>/160 K/W</text>
+        <text x="300" y="150" class="t kt-heat">g → 1: 전류 독점(열 폭주)</text>
+      </svg>
+      <figcaption><b>그림 13-3.</b> 병렬 스트링의 전기–열 되먹임. 다른 스트링과 함께 쓰는 히트싱크 몫은 모든 스트링을 똑같이 데우므로 불균형을 키우지 않는다. 키우는 것은 스트링마다 따로 걸리는 열저항이다.</figcaption>
+    </figure>
+
+    <div class="sim" id="sim-par">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>병렬 스트링 몬테카를로: 불균형과 전류 독점</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="par-cv"></canvas></div>
+        <div class="sim-controls">
+          <label class="ctrl"><span>병렬 스트링 수 <output id="par-n-out"></output></span><input type="range" id="par-n" min="2" max="8" step="1" value="4"></label>
+          <label class="ctrl"><span>LED당 V<sub>F</sub> 편차 σ <output id="par-s-out"></output></span><input type="range" id="par-s" min="0" max="80" step="5" value="40"></label>
+          <div class="ctrl"><span>열 경로</span><div class="seg" id="par-h"><button data-value="sep" class="on">스트링마다 따로</button><button data-value="com">공통 히트싱크</button></div></div>
+          <label class="ctrl"><span>따로 걸리는 열저항 R<sub>th</sub> <output id="par-r-out"></output></span><input type="range" id="par-r" min="0" max="200" step="0.1" value="77.6"></label>
+          <label class="ctrl"><span>균형 저항 R<sub>b</sub> <output id="par-b-out"></output></span><input type="range" id="par-b" min="0" max="20" step="1" value="0"></label>
+          <button class="btn" id="par-seed">다른 표본(시드 <span id="par-sd">1</span>)</button>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">최대 전류 / 평균</span><span class="v" id="par-o">—</span></div>
+        <div class="stat"><span class="k">불균형 (최대−최소)/평균</span><span class="v" id="par-u">—</span></div>
+        <div class="stat"><span class="k">온도 되먹임 없을 때</span><span class="v" id="par-c">—</span></div>
+        <div class="stat"><span class="k">최고 T<sub>j</sub> · 상태</span><span class="v" id="par-t">—</span></div>
+      </div>
+      <div class="sim-note">막대는 스트링 전류(평균 350 mA 점선), 점은 T<sub>j</sub>(오른쪽 축). 정전류 드라이버 하나가 총전류 n × 350 mA를 지키고, 공통 전압과 온도를 반 걸음씩 번갈아 푼다. LED 발열은 칩 + 형광체(8장 모델). 해볼 것: ① 기본(시드 1, 스트링마다 따로 77.6 K/W = 3.0 + 5.0 + 12 × 5.8): 되먹임 없으면 불균형 5.4 %인데 열 되먹임이 10.5 %로 두 배 키운다. T<sub>j</sub> 81.5–87.3 °C. ② 공통 히트싱크(따로 걸리는 몫 8 K/W)로 바꾸면 5.7 %로 거의 그대로. ③ 따로 걸리는 열저항을 135 → 140 K/W로 올리면 한 스트링이 전류를 독점한다(250 °C에서 계산 중단). ④ R<sub>b</sub> 5 Ω이면 기본 조건 불균형이 4.7 %로 준다(손실은 스트링당 0.6 W). ⑤ 시드를 바꿔 보자. 공통 히트싱크 200개 표본에서 최대 스트링은 평균보다 중앙값 5 %, 상위 5 % 표본에서 10 % 많다.</div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 3 -->
+  <section id="linear">
+    <h2>저항 구동과 리니어 정전류</h2>
+    <p>전류를 정하는 가장 쉬운 방법은 직렬 저항이다. 48 V 전원에서 LX-Lamp 스트링(85 °C에서 33.96 V)에 350 mA를 흘리려면 \(R = (48 - 33.96)/0.35\) = 40.1 Ω. 저항은 r<sub>d</sub>를 키워 전류를 덜 민감하게 만들지만 없애지는 못한다. 실효 저항이 40.1 + 7.8 = 47.9 Ω이니 입력이 10 % 오르면(4.8 V) 전류가 100 mA, 29 % 는다. 손실도 크다. 저항이든 트랜지스터든 남는 전압은 모두 열이 된다.</p>
+    <div class="formula">$$\eta_{lin} = \frac{V_{str} I}{V_{in} I} = \frac{V_{str}}{V_{in}},\qquad P_{loss} = (V_{in} - V_{str})\,I$$
+      <div class="where">저항이든 <span class="term">리니어 정전류 레귤레이터</span> <span class="en">(linear constant-current regulator, CCR)</span>든 같다. 48 V → 34.0 V면 η = 0.708, 손실 4.9 W로 LED 광출력에 맞먹는다. 리니어 CCR은 전류 감지 저항과 증폭기로 트랜지스터를 조절해 전류를 고정하지만(LDO와 같은 원리, <a href="../../analog/chapters/ldo.html">AnalogBook LDO 장</a>), 입력이 오르면 그만큼 효율이 떨어지고, 입력이 \(V_{str}\) + 여유 전압(약 1 V) 아래로 내려가면 전류를 지키지 못한다.</div></div>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 230" role="img" aria-label="저항, 리니어 정전류, 벅 컨버터 구동과 손실 비교">
+        <g>
+          <rect x="10" y="14" width="270" height="200" rx="10" class="f-surface"/><text x="145" y="36" class="t t-b t-c">저항</text>
+          <circle cx="50" cy="120" r="18" class="k-elec"/><text x="50" y="125" class="t-dim t-c">48 V</text>
+          <path d="M50 102 V70 H110 M150 70 H220 V100 M220 150 V180 H50 V138" class="dv-w"/>
+          <rect x="110" y="60" width="40" height="20" class="k-heat"/><text x="130" y="100" class="t-dim t-c">40.1 Ω</text>
+          <rect x="200" y="100" width="40" height="50" rx="6" class="k-light"/><text x="220" y="130" class="t-dim t-c">LED×12</text>
+          <text x="145" y="204" class="t-dim t-c">η 0.71, V<tspan baseline-shift="sub" font-size="9">in</tspan> +10 % → I +29 %</text>
+        </g>
+        <g>
+          <rect x="295" y="14" width="270" height="200" rx="10" class="f-surface"/><text x="430" y="36" class="t t-b t-c">리니어 정전류(CCR)</text>
+          <circle cx="335" cy="120" r="18" class="k-elec"/><text x="335" y="125" class="t-dim t-c">48 V</text>
+          <path d="M335 102 V70 H505 V100 M505 150 V160 M505 195 V200 H335 V138" class="dv-w"/>
+          <rect x="485" y="100" width="40" height="50" rx="6" class="k-light"/><text x="505" y="130" class="t-dim t-c">LED×12</text>
+          <rect x="470" y="160" width="70" height="32" rx="6" class="k-heat"/><text x="505" y="181" class="t-dim t-c">FET + 감지</text>
+          <text x="400" y="110" class="t-dim t-c">손실 14 V × I</text>
+          <text x="430" y="226" class="t-dim t-c">I 고정, η = V<tspan baseline-shift="sub" font-size="9">str</tspan>/V<tspan baseline-shift="sub" font-size="9">in</tspan></text>
+        </g>
+        <g>
+          <rect x="580" y="14" width="270" height="200" rx="10" class="f-surface"/><text x="715" y="36" class="t t-b t-c">스위칭(벅)</text>
+          <circle cx="620" cy="120" r="18" class="k-elec"/><text x="620" y="125" class="t-dim t-c">48 V</text>
+          <path d="M620 102 V70 H650 M690 70 H720 M770 70 H800 V100 M800 150 V180 H620 V138" class="dv-w"/>
+          <rect x="650" y="60" width="40" height="20" rx="4" class="k-elec"/><text x="670" y="54" class="t-dim t-c">SW</text>
+          <path d="M720 70 q6 -12 12 0 q6 -12 12 0 q6 -12 12 0 q6 -12 12 0" class="dv-w"/><text x="745" y="54" class="t-dim t-c">L</text>
+          <rect x="780" y="100" width="40" height="50" rx="6" class="k-light"/><text x="800" y="130" class="t-dim t-c">LED×12</text>
+          <text x="715" y="204" class="t-dim t-c">η 0.92, I 고정</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 13-4.</b> 세 가지 정전류 방식. 저항과 리니어 CCR은 남는 전압(48 − 34 = 14 V)을 열로 버린다. 벅 컨버터는 스위치를 켜고 끄는 시간 비율로 평균 전압을 낮추고, 인덕터가 에너지를 잠깐 저장했다 내보내므로 원리상 손실이 없다(실제로는 스위칭·전도 손실로 92 %).</figcaption>
+    </figure>
+
+    <div class="sim" id="sim-lin">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>입력 전압이 흔들릴 때: 저항 · 리니어 · 벅</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="lin-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>그래프</span><div class="seg" id="lin-v"><button data-value="i" class="on">LED 전류</button><button data-value="e">효율</button></div></div>
+          <label class="ctrl"><span>입력 전압 V<sub>in</sub> <output id="lin-vin-out"></output></span><input type="range" id="lin-vin" min="30" max="60" step="0.4" value="48"></label>
+          <label class="ctrl"><span>저항 설계 기준 전압 <output id="lin-d-out"></output></span><input type="range" id="lin-d" min="36" max="60" step="1" value="48"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">저항: I · η</span><span class="v" id="lin-r">—</span></div>
+        <div class="stat"><span class="k">리니어: I · η</span><span class="v" id="lin-c">—</span></div>
+        <div class="stat"><span class="k">벅: I · η</span><span class="v" id="lin-b">—</span></div>
+        <div class="stat"><span class="k">리니어 손실</span><span class="v" id="lin-p">—</span></div>
+      </div>
+      <div class="sim-note">스트링은 LX-Lamp(12개, T<sub>j</sub> 85 °C 고정). 리니어 여유 전압 1 V, 벅 최대 듀티 0.95와 효율 92 %는 교육용 가정. 해볼 것: ① V<sub>in</sub> 43.2 / 48 / 52.8 V(±10 %): 저항 0.250 / 0.350 / 0.451 A, 리니어는 350 mA 그대로지만 효율 0.786 / 0.708 / 0.643. ② V<sub>in</sub>을 34 V로: 리니어는 여유 전압이 없어 232 mA로 떨어진다. ③ 저항 설계 전압을 36 V로 낮추면(입력이 스트링 전압에 가까우면) 효율은 좋아지지만 전류 민감도가 폭발한다. 효율과 안정성이 맞바뀐다.</div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 4 -->
+  <section id="buck">
+    <h2>벅 정전류 드라이버</h2>
+    <p>입력(48 V)이 LED 스트링 전압(34 V)보다 높으면 <span class="term">벅 컨버터</span> <span class="en">(buck converter)</span>가 알맞다. 스위치가 켜진 동안(\(DT\)) 인덕터에 \(V_{in} - V_o\)가 걸려 전류가 오르고, 꺼진 동안 다이오드(또는 동기 정류 FET)로 전류가 이어지며 \(-V_o\)에 의해 내려간다. 한 주기의 평균 인덕터 전압이 0이어야 하므로 연속 전도(CCM)에서 \(D = V_o/V_{in}\)이다. 전압 출력 벅과 다른 점은 <b>되먹임이 전압이 아니라 전류</b>라는 것뿐이다. LED와 직렬로 둔 감지 저항의 전압을 기준값(예: 0.2 V)과 비교한다. 자세한 컨버터 해석은 <a href="../../power/chapters/converters.html">PowerBook 컨버터 장</a>에 있다.</p>
+    <div class="formula">$$D = \frac{V_o}{V_{in}},\qquad \Delta I_L = \frac{(V_{in}-V_o)\,D}{L f},\qquad \Delta I_{LED} \approx \frac{\Delta I_L}{8 f C\, r_{d,str}}\ \ \Big(\tfrac{1}{2\pi f C} \ll r_{d,str}\Big)$$
+      <div class="where">LX-Drv: \(V_o\) = 33.96 V, D = 0.708, \(\Delta I_L\) = 14.04 × 0.708 / (220 µH × 400 kHz) = <b>0.113 A</b>(피크–피크, 350 mA의 32 %, 294–406 mA). 출력 커패시터 4.7 µF의 400 kHz 임피던스는 0.085 Ω으로 스트링 동적 저항 7.8 Ω보다 90배 작아 리플 전류 대부분이 커패시터로 간다. LED 리플은 약 <b>1.0 mA</b>(0.28 %)로, 빛의 변조 깊이는 0.14 %다. 인덕터 전류가 한 주기 안에 0에 닿으면 불연속 전도(DCM)가 된다. 경계 인덕턴스 \(L_{crit} = (V_{in}-V_o)D/(2 I f)\) = 35.5 µH.</div></div>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 260" role="img" aria-label="벅 정전류 드라이버 회로와 스위치 켜짐/꺼짐 전류 경로">
+        <circle cx="60" cy="140" r="24" class="k-elec"/><text x="60" y="145" class="t t-c">48 V</text>
+        <path d="M60 116 V60 H170 M230 60 H300 M420 60 H560 V90 M560 190 V214 H60 V164 M300 60 V100 M300 160 V214 M500 60 V120 M500 140 V214 M560 150 V160" class="dv-w"/>
+        <rect x="170" y="48" width="60" height="24" rx="5" class="k-elec"/><text x="200" y="40" class="t-dim t-c">스위치(FET)</text>
+        <path d="M288 100 H312 L300 120 Z M288 120 H312" class="dv-w"/><path d="M300 120 V160" class="dv-w"/><text x="250" y="140" class="t-dim t-c">다이오드</text>
+        <path d="M300 60 q10 -16 20 0 q10 -16 20 0 q10 -16 20 0 q10 -16 20 0 q10 -16 20 0 q10 -16 20 0" class="dv-w"/><text x="360" y="34" class="t-dim t-c">L 220 µH</text>
+        <path d="M488 120 H512 M488 140 H512" class="dv-w"/><text x="470" y="134" class="t-dim t-e" text-anchor="end">C 4.7 µF</text>
+        <rect x="540" y="90" width="40" height="60" rx="6" class="k-light"/><text x="600" y="115" class="t-dim">LED×12</text><text x="600" y="133" class="t-dim">34.0 V</text>
+        <rect x="548" y="160" width="24" height="30" class="k-heat"/><text x="600" y="180" class="t-dim">감지 R</text>
+        <path d="M572 175 H650 V238 H200 V78" class="s-faint" stroke-dasharray="4 4" fill="none"/>
+        <rect x="660" y="150" width="180" height="80" rx="10" class="f-elev"/><text x="750" y="174" class="t t-c">제어기</text><text x="750" y="194" class="t-dim t-c">I<tspan baseline-shift="sub" font-size="9">LED</tspan> 비교 → D</text><text x="750" y="214" class="t-dim t-c">PWM·아날로그 디밍 입력</text>
+        <path d="M80 66 H170 M230 66 H300 V66 H420 H556 V90" class="dv-flow dv-on"/>
+        <path d="M296 160 V200 M296 120 V70 M300 66 H420" class="dv-flow dv-off" opacity="0.7"/>
+        <text x="700" y="60" class="t kt-elec">— 켜짐: V<tspan baseline-shift="sub" font-size="9">in</tspan>−V<tspan baseline-shift="sub" font-size="9">o</tspan>로 I<tspan baseline-shift="sub" font-size="9">L</tspan>↑</text>
+        <text x="700" y="84" class="t kt-heat">— 꺼짐: −V<tspan baseline-shift="sub" font-size="9">o</tspan>로 I<tspan baseline-shift="sub" font-size="9">L</tspan>↓</text>
+        <text x="700" y="108" class="t-dim">스위치 노드 V<tspan baseline-shift="sub" font-size="9">sw</tspan>: 48 ↔ 0 V</text>
+      </svg>
+      <figcaption><b>그림 13-5.</b> LX-Drv 벅 정전류 드라이버. 스위치가 켜지면 입력에서 인덕터·LED로(파랑), 꺼지면 다이오드를 돌아(주황) 같은 방향의 전류가 이어진다. 감지 저항이 LED 전류를 제어기로 돌려보낸다. 출력 커패시터가 없는 "인덕터 전류 = LED 전류" 구성도 흔하다(히스테리시스 제어 IC).</figcaption>
+    </figure>
+
+    <p>제어 방식은 크게 두 가지다. <b>고정 주파수</b> 방식은 클록마다 스위치를 켜고 평균(또는 피크) 전류가 목표에 맞게 듀티를 정한다. 피크 전류 제어는 D \(\gt\) 0.5에서 분수 고조파 발진을 막는 기울기 보상이 필요하다(LX-Drv의 D = 0.71이 그 영역이다). <span class="term">히스테리시스 제어</span> <span class="en">(hysteretic control)</span>는 인덕터 전류를 위·아래 두 문턱 사이에 가두어, 전류가 위 문턱에 닿으면 끄고 아래 문턱에 닿으면 켠다. 보상 회로가 필요 없고 응답이 빠르지만 주파수가 입력 전압과 부하에 따라 움직인다: \(f = V_o(V_{in}-V_o)/(V_{in} L\,\Delta I)\). 문턱 폭을 ±16 %(ΔI 113 mA)로 두면 403 kHz로 LX-Drv와 거의 같다.</p>
+
+    <div class="sim" id="sim-buck">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>벅 정전류 드라이버: 스위치 노드 · 인덕터 · LED 전류</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="bk-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>제어</span><div class="seg" id="bk-m"><button data-value="fixed" class="on">고정 주파수</button><button data-value="hyst">히스테리시스</button></div></div>
+          <label class="ctrl"><span>입력 V<sub>in</sub> <output id="bk-vin-out"></output></span><input type="range" id="bk-vin" min="36" max="60" step="1" value="48"></label>
+          <label class="ctrl"><span>인덕턴스 L <output id="bk-l-out"></output></span><input type="range" id="bk-l" min="5" max="500" step="1" value="220"></label>
+          <label class="ctrl"><span>주파수 f (고정) <output id="bk-f-out"></output></span><input type="range" id="bk-f" min="50" max="1000" step="10" value="400"></label>
+          <label class="ctrl"><span>문턱 폭 ΔI/I (히스테리시스) <output id="bk-h-out"></output></span><input type="range" id="bk-h" min="0.05" max="1" step="0.01" value="0.32"></label>
+          <label class="ctrl"><span>출력 커패시터 C <output id="bk-c-out"></output></span><input type="range" id="bk-c" min="0" max="10" step="0.1" value="4.7"></label>
+          <label class="ctrl"><span>LED 전류 설정(아날로그 디밍) <output id="bk-i-out"></output></span><input type="range" id="bk-i" min="35" max="700" step="5" value="350"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">듀티 D · 모드</span><span class="v" id="bk-d">—</span></div>
+        <div class="stat"><span class="k">ΔI<sub>L</sub> (p–p)</span><span class="v" id="bk-di">—</span></div>
+        <div class="stat"><span class="k">스위칭 주파수</span><span class="v" id="bk-f2">—</span></div>
+        <div class="stat"><span class="k">LED 리플 (p–p) · 식</span><span class="v" id="bk-r">—</span></div>
+      </div>
+      <div class="sim-note">위: 스위치 노드 전압, 가운데: 인덕터 전류, 아래: LED 전류(세 주기). 인덕터 전류는 구간별 직선으로 정확히, 출력 커패시터와 LED(스트링을 V<sub>k</sub> + r<sub>d</sub>i로 선형화)는 작은 스텝 오일러로 푼다. 해볼 것: ① 기본: D 0.708, ΔI<sub>L</sub> 113 mA(32 %), LED 리플 약 1.0 mA. ② C = 0: LED가 인덕터 전류를 그대로 받아 리플 113 mA. 0.1 µF만 있어도 41 mA로 준다. ③ L을 22 µH로: DCM으로 넘어가 피크 0.89 A, D 0.557. 설정 전류를 낮춰도(아날로그 디밍) DCM이 된다. ④ 히스테리시스에서 V<sub>in</sub>을 36 → 60 V로 움직이면 주파수가 크게 변한다. ⑤ V<sub>in</sub>을 34 V 아래로 내리면 벅은 더 이상 전류를 지키지 못한다(그때는 부스트).</div>
+    </div>
+    <div class="callout fab"><strong>LX-Drv의 부품 값 고르기</strong>V<sub>o</sub> = 12 × 2.83 = 33.96 V, D = 0.708. 인덕터 리플을 평균의 약 30 %로 잡으면 \(L = (48-33.96)\times0.708/(0.3\times0.35\times400\ \text{kHz})\) ≈ 237 µH → 표준값 220 µH(리플 113 mA, 32 %). 인덕터 피크 전류는 406 mA, 포화 전류는 여유를 두어 0.5 A 이상. 4.7 µF 세라믹은 LED 리플을 약 1.0 mA(0.28 %)로 줄인다. 출력 전력 11.9 W, 효율 92 %이므로 입력 12.9 W, 드라이버 손실 1.0 W. 1,530 lm / 12.9 W = 약 118 lm/W가 LX-Lamp의 시스템 효율이다(8장의 T<sub>j</sub> 85.2 °C 동작점 그대로).</div>
+  </section>
+
+  <!-- ============================================================ 5 -->
+  <section id="topo">
+    <h2>부스트와 플라이백</h2>
+    <p>입력이 스트링보다 낮으면(예: 12 V 차량 전원으로 34 V 스트링) <span class="term">부스트 컨버터</span> <span class="en">(boost converter)</span>가 필요하다. \(V_o = V_{in}/(1-D)\)라서 12 V → 34 V는 D = 0.65다. 부스트는 출력 쪽 다이오드가 꺼진 동안 출력 커패시터 혼자 LED 전류를 대야 하므로 큰 출력 커패시터가 필요하고, LED가 단락되면 입력이 다이오드를 지나 바로 출력으로 흘러 보호가 까다롭다. 교류 230 V(정류 후 약 325 V)에서 34 V를 만들려면 D가 0.1에 가까워지고, 사람이 만질 수 있는 LED 쪽을 전원선과 떼어 놓아야(절연) 하므로 변압기를 쓰는 <span class="term">플라이백 컨버터</span> <span class="en">(flyback converter)</span>를 많이 쓴다. 플라이백은 PFC 기능까지 한 단에서 하는 경우가 많다(뒤의 교류 절).</p>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 220" role="img" aria-label="부스트와 플라이백 LED 드라이버 회로">
+        <g>
+          <rect x="10" y="14" width="410" height="196" rx="10" class="f-surface"/><text x="215" y="36" class="t t-b t-c">부스트: V<tspan baseline-shift="sub" font-size="9">o</tspan> = V<tspan baseline-shift="sub" font-size="9">in</tspan>/(1−D)</text>
+          <circle cx="50" cy="120" r="20" class="k-elec"/><text x="50" y="125" class="t-dim t-c">12 V</text>
+          <path d="M50 100 V70 H90 M90 70 q8 -14 16 0 q8 -14 16 0 q8 -14 16 0 q8 -14 16 0 M154 70 H210 M240 70 H330 V100 M330 160 V180 H50 V140 M200 70 V110 M200 140 V180 M290 70 V110 M290 125 V180" class="dv-w"/>
+          <path d="M210 62 L232 70 L210 78 Z M232 62 V78" class="dv-w"/>
+          <rect x="188" y="110" width="24" height="30" rx="4" class="k-elec"/><text x="176" y="130" class="t-dim t-e" text-anchor="end">SW</text>
+          <path d="M278 110 H302 M278 125 H302" class="dv-w"/><text x="270" y="150" class="t-dim t-e" text-anchor="end">C</text>
+          <rect x="315" y="100" width="30" height="60" rx="6" class="k-light"/><text x="360" y="125" class="t-dim">34 V</text><text x="360" y="143" class="t-dim">D 0.65</text>
+          <text x="215" y="202" class="t-dim t-c">차량·배터리, 백라이트 긴 스트링</text>
+        </g>
+        <g>
+          <rect x="440" y="14" width="410" height="196" rx="10" class="f-surface"/><text x="645" y="36" class="t t-b t-c">플라이백: 절연, 감은 수 비 N</text>
+          <circle cx="480" cy="120" r="20" class="k-elec"/><text x="480" y="125" class="t-dim t-c">AC</text>
+          <path d="M480 100 V70 H560 V86 M560 154 V180 H480 V140 M560 180 V160" class="dv-w"/>
+          <path d="M560 86 q14 8 0 16 q14 8 0 16 q14 8 0 16 q14 8 0 16" class="dv-w"/>
+          <line x1="588" y1="84" x2="588" y2="156" class="s-line"/><line x1="594" y1="84" x2="594" y2="156" class="s-line"/>
+          <path d="M622 86 q-14 8 0 16 q-14 8 0 16 q-14 8 0 16 q-14 8 0 16 M622 86 V70 H660 M684 70 H760 V100 M760 160 V180 H622 V150" class="dv-w"/>
+          <path d="M660 62 L682 70 L660 78 Z M682 62 V78" class="dv-w"/>
+          <rect x="548" y="160" width="24" height="20" rx="4" class="k-elec"/>
+          <path d="M710 70 V110 M698 110 H722 M698 122 H722 M710 122 V180" class="dv-w"/>
+          <rect x="745" y="100" width="30" height="60" rx="6" class="k-light"/><text x="790" y="125" class="t-dim">LED</text>
+          <line x1="606" y1="50" x2="606" y2="196" class="s-bad" stroke-dasharray="5 4"/><text x="612" y="200" class="t-dim">절연 경계</text>
+          <text x="520" y="58" class="t-dim t-c">정류 + PFC</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 13-6.</b> 부스트(왼쪽)는 낮은 입력에서 긴 스트링을 켠다. 플라이백(오른쪽)은 변압기로 전원선과 LED 쪽을 절연하고, 스위치가 켜진 동안 자화 인덕턴스에 저장한 에너지를 꺼진 동안 2차로 보낸다. 교류 전원 조명 드라이버의 대표 구조다.</figcaption>
+    </figure>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>방식</th><th>입력 → 출력</th><th>효율(대표)</th><th>장점</th><th>단점·쓰임</th></tr></thead>
+      <tbody>
+        <tr><td>저항</td><td>V<sub>in</sub> &gt; V<sub>str</sub></td><td>V<sub>str</sub>/V<sub>in</sub></td><td>가장 싸다</td><td>전류가 V<sub>in</sub>·T<sub>j</sub>에 민감. 표시등</td></tr>
+        <tr><td>리니어 CCR</td><td>V<sub>in</sub> &gt; V<sub>str</sub> + 약 1 V</td><td>V<sub>str</sub>/V<sub>in</sub></td><td>리플·EMI 없음, 작다</td><td>입력이 스트링에 가까울 때만 효율적. 교류 직결, 채널 싱크</td></tr>
+        <tr><td>벅</td><td>V<sub>in</sub> &gt; V<sub>str</sub></td><td>90–96 %</td><td>단순, 출력 커패시터 작음</td><td>LX-Drv. 48 V 버스, 조명 모듈</td></tr>
+        <tr><td>부스트</td><td>V<sub>in</sub> &lt; V<sub>str</sub></td><td>88–94 %</td><td>저전압에서 긴 스트링</td><td>LED 단락 보호 필요. 차량·백라이트</td></tr>
+        <tr><td>벅-부스트·SEPIC</td><td>위아래 모두</td><td>85–92 %</td><td>입력 범위 넓음</td><td>부품 많음. 배터리 손전등</td></tr>
+        <tr><td>플라이백(+PFC)</td><td>교류 → 절연 직류</td><td>85–90 %</td><td>절연, 역률 보정 한 단</td><td>2f<sub>line</sub> 리플, 큰 전해 커패시터. 전구형 램프</td></tr>
+      </tbody></table></div>
+  </section>
+
+  <!-- ============================================================ 6 -->
+  <section id="dim">
+    <h2>PWM 디밍과 아날로그 디밍</h2>
+    <p>밝기를 줄이는 방법은 둘이다. <span class="term">아날로그 디밍</span> <span class="en">(analog dimming, CCR dimming)</span>은 정전류 설정값 자체를 낮춘다. <span class="term">PWM 디밍</span> <span class="en">(PWM dimming)</span>은 정격 전류(350 mA)를 그대로 두고 켜고 끄는 시간 비율(듀티)로 평균 빛을 줄인다. LX-Drv는 둘 다 지원한다(아날로그 10–100 %, PWM 4 kHz).</p>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 210" role="img" aria-label="아날로그 디밍과 PWM 디밍의 LED 전류 파형 비교">
+        <g>
+          <line x1="40" y1="170" x2="410" y2="170" class="s-axis"/><line x1="40" y1="170" x2="40" y2="30" class="s-axis"/>
+          <text x="225" y="22" class="t t-b t-c">아날로그 디밍 (50 %)</text>
+          <line x1="40" y1="60" x2="410" y2="60" class="s-faint" stroke-dasharray="4 4"/><text x="406" y="54" class="t-dim t-e" text-anchor="end">350 mA</text>
+          <line x1="40" y1="115" x2="410" y2="115" class="dv-e"/><text x="225" y="108" class="t kt-elec t-c">175 mA 연속</text>
+          <text x="225" y="196" class="t-dim t-c">드룹↓ → lm/W↑, 파장 약간 이동, 아주 낮은 전류는 부정확</text>
+        </g>
+        <g>
+          <line x1="470" y1="170" x2="840" y2="170" class="s-axis"/><line x1="470" y1="170" x2="470" y2="30" class="s-axis"/>
+          <text x="655" y="22" class="t t-b t-c">PWM 디밍 (듀티 50 %, 4 kHz)</text>
+          <path d="M470 60 H530 V170 H590 V60 H650 V170 H710 V60 H770 V170 H830 V60 H840" class="dv-e"/>
+          <line x1="470" y1="115" x2="840" y2="115" class="s-faint" stroke-dasharray="4 4"/><text x="836" y="110" class="t-dim t-e" text-anchor="end">평균 175 mA</text>
+          <text x="530" y="186" class="t-dim t-c">250 µs</text>
+          <text x="655" y="196" class="t-dim t-c">색·효율은 350 mA 그대로, 플리커 100 %(주파수로 숨김)</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 13-7.</b> 같은 50 % 밝기를 만드는 두 방법. 아날로그는 전류를 낮추고, PWM은 정격 전류로 켜는 시간을 줄인다. PWM 주파수가 칩 열 시상수(약 1 ms, 3장)보다 빠르면 T<sub>j</sub>는 평균 발열을 따른다.</figcaption>
+    </figure>
+
+    <p>아날로그 디밍은 효율이 좋다. 전류를 줄이면 드룹 영역에서 최대점 쪽으로 돌아가므로(8장) 같은 빛에 전력이 덜 든다. 대신 파장이 움직인다. 전류가 줄면 QCSE 차폐가 약해져 청색 피크가 길어지고(10 → 350 mA에서 약 3 nm, 6장), 온도가 내려가면 짧아진다(+0.04 nm/K). PWM은 켜진 동안 늘 350 mA라 QCSE 항은 0이고 온도 항만 남는다. 아날로그 디밍은 또 낮은 전류에서 오차가 커진다. 감지 저항 전압이 수 mV로 줄어 비교기 오프셋과 같은 크기가 되기 때문이다. LX-Drv가 아날로그를 10 %까지만 쓰는 이유다. 실제 제품은 두 방법을 섞는다(높은 밝기는 아날로그, 낮은 밝기는 PWM).</p>
+    <div class="formula">$$\lambda_{peak} = 450 + 3\Big(1 - \frac{\ln(I/10\ \text{mA})}{\ln 35}\Big) + 0.04\,(T_j - 25)\ \text{nm},\qquad \Phi_{PWM} = D\,\Phi(350\ \text{mA}, T_j)$$
+      <div class="where">파장 식은 8장의 교육용 근사 그대로. \(T_j\)는 LX-Lamp 열 경로(히트싱크 5.8 K/W·보드 5.0 K/W·칩 3.0 K/W, 주위 40 °C)에서 평균 발열로 반복해 푼다. 색좌표는 키트의 LX-W 스펙트럼에서 청색 피크만 옮겨 계산한다(형광체 변환 비율은 고정).</div></div>
+
+    <div class="sim" id="sim-dim">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>PWM vs 아날로그 디밍: LX-Lamp의 광속 · 효율 · 파장 · 색</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="dim-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>그래프</span><div class="seg" id="dim-v"><button data-value="eff" class="on">발광 효율</button><button data-value="lm">광속</button><button data-value="lam">청색 피크</button></div></div>
+          <label class="ctrl"><span>밝기 설정(전류 또는 듀티) <output id="dim-l-out"></output></span><input type="range" id="dim-l" min="1" max="100" step="1" value="50"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">아날로그: lm · lm/W</span><span class="v" id="dim-a">—</span></div>
+        <div class="stat"><span class="k">PWM: lm · lm/W</span><span class="v" id="dim-p">—</span></div>
+        <div class="stat"><span class="k">T<sub>j</sub> 아날로그 / PWM</span><span class="v" id="dim-t">—</span></div>
+        <div class="stat"><span class="k">λ<sub>peak</sub> · Δu′v′ (아/P)</span><span class="v" id="dim-c">—</span></div>
+      </div>
+      <div class="sim-note">LED 단(드라이버·확산판 제외) 값. Δu′v′는 100 % 점(452.4 nm)에서 색좌표가 움직인 거리. 회색 띠는 LX-Drv의 아날로그 범위 밖(10 % 미만). 해볼 것: ① 100 %: 1,701 lm, 143 lm/W, T<sub>j</sub> 85.2 °C. ② 50 %: 아날로그 971 lm·168 lm/W, PWM 900 lm·149 lm/W. 같은 "50 %"인데 아날로그가 빛이 8 % 더 많다. ③ 10 %: 아날로그 220 lm·199 lm/W(피크 452.7 nm), PWM 188 lm·154 lm/W(450.8 nm). 설정값 10 %가 빛 10 %(170 lm)가 아니다. 조광 곡선을 보정해야 하는 이유. ④ 백색 LX-W에서는 색 이동이 Δu′v′ 0.001 안팎으로 작다. 단색 LED·RGB 혼색에서는 파장 이동이 그대로 색 이동이 된다.</div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 7 -->
+  <section id="flicker">
+    <h2>플리커: 지표와 IEEE 1789</h2>
+    <p>LED는 전류를 따라 수 ns–수십 ns 안에 빛을 바꾼다(4장: LX-1의 변조 대역폭 54 MHz, 형광체 백색은 약 2.4 MHz). 백열등은 필라멘트의 열 관성이, 형광등은 형광체 잔광이 빛을 고르게 해 주었지만 LED는 드라이버 전류의 출렁임을 그대로 빛으로 내보낸다. 이것이 <span class="term">플리커</span> <span class="en">(flicker)</span>다. 약 80 Hz 아래는 눈에 직접 깜빡임으로 보이고, 그 위에서도 빠르게 눈을 움직이거나 움직이는 물체를 볼 때 줄무늬·잔상(<span class="term">스트로보 효과</span> <span class="en">(stroboscopic effect)</span>)으로 드러나며, 두통·피로와 관련이 있다고 보고된다.</p>
+    <div class="formula">$$\text{퍼센트 플리커} = 100\,\frac{L_{max}-L_{min}}{L_{max}+L_{min}},\qquad \text{플리커 지수} = \frac{\int_{L \gt \bar L} (L-\bar L)\,dt}{\int_0^T L\,dt}$$
+      <div class="where"><span class="term">퍼센트 플리커</span>(변조 깊이, Mod %)는 최대·최소만 보고, <span class="term">플리커 지수</span> <span class="en">(flicker index)</span>는 파형 모양(평균 위로 솟은 넓이의 몫)을 본다. 끝까지 꺼지는 PWM은 듀티와 무관하게 Mod 100 %이고 플리커 지수는 1 − D. 진폭 m의 사인 리플은 Mod 100m %, 지수 m/π(20 % 리플이면 0.064).</div></div>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 220" role="img" aria-label="퍼센트 플리커와 플리커 지수의 정의: 최대, 최소, 평균과 평균 위 넓이">
+        <line x1="40" y1="180" x2="520" y2="180" class="s-axis"/><line x1="40" y1="180" x2="40" y2="20" class="s-axis"/>
+        <text x="520" y="200" class="t-dim t-e" text-anchor="end">시간 (한 주기 T)</text><text x="46" y="28" class="t-dim">광출력 L</text>
+        <path d="M40 120 C 80 120, 100 40, 160 40 S 230 120, 280 140 S 360 150, 400 120 S 460 40, 520 60" class="dv-l"/>
+        <path d="M68 100 C 90 70, 110 40, 160 40 S 214 80, 232 100 Z" class="kf-light" opacity="0.45"/>
+        <path d="M404 100 C 430 70, 460 40, 520 60 L520 100 Z" class="kf-light" opacity="0.45"/>
+        <line x1="40" y1="100" x2="520" y2="100" class="s-acc" stroke-dasharray="6 4"/><text x="526" y="104" class="t t-acc">평균 L̄</text>
+        <line x1="40" y1="40" x2="520" y2="40" class="s-faint" stroke-dasharray="3 3"/><text x="526" y="44" class="t-dim">L<tspan baseline-shift="sub" font-size="9">max</tspan></text>
+        <line x1="40" y1="146" x2="520" y2="146" class="s-faint" stroke-dasharray="3 3"/><text x="526" y="150" class="t-dim">L<tspan baseline-shift="sub" font-size="9">min</tspan></text>
+        <text x="150" y="88" class="t t-c">넓이 1</text><text x="470" y="88" class="t t-c">넓이 1</text>
+        <rect x="600" y="30" width="250" height="150" rx="10" class="f-surface"/>
+        <text x="725" y="56" class="t t-b t-c">두 지표</text>
+        <text x="614" y="84" class="t">Mod % = (L<tspan baseline-shift="sub" font-size="9">max</tspan>−L<tspan baseline-shift="sub" font-size="9">min</tspan>)/(합)</text>
+        <text x="614" y="110" class="t">FI = 넓이 1 / 전체 넓이</text>
+        <text x="614" y="140" class="t-dim">PWM 듀티 D: Mod 100 %, FI 1−D</text>
+        <text x="614" y="162" class="t-dim">사인 리플 m: Mod 100m %, FI m/π</text>
+      </svg>
+      <figcaption><b>그림 13-8.</b> 플리커 지표. 퍼센트 플리커는 깊이만, 플리커 지수는 모양까지 본다. 둘 다 주파수는 보지 않으므로 위험 판단에는 주파수를 함께 봐야 한다.</figcaption>
+    </figure>
+
+    <p>주파수를 함께 보는 기준이 <span class="term">IEEE 1789</span>(2015) 권고다. 위험을 주파수 f에 따른 퍼센트 플리커 경계로 요약한다. <b>저위험</b>: 90 Hz 아래는 Mod % \(\lt\) 0.025 f, 90–1,250 Hz는 Mod % \(\lt\) 0.08 f, 1,250 Hz 위는 제한 없음. <b>무영향</b>(no observable effect, NOE): 90 Hz 아래 0.01 f, 90–3,000 Hz 0.0333 f, 3,000 Hz 위는 면제. 100 Hz(50 Hz 전원의 정류 리플)에서 저위험 한계는 8 %, 120 Hz(60 Hz 전원)에서 9.6 %다. 이 책은 이 요약을 쓴다. 실제 적용 범위와 세부는 표준 원문과 지역 규정(유럽 에코디자인의 P<sub>st</sub><sup>LM</sup>·SVM 등)을 따른다.</p>
+
+    <div class="sim" id="sim-flk">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>플리커 계산기와 IEEE 1789 위험 영역</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="flk-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>파형</span><div class="seg" id="flk-k"><button data-value="pwm" class="on">PWM</button><button data-value="sine">사인 리플</button><button data-value="acd">교류 직결</button><button data-value="tri">벅 삼각 리플</button></div></div>
+          <label class="ctrl"><span>주파수 f <output id="flk-f-out"></output></span><input type="range" id="flk-f" min="1" max="6" step="0.001" value="3.602"></label>
+          <label class="ctrl"><span id="flk-p-name">듀티 D</span><span><output id="flk-p-out"></output></span><input type="range" id="flk-p" min="0" max="1" step="0.01" value="0.5"></label>
+          <label class="ctrl"><span>PWM 바닥 밝기(꺼진 동안) <output id="flk-z-out"></output></span><input type="range" id="flk-z" min="0" max="0.9" step="0.01" value="0"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">퍼센트 플리커</span><span class="v" id="flk-m">—</span></div>
+        <div class="stat"><span class="k">플리커 지수</span><span class="v" id="flk-i">—</span></div>
+        <div class="stat"><span class="k">이 주파수의 한계(저위험 / NOE)</span><span class="v" id="flk-l">—</span></div>
+        <div class="stat"><span class="k">판정</span><span class="v" id="flk-r">—</span></div>
+      </div>
+      <div class="sim-note">위: 한 주기의 광출력(빛 ∝ 전류로 근사, 드룹 무시), 아래: IEEE 1789 영역(가로 log f, 세로 log Mod %). 고정 점은 LX-Drv PWM 4 kHz(Mod 100 %), LX-Drv 벅 리플 400 kHz(0.14 %), 교류 직결 100 Hz(Mod 100 %). 교류 직결 파형의 매개변수는 스트링 문턱/피크 전압 비 k. 해볼 것: ① 기본 PWM 50 %·4 kHz: Mod 100 %, 지수 0.50, 3 kHz 위라 NOE(면제). ② 같은 PWM을 1 kHz로: 저위험 한계 80 %를 넘어 고위험. 4 kHz가 LX-Drv의 선택인 이유. ③ 사인 리플 120 Hz: 9 %까지 저위험(한계 9.6 %), 3.9 % 이하면 NOE. ④ 교류 직결 k 0.76·120 Hz: Mod 100 %, 지수 0.59. ⑤ PWM 바닥 밝기를 0.9로 두면 Mod 5.3 %, 지수 0.026으로 끝까지 꺼지는 PWM보다 훨씬 순하다.</div>
+    </div>
+    <div class="callout fab"><strong>LX-Drv의 플리커</strong>PWM 디밍 4 kHz는 끝까지 꺼지므로 Mod 100 %, 듀티 50 %에서 지수 0.50이다. 3 kHz를 넘어 IEEE 1789 요약에서는 무영향(NOE) 면제 영역이고, 1,250 Hz 위라 저위험 조건도 만족한다. 디밍하지 않을 때 빛에 남는 것은 벅 리플뿐이다: LED 전류 1.0 mA p–p(0.28 %), Mod 0.14 %, 400 kHz. 반면 정류 사인에 LED를 바로 물린 교류 직결 램프는 100/120 Hz에서 Mod 100 %, 지수 약 0.5로 저위험 한계(8 %·9.6 %)의 열 배가 넘는다.</div>
+  </section>
+
+  <!-- ============================================================ 8 -->
+  <section id="ac">
+    <h2>교류 직결 구동, 평활 커패시터와 역률</h2>
+    <p>전구형 LED 램프와 천장 등은 교류 220 V에서 바로 동작해야 한다. 가장 싼 방법은 브리지 정류 뒤에 고전압 LED 스트링(LX-W 90개, 100 mA에서 약 238 V)과 리니어 정전류를 직렬로 두는 <span class="term">교류 직결</span> <span class="en">(AC-direct, driver-on-board)</span> 구동이다. 정류 전압 \(|V_{pk}\sin\omega t|\)이 스트링 문턱보다 높은 동안에만 빛이 나므로 빛이 2f<sub>line</sub>(한국 120 Hz, 유럽 100 Hz)으로 깜빡인다. 평활 커패시터를 넣으면 깜빡임은 사라지지만 입력 전류가 사인 꼭대기에서만 짧게 몰려 <span class="term">역률</span> <span class="en">(power factor, PF)</span>이 나빠진다.</p>
+    <div class="formula">$$PF = \frac{P_{in}}{V_{rms} I_{rms}},\qquad C_{min} \approx \frac{I_{LED}}{2 f_{line}\,(V_{pk} - V_{str})},\qquad \text{Mod}_{PFC} = \frac{100\,\%}{\sqrt{1 + (2\pi\,2f_{line}\, r_{d,str}\, C)^2}}$$
+      <div class="where">\(C_{min}\): 커패시터 골 전압이 스트링 전압 아래로 내려가지 않게 하는 어림(전체 반주기 동안 방전한다고 보는 보수적 값). 220 V·90개·100 mA에서 11.3 µF. 오른쪽 식은 단일단 PFC 플라이백처럼 출력 전류가 2f<sub>line</sub>에서 100 % 맥동하고 출력 커패시터 C가 LED 동적 저항 \(r_{d,str}\)과 RC 필터를 이룰 때의 빛 변조 깊이. LX-Lamp 스트링(r<sub>d</sub> 7.76 Ω)을 100 Hz에서 8 % 아래로 하려면 C ≥ 2.55 mF, 120 Hz·9.6 %면 1.77 mF. 이 크기면 <span class="term">전해 커패시터</span>밖에 없고, 전해액이 마르는 전해 커패시터의 수명이 흔히 조명 기구 수명을 정한다(14장 <a href="reliability.html">신뢰성</a>).</div></div>
+
+    <figure class="diagram">
+      <svg viewBox="0 0 860 230" role="img" aria-label="교류 직결, 평활 커패시터, 2단 PFC 드라이버의 구성 비교">
+        <g>
+          <rect x="10" y="14" width="270" height="206" rx="10" class="f-surface"/><text x="145" y="36" class="t t-b t-c">① 교류 직결 + CCR</text>
+          <rect x="30" y="70" width="56" height="40" rx="6" class="k-elec"/><text x="58" y="95" class="t-dim t-c">브리지</text>
+          <path d="M86 90 H130" class="dv-w"/><rect x="130" y="70" width="60" height="40" rx="6" class="k-light"/><text x="160" y="95" class="t-dim t-c">LED×90</text>
+          <path d="M190 90 H210" class="dv-w"/><rect x="210" y="70" width="50" height="40" rx="6" class="k-heat"/><text x="235" y="95" class="t-dim t-c">CCR</text>
+          <path d="M30 170 Q 60 120, 90 170 T 150 170 T 210 170 T 270 170" class="s-faint" fill="none"/>
+          <path d="M70 150 Q 90 128, 110 150 M130 150 Q 150 128, 170 150 M190 150 Q 210 128, 230 150" class="dv-l"/>
+          <text x="145" y="208" class="t-dim t-c">Mod 100 %, PF 0.88, 부품 최소</text>
+        </g>
+        <g>
+          <rect x="295" y="14" width="270" height="206" rx="10" class="f-surface"/><text x="430" y="36" class="t t-b t-c">② + 평활 커패시터</text>
+          <rect x="310" y="70" width="56" height="40" rx="6" class="k-elec"/><text x="338" y="95" class="t-dim t-c">브리지</text>
+          <path d="M366 90 H420 M396 90 V104 M386 104 H406 M386 112 H406" class="dv-w"/>
+          <rect x="420" y="70" width="60" height="40" rx="6" class="k-light"/><text x="450" y="95" class="t-dim t-c">LED×90</text>
+          <path d="M480 90 H495" class="dv-w"/><rect x="495" y="70" width="50" height="40" rx="6" class="k-heat"/><text x="520" y="95" class="t-dim t-c">CCR</text>
+          <line x1="320" y1="150" x2="550" y2="150" class="dv-l"/>
+          <path d="M335 190 l8 -26 l8 26 M395 190 l8 -26 l8 26 M455 190 l8 -26 l8 26 M515 190 l8 -26 l8 26" class="dv-e"/>
+          <text x="430" y="208" class="t-dim t-c">빛 평탄, 입력 전류 뾰족 → PF 0.57</text>
+        </g>
+        <g>
+          <rect x="580" y="14" width="270" height="206" rx="10" class="f-surface"/><text x="715" y="36" class="t t-b t-c">③ PFC + 정전류 단</text>
+          <rect x="595" y="70" width="70" height="40" rx="6" class="k-elec"/><text x="630" y="95" class="t-dim t-c">PFC</text>
+          <path d="M665 90 H690" class="dv-w"/><rect x="690" y="70" width="70" height="40" rx="6" class="k-elec"/><text x="725" y="95" class="t-dim t-c">벅/플라이백</text>
+          <path d="M760 90 H780" class="dv-w"/><rect x="780" y="70" width="56" height="40" rx="6" class="k-light"/><text x="808" y="95" class="t-dim t-c">LED</text>
+          <path d="M600 170 Q 630 120, 660 170 T 720 170 T 780 170 T 840 170" class="dv-e"/>
+          <text x="715" y="208" class="t-dim t-c">PF 0.95 이상, 빛 평탄, 부품·비용↑</text>
+        </g>
+      </svg>
+      <figcaption><b>그림 13-9.</b> 교류 전원 LED 구동의 세 갈래. 교류 직결(①)은 싸지만 2f<sub>line</sub> 플리커가 크다. 평활 커패시터(②)는 빛을 고르게 하지만 입력 전류를 뾰족하게 만들어 역률을 떨어뜨린다. 역률 보정(PFC) 단과 정전류 단을 나누면(③) 둘 다 얻지만 비싸다. 단일단 PFC 플라이백은 그 중간으로, 2f<sub>line</sub> 리플을 큰 출력 전해 커패시터로 거른다.</figcaption>
+    </figure>
+
+    <div class="sim" id="sim-ac">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>교류 직결 램프: 플리커 · 역률 · 효율</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="ac-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>전원</span><div class="seg" id="ac-g"><button data-value="60" class="on">220 V 60 Hz</button><button data-value="50">230 V 50 Hz</button></div></div>
+          <div class="ctrl"><span>구성</span><div class="seg" id="ac-m"><button data-value="direct" class="on">직결 + CCR</button><button data-value="cap">+ 평활 C</button><button data-value="pfc">PFC 출력 C</button></div></div>
+          <label class="ctrl"><span>커패시터 C <output id="ac-c-out"></output></span><input type="range" id="ac-c" min="0" max="4" step="0.01" value="1"></label>
+          <label class="ctrl"><span>스트링 LED 수(직결·평활) <output id="ac-n-out"></output></span><input type="range" id="ac-n" min="70" max="105" step="1" value="90"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">평균 LED 전류</span><span class="v" id="ac-i">—</span></div>
+        <div class="stat"><span class="k">Mod % · 플리커 지수</span><span class="v" id="ac-f">—</span></div>
+        <div class="stat"><span class="k">역률 PF</span><span class="v" id="ac-p">—</span></div>
+        <div class="stat"><span class="k">효율 P<sub>LED</sub>/P<sub>in</sub></span><span class="v" id="ac-e">—</span></div>
+      </div>
+      <div class="sim-note">한 주기(60 Hz면 16.7 ms). 회색: 입력 전압, 파랑: 입력 전류, 노랑: LED 전류(CCR 설정 100 mA, PFC 구성은 LX-Lamp 350 mA). 평활 구성은 입력 저항 10 Ω(퓨즈·돌입 제한)을 넣고 커패시터 전압을 작은 스텝으로 적분해 정상 상태까지 돌린다. PFC 구성은 이상적 PFC(PF 1)와 효율 0.90을 가정한다. 해볼 것: ① 직결 220 V·90개: 평균 46 mA(설정의 46 %), Mod 100 %, 지수 0.53, PF 0.88, 효율 0.84. LED를 80개로 줄이면 더 오래 켜지지만 CCR이 버리는 전압이 늘어 효율이 0.77로 준다. ② 평활 C 4.7 µF: 지수 0.26, 10 µF: 깜빡임 0, 대신 PF 0.57. 22 µF로 키우면 PF 0.53, 효율 0.82로 더 나빠진다(커패시터 전압이 높아져 CCR 손실↑). ③ PFC 출력 C 2.2 mF·120 Hz: Mod 7.7 %로 저위험(9.6 %) 안. 1 mF면 16.8 %.</div>
+    </div>
+  </section>
+
+  <!-- ============================================================ 9 -->
+  <section id="curve">
+    <h2>조광 곡선과 인지 밝기</h2>
+    <p>눈은 빛의 양에 비례해 밝기를 느끼지 않는다. 어두운 쪽에서 훨씬 민감하다. 표면색의 명도를 나타내는 CIE 1976 <span class="term">명도 L*</span> <span class="en">(lightness)</span>는 상대 휘도 \(Y/Y_n\)의 세제곱근을 따른다. 광속 18 %가 L* 50, 곧 "중간 밝기"로 보인다. 그래서 디밍 손잡이 위치를 광속에 정비례시키면(선형) 손잡이 아래쪽 10 %에 밝기 변화가 다 몰려 있다. 손잡이 위치 x에 대해 광속을 \(x^2\)(제곱 법칙)이나 L* 역함수로 내어 주는 <span class="term">조광 곡선</span> <span class="en">(dimming curve)</span>을 쓰는 이유다.</p>
+    <div class="formula">$$L^* = 116\,(Y/Y_n)^{1/3} - 16\quad (Y/Y_n \gt 0.008856),\qquad L^* = 903.3\,Y/Y_n\ \ \text{(그 아래)}$$
+      <div class="where">손잡이 10 %: 선형이면 Y 10 % → L* 37.8, 제곱 법칙이면 Y 1 % → L* 9.0, L* 역함수면 Y 1.13 % → L* 10. 손잡이 50 %: 선형 L* 76.1, 제곱 57.1, L* 역함수 50. 깊은 디밍에는 PWM 해상도가 필요하다. 16 MHz 타이머로 4 kHz PWM을 만들면 한 주기에 4,000 단계(약 12비트), 최소 듀티 0.025 %(L* 0.23)다. 디밍을 더 깊고 매끄럽게 하려면 타이머 클록을 올리거나 아날로그 디밍과 섞는다.</div></div>
+
+    <div class="sim" id="sim-crv">
+      <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>조광 곡선: 손잡이 위치 → 광속 → 인지 밝기</h3></div>
+      <div class="sim-body side">
+        <div class="sim-view"><canvas id="crv-cv"></canvas></div>
+        <div class="sim-controls">
+          <div class="ctrl"><span>곡선</span><div class="seg" id="crv-k"><button data-value="lin">선형</button><button data-value="sq" class="on">제곱 법칙</button><button data-value="lstar">L* 역함수</button><button data-value="log">로그(1000:1)</button></div></div>
+          <label class="ctrl"><span>손잡이 위치 x <output id="crv-x-out"></output></span><input type="range" id="crv-x" min="0" max="100" step="1" value="10"></label>
+          <label class="ctrl"><span>PWM 타이머 클록 <output id="crv-c-out"></output></span><input type="range" id="crv-c" min="1" max="64" step="1" value="16"></label>
+          <label class="ctrl"><span>PWM 주파수 <output id="crv-f-out"></output></span><input type="range" id="crv-f" min="0.2" max="40" step="0.1" value="4"></label>
+        </div>
+      </div>
+      <div class="sim-readout">
+        <div class="stat"><span class="k">광속 Y / 최대</span><span class="v" id="crv-y">—</span></div>
+        <div class="stat"><span class="k">인지 밝기 L*</span><span class="v" id="crv-l">—</span></div>
+        <div class="stat"><span class="k">PWM 단계 · 비트</span><span class="v" id="crv-s">—</span></div>
+        <div class="stat"><span class="k">최소 듀티 · 그때 L*</span><span class="v" id="crv-m">—</span></div>
+      </div>
+      <div class="sim-note">왼쪽 축(실선): 광속 Y, 오른쪽 축(점선): L*. 이상적인 조광 곡선은 L*가 손잡이를 따라 곧게 오르는 것(L* 역함수)이다. 해볼 것: ① 선형으로 바꾸면 손잡이 위쪽 절반에서 L*가 76 → 100으로 24밖에 안 오른다. ② 로그 곡선은 1000:1 범위를 쓰는 극장·무대 조명식이다. ③ 타이머 16 MHz·PWM 4 kHz: 4,000단계, 최소 듀티 0.025 %(L* 0.23). PWM을 400 Hz로 낮추면 40,000단계로 깊어지지만 IEEE 1789 저위험 밖으로 나간다(Mod 100 % &gt; 32 %). 해상도와 플리커가 맞바뀐다.</div>
+    </div>
+  </section>
+
+  <section class="keypoints" id="summary">
+    <h2>핵심 정리</h2>
+    <ol>
+      <li>LX-1의 동적 저항은 350 mA에서 0.647 Ω(지수항 0.147 + R<sub>s</sub> 0.5)이다. 전압 2 %가 전류 27 %, 85 °C 가열이 같은 전압에서 전류 56 %, V<sub>F</sub> 빈 편차 2σ(80 mV)가 전류 −34 … +37 %를 만든다. 그래서 LED는 정전류로 구동한다.</li>
+      <li>직렬 스트링은 전류가 같아 균형이 완벽하다. 병렬 스트링은 V<sub>F</sub> 편차(σ 40 mV/LED → 12개 139 mV)로 약 5 % 불균형이 생기고, 스트링마다 따로 걸리는 열저항이 이를 1/(1 − g)배로 키운다(77.6 K/W에서 두 배, 약 140 K/W에서 전류 독점).</li>
+      <li>저항·리니어 정전류의 효율은 V<sub>str</sub>/V<sub>in</sub>(48 → 34 V에서 0.708, 손실 4.9 W)이다. 리니어는 전류를 지키지만 여유 전압이 필요하고 입력이 오를수록 효율이 떨어진다.</li>
+      <li>벅 정전류: D = V<sub>o</sub>/V<sub>in</sub> = 0.708, ΔI<sub>L</sub> = (V<sub>in</sub> − V<sub>o</sub>)D/(Lf) = 113 mA(32 %), 4.7 µF 뒤 LED 리플 약 1.0 mA. L &lt; 35.5 µH이면 DCM. 히스테리시스 제어는 보상이 필요 없지만 주파수가 움직인다.</li>
+      <li>부스트는 입력이 스트링보다 낮을 때(12 V → 34 V, D 0.65), 플라이백은 교류 입력에서 절연과 PFC가 필요할 때 쓴다.</li>
+      <li>아날로그 디밍은 드룹이 줄어 효율이 오른다(10 %에서 199 대 PWM 154 lm/W). 대신 파장이 움직이고 낮은 전류에서 부정확하다. PWM은 색이 고정되지만 Mod 100 % 플리커를 주파수로 숨겨야 한다.</li>
+      <li>퍼센트 플리커는 깊이, 플리커 지수는 모양을 본다. IEEE 1789 요약: 저위험 0.08 f(90–1,250 Hz), NOE 0.0333 f(90–3,000 Hz), 1,250 Hz·3,000 Hz 위는 각각 제한 없음·면제. LX-Drv PWM 4 kHz는 면제, 100/120 Hz 교류 직결은 한계의 열 배 이상이다.</li>
+      <li>교류 직결은 싸지만 2f<sub>line</sub> 플리커가 크다(Mod 100 %, PF 0.88). 평활 C는 빛을 고르게 하지만 PF를 0.57로 떨어뜨린다. 단일단 PFC의 2f<sub>line</sub> 리플을 LX-Lamp에서 8 % 아래로 거르려면 mF급 전해 커패시터가 필요하고, 그 수명이 기구 수명을 정하기 쉽다.</li>
+      <li>인지 밝기는 L* ∝ Y<sup>1/3</sup>을 따른다. 광속 18 %가 중간 밝기다. 제곱 법칙이나 L* 역함수 조광 곡선을 쓰고, 깊은 디밍에는 PWM 단계 수(타이머 클록/PWM 주파수)가 필요하다.</li>
+      <li>LX-Drv는 48 V → 34.0 V·350 mA, 400 kHz·220 µH·4.7 µF, 효율 92 %, 입력 12.9 W. LX-Lamp 시스템 효율은 약 118 lm/W다.</li>
+    </ol>
+  </section>
+
+  <section class="quiz-sec" id="quiz">
+    <h2>확인 퀴즈</h2>
+    <div class="quiz">
+      <div class="quiz-q"><p>LX-1을 350 mA에서 정전압으로 구동하다가 전압이 2 % 오르면 전류는 대략 어떻게 되는가?</p><div class="opts">
+        <button class="opt">2 % 는다</button><button class="opt" data-correct>약 27 % 는다</button><button class="opt">두 배가 된다</button><button class="opt">변하지 않는다</button>
+      </div><div class="quiz-exp">r<sub>d</sub> = nkT/(qI) + R<sub>s</sub> = 0.147 + 0.5 = 0.647 Ω. ΔI ≈ ΔV/r<sub>d</sub> = 59 mV / 0.647 Ω ≈ 91 mA(지수 곡선이라 실제는 +94 mA, 0.444 A). 직렬 저항이 없었다면 훨씬 더 컸다.</div></div>
+
+      <div class="quiz-q"><p>정전류 드라이버 하나에 병렬로 묶은 스트링들의 전류 불균형을 가장 크게 키우는 것은?</p><div class="opts">
+        <button class="opt">모든 스트링이 함께 쓰는 히트싱크의 열저항</button><button class="opt">드라이버의 총전류</button><button class="opt" data-correct>스트링마다 따로 걸리는 열저항</button><button class="opt">LED의 발광 파장</button>
+      </div><div class="quiz-exp">공통 히트싱크는 모든 스트링을 똑같이 데워 차이를 만들지 않는다. 따로 걸리는 열저항이 "전류↑ → 온도↑ → V<sub>F</sub>↓ → 전류↑" 고리의 이득 g ≈ R<sub>th</sub>/160 K/W를 정한다. 77.6 K/W에서 불균형이 두 배, 약 140 K/W에서 한 스트링이 전류를 독점한다.</div></div>
+
+      <div class="quiz-q"><p>48 V 전원에서 34.0 V LED 스트링을 리니어 정전류로 350 mA 구동할 때 효율과 레귤레이터 손실은?</p><div class="opts">
+        <button class="opt" data-correct>약 71 %, 약 4.9 W</button><button class="opt">약 92 %, 약 1.0 W</button><button class="opt">약 50 %, 약 12 W</button><button class="opt">100 %, 0 W(정전류라서)</button>
+      </div><div class="quiz-exp">리니어(와 저항)의 효율은 V<sub>str</sub>/V<sub>in</sub> = 33.96/48 = 0.708. 손실 (48 − 33.96) × 0.35 = 4.9 W. 92 %·1.0 W는 같은 일을 하는 벅(LX-Drv)의 값이다.</div></div>
+
+      <div class="quiz-q"><p>LX-Drv(48 V → 33.96 V, 220 µH, 400 kHz)의 인덕터 리플 전류(피크–피크)는?</p><div class="opts">
+        <button class="opt">약 11 mA</button><button class="opt">약 35 mA</button><button class="opt">약 350 mA</button><button class="opt" data-correct>약 113 mA</button>
+      </div><div class="quiz-exp">D = 33.96/48 = 0.708, ΔI = (48 − 33.96) × 0.708 / (220 × 10⁻⁶ × 4 × 10⁵) = 9.93/88 = 0.113 A. 평균 350 mA의 32 %이고, 인덕터 전류는 294–406 mA 사이를 오간다. 출력 커패시터 4.7 µF가 LED 리플을 약 1 mA로 줄인다.</div></div>
+
+      <div class="quiz-q"><p>같은 "밝기 설정 10 %"에서 아날로그 디밍이 PWM 디밍보다 나은 점과 나쁜 점을 맞게 짝지은 것은?</p><div class="opts">
+        <button class="opt">효율이 낮다 / 플리커가 크다</button><button class="opt" data-correct>효율이 높다(드룹↓) / 파장이 움직이고 낮은 전류에서 부정확하다</button><button class="opt">색이 고정된다 / 효율이 낮다</button><button class="opt">플리커가 크다 / 색이 고정된다</button>
+      </div><div class="quiz-exp">35 mA는 드룹 최대점(8.5 mA)에 가까워 LED 효율이 199 lm/W(PWM 154 lm/W)다. 대신 QCSE 차폐가 약해져 청색 피크가 452.7 nm로 길어지고(PWM 450.8 nm), 감지 전압이 작아 오프셋 오차가 커진다. PWM은 켜진 동안 늘 350 mA라 색이 고정된다.</div></div>
+
+      <div class="quiz-q"><p>끝까지 꺼지는 PWM(듀티 25 %)의 퍼센트 플리커와 플리커 지수는?</p><div class="opts">
+        <button class="opt">25 %, 0.25</button><button class="opt">75 %, 0.25</button><button class="opt" data-correct>100 %, 0.75</button><button class="opt">100 %, 0.25</button>
+      </div><div class="quiz-exp">L<sub>min</sub> = 0이므로 Mod = 100 %(듀티와 무관). 평균은 0.25, 평균 위 넓이는 켜진 구간의 (1 − 0.25) × 0.25 = 0.1875, 전체 넓이 0.25로 나누면 0.75 = 1 − D.</div></div>
+
+      <div class="quiz-q"><p>IEEE 1789 요약에 따르면 100 Hz 사인 리플이 저위험이 되려면 퍼센트 플리커가 얼마 이하여야 하는가?</p><div class="opts">
+        <button class="opt">0.8 %</button><button class="opt">3.3 %</button><button class="opt" data-correct>8 %</button><button class="opt">100 %(1,250 Hz 아래는 제한 없음)</button>
+      </div><div class="quiz-exp">90–1,250 Hz 저위험 경계는 Mod % &lt; 0.08 f, 100 Hz에서 8 %(120 Hz면 9.6 %). 3.3 %는 같은 주파수의 무영향(NOE) 경계 0.0333 f다. 1,250 Hz 위에서는 저위험 제한이 없고, 3,000 Hz 위는 NOE도 면제다.</div></div>
+
+      <div class="quiz-q"><p>교류 직결 LED 램프에 큰 평활 커패시터를 넣었다. 생기는 일로 맞는 것은?</p><div class="opts">
+        <button class="opt">플리커와 역률이 모두 좋아진다</button><button class="opt">플리커가 커지고 역률이 좋아진다</button><button class="opt">아무것도 변하지 않는다</button><button class="opt" data-correct>플리커는 사라지지만 입력 전류가 사인 꼭대기에 몰려 역률이 떨어진다</button>
+      </div><div class="quiz-exp">220 V·LED 90개에서 직결은 Mod 100 %·PF 0.88, 10 µF를 넣으면 Mod 0 %·PF 0.57이다. 커패시터는 전압이 꼭대기 근처일 때만 충전되어 입력 전류가 짧고 뾰족해진다. 둘 다 얻으려면 PFC 단을 따로 둔다.</div></div>
+
+      <div class="quiz-q"><p>디밍 손잡이를 위치에 정비례한 광속(선형)으로 만들었다. 손잡이 10 %에서 사람이 느끼는 밝기(CIE L*)는 대략?</p><div class="opts">
+        <button class="opt">10</button><button class="opt" data-correct>38</button><button class="opt">50</button><button class="opt">90</button>
+      </div><div class="quiz-exp">L* = 116 × 0.1<sup>1/3</sup> − 16 = 37.8. 10 % 광속이 이미 꽤 밝게 보이므로, 선형 곡선은 손잡이 아래쪽에 밝기 변화가 몰린다. 제곱 법칙이면 같은 위치에서 Y 1 %, L* 9.0이다.</div></div>
+    </div>
+  </section>
+</main>
+<script>
+/* ================================================================ 계산 모델 (DOM 없음, LD.led만 사용) */
+/* model:iv */
+/* 전압 구동의 위험: LX-1 한 개의 I(V, T_j, 빈 편차). 키트의 다이오드 식을 그대로 쓴다. */
+var DRV = { N: 12, I0: 0.35, Tj: 85, sig: 0.040 };
+function ivI(V, T, off) {
+  return LD.led.iv(V - (off || 0) - LD.led.LX.dVdT * ((T == null ? 25 : T) - 25), LD.led.LX.diode);
+}
+function ivV(I, T, off) { return I > 0 ? LD.led.vf(I, LD.led.LX.diode) + LD.led.LX.dVdT * ((T == null ? 25 : T) - 25) + (off || 0) : 0; }
+/** 동적 저항 r_d = n kT/q / I + R_s (키트 식은 kT를 298 K로 고정한다) */
+function ivRd(I) { var d = LD.led.LX.diode; return d.nid * LD.led.K.kB * 298.15 / Math.max(I, 1e-9) + d.Rs; }
+/** 25 °C에서 I0를 주는 전압을 고정하고 전압을 frac만큼, 온도를 T로, 빈을 off만큼 바꾸면 전류는? */
+function ivDrive(I0, frac, T, off) { var V0 = ivV(I0, 25, 0); return ivI(V0 * (1 + frac), T, off); }
+/* /model:iv */
+
+/* model:par */
+/* 병렬 스트링: V_F 편차 몬테카를로와 전기–열 되먹임. 결정적 난수(mulberry32)라 회귀 검사가 같은 값을 본다. */
+var PAR = { N: 12, Ta: 40, Iled: 0.35, conv: 0.737, Rsh: 69.6, Rsep: 77.6, Tcap: 250 };
+function parRng(seed) { var a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function parGauss(r) { var u = Math.max(1e-12, r()), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+/** 스트링마다 LED N개의 V_F 편차 합(V) */
+function parOffsets(n, sig, seed) { var r = parRng(seed || 1), o = []; for (var k = 0; k < n; k++) { var s = 0; for (var i = 0; i < PAR.N; i++) s += sig * parGauss(r); o.push(s); } return o; }
+function parStrV(I, off, T, Rb) { return PAR.N * ivV(I, T, 0) + off + I * (Rb || 0); }
+function parStrI(V, off, T, Rb) {
+  if (V <= off) return 0; var lo = 0, hi = 20;
+  for (var i = 0; i < 60; i++) { var m = 0.5 * (lo + hi); if (parStrV(m, off, T, Rb) < V) lo = m; else hi = m; }
+  return 0.5 * (lo + hi);
+}
+/** LED 한 개의 발열(칩 + 형광체), W */
+function parHeat(I, T) { var p = LD.led.lxPoint(Math.max(0, I), { T: Math.min(T, 200) }); return Math.max(0, p.heat) + Math.max(0, p.Popt * (1 - PAR.conv)); }
+/** o = {n, sig, Rind, Rsh, Rb, seed, Ta, Iled, offs} → 스트링 전류·온도. 총전류는 정전류 드라이버 하나가 n × Iled로 고정. */
+function parSolve(o) {
+  var n = Math.max(1, Math.round(o.n || 4)), offs = o.offs || parOffsets(n, o.sig == null ? 0.04 : o.sig, o.seed || 1);
+  var Ta = o.Ta == null ? PAR.Ta : o.Ta, Itot = n * (o.Iled || PAR.Iled), Rb = o.Rb || 0, Rind = o.Rind == null ? PAR.Rsep : o.Rind, Rsh = o.Rsh || 0;
+  var T = offs.map(function () { return Ta + (Rind + Rsh) * parHeat(Itot / n, 25); }), I = [], V = 0, status = "slow", it = 0;
+  function solveV() {
+    var lo = 0, hi = 400;
+    for (var i = 0; i < 60; i++) { var m = 0.5 * (lo + hi), s = 0; for (var k = 0; k < n; k++) s += parStrI(m, offs[k], T[k], Rb); if (s < Itot) lo = m; else hi = m; }
+    V = 0.5 * (lo + hi); I = offs.map(function (off, k) { return parStrI(V, off, T[k], Rb); });
+  }
+  for (it = 1; it <= 300; it++) {
+    solveV();
+    var Q = I.map(function (x, k) { return parHeat(x, T[k]); }), Qm = Q.reduce(function (a, b) { return a + b; }, 0) / n, dmax = 0;
+    for (var k = 0; k < n; k++) { var Tn = Math.min(PAR.Tcap, Ta + Rsh * Qm + Rind * Q[k]); dmax = Math.max(dmax, Math.abs(Tn - T[k])); T[k] = T[k] + 0.5 * (Tn - T[k]); }
+    if (dmax < 0.01) { status = "ok"; break; }
+  }
+  solveV();
+  var mean = Itot / n, mx = Math.max.apply(null, I), mn = Math.min.apply(null, I), Tmax = Math.max.apply(null, T);
+  if (Tmax >= PAR.Tcap - 1) status = "hog";
+  return { I: I, T: T, V: V, offs: offs, mean: mean, max: mx, min: mn, imb: (mx - mn) / mean, over: mx / mean - 1, Tmax: Tmax, status: status, iters: it };
+}
+/** 같은 오프셋을 온도 되먹임 없이(T 고정) 풀었을 때의 불균형: 되먹임 증폭을 보려고 */
+function parCold(o) { var c = Object.assign({}, o, { Rind: 0, Rsh: 0, Ta: 85 }); return parSolve(c); }
+/* /model:par */
+
+/* model:lin */
+/* 저항·리니어 정전류(CCR)·벅: 입력 전압이 흔들릴 때의 전류와 효율. 스트링은 LX-Lamp(12개, T_j 85 °C). */
+var LIN = { N: 12, Tj: 85, I: 0.35, drop: 1.0, etaBuck: 0.92, Dmax: 0.95 };
+function linVstr(I) { return LIN.N * ivV(I, LIN.Tj, 0); }
+/** 저항 R로 맞춘 구동: Vin = V_str(I) + I R */
+function linRes(Vin, R) {
+  var lo = 0, hi = 5; if (Vin <= 0) return { I: 0, eff: 0 };
+  for (var i = 0; i < 80; i++) { var m = 0.5 * (lo + hi); if (linVstr(m) + m * R < Vin) lo = m; else hi = m; }
+  var I = 0.5 * (lo + hi); return { I: I, eff: I > 1e-6 ? linVstr(I) / Vin : 0, Pled: I * linVstr(I), Ploss: I * I * R };
+}
+function linRdesign(Vin, I) { return (Vin - linVstr(I)) / I; }
+/** 리니어 정전류: 여유 전압(drop)이 있으면 I_set, 없으면 남는 전압만큼만 흐른다 */
+function linCCR(Vin, Iset) {
+  var V = linVstr(Iset);
+  if (Vin >= V + LIN.drop) return { I: Iset, eff: V / Vin, Pled: Iset * V, Ploss: Iset * (Vin - V) };
+  var lo = 0, hi = Iset; for (var i = 0; i < 80; i++) { var m = 0.5 * (lo + hi); if (linVstr(m) < Vin - LIN.drop) lo = m; else hi = m; }
+  var I = 0.5 * (lo + hi); return { I: I, eff: Vin > 0 && I > 1e-6 ? linVstr(I) / Vin : 0, Pled: I * linVstr(I), Ploss: I * Math.max(0, Vin - linVstr(I)) };
+}
+/** 벅: 최대 듀티 안에서는 I_set, 효율 92 %로 고정(교육용) */
+function linBuck(Vin, Iset) {
+  var V = linVstr(Iset); if (Vin * LIN.Dmax >= V) return { I: Iset, eff: LIN.etaBuck, Pled: Iset * V, Ploss: Iset * V * (1 / LIN.etaBuck - 1) };
+  var lo = 0, hi = Iset; for (var i = 0; i < 80; i++) { var m = 0.5 * (lo + hi); if (linVstr(m) < Vin * LIN.Dmax) lo = m; else hi = m; }
+  var I = 0.5 * (lo + hi); return { I: I, eff: I > 1e-6 ? LIN.etaBuck : 0, Pled: I * linVstr(I), Ploss: I * linVstr(I) * (1 / LIN.etaBuck - 1) };
+}
+/* /model:lin */
+
+/* model:buck */
+/* 정전류 벅: 정상 상태 해석(CCM/DCM)과 시간 영역 파형(인덕터 전류는 구간 선형, 출력 커패시터–LED는 작은 스텝 오일러). */
+var BK = { Vin: 48, L: 220e-6, f: 400e3, C: 4.7e-6, I: 0.35, N: 12, T: 85 };
+/** LED 스트링을 동작점에서 선형화: V = V_k + r_d·i (i ≥ 0) */
+function bkLoad(I, N, T) {
+  N = N || BK.N; T = T == null ? BK.T : T; I = Math.max(1e-4, I);
+  var V = N * ivV(I, T, 0), rd = N * ivRd(I); return { V: V, rd: rd, Vk: V - rd * I };
+}
+/** o = {Vin, L, f, I, ctrl:'fixed'|'hyst', band(히스테리시스 폭/I)} → 정상 상태 */
+function bkSteady(o) {
+  var c = Object.assign({}, BK, o || {}), ld = bkLoad(c.I, c.N, c.T), Vo = ld.V, Vin = c.Vin, L = Math.max(c.L, 1e-9), f = Math.max(c.f, 1);
+  if (!(Vin > Vo * 1.0001)) return { ok: false, Vo: Vo, D: 1, mode: "부족", dI: 0, f: f, ld: ld };
+  var Dc = Vo / Vin, r = { ok: true, Vo: Vo, ld: ld, Dc: Dc };
+  if (c.ctrl === "hyst") {
+    var band = Math.min(2, Math.max(0.02, c.band == null ? 0.32 : c.band)), dI = band * c.I;
+    r.f = Vo * (Vin - Vo) / (Vin * L * dI); r.D = Dc; r.dI = dI; r.Imax = c.I + dI / 2; r.Imin = c.I - dI / 2; r.mode = "CCM"; r.ton = Dc / r.f; r.D2 = 1 - Dc; return r;
+  }
+  var dIc = (Vin - Vo) * Dc / (L * f);
+  r.f = f;
+  if (dIc / 2 <= c.I) { r.mode = "CCM"; r.D = Dc; r.dI = dIc; r.Imax = c.I + dIc / 2; r.Imin = c.I - dIc / 2; r.D2 = 1 - Dc; }
+  else {
+    var D = Math.sqrt(2 * L * f * Vo * c.I / (Vin * (Vin - Vo))), Ipk = (Vin - Vo) * D / (L * f);
+    r.mode = "DCM"; r.D = Math.min(D, Dc); r.dI = Ipk; r.Imax = Ipk; r.Imin = 0; r.D2 = Math.min(1 - r.D, Ipk * L * f / Vo);
+  }
+  r.ton = r.D / r.f; return r;
+}
+/** 한 주기 안 시각 τ(0..1)의 인덕터 전류 */
+function bkIL(s, tau) {
+  if (s.mode === "CCM") return tau < s.D ? s.Imin + (s.Imax - s.Imin) * tau / s.D : s.Imax - (s.Imax - s.Imin) * (tau - s.D) / (1 - s.D);
+  if (tau < s.D) return s.Imax * tau / s.D;
+  if (tau < s.D + s.D2) return s.Imax * (1 - (tau - s.D) / s.D2);
+  return 0;
+}
+/** 스위치 노드 전압(이상 소자, 다이오드 강하·링잉 무시) */
+function bkVsw(s, tau, Vin) { return tau < s.D ? Vin : (s.mode === "DCM" && tau >= s.D + s.D2 ? s.Vo : 0); }
+/** 시간 영역: warm 주기 데운 뒤 rec 주기 기록. C = 0이면 LED 전류 = 인덕터 전류 */
+function bkWave(o, rec, warm) {
+  var c = Object.assign({}, BK, o || {}), s = bkSteady(c); rec = rec || 3; warm = warm == null ? 6 : warm;
+  if (!s.ok) return { s: s, t: [], iL: [], iLED: [], vsw: [], pp: NaN, mean: 0 };
+  var ld = s.ld, P = 1 / s.f, nPer = Math.min(4000, Math.max(240, Math.ceil(12 / Math.max(1e-6, Math.min(s.D, s.D2 || 1))))), C = Math.max(0, c.C), tauRC = ld.rd * C, sub = 1, dt = P / nPer;
+  if (C > 0) sub = Math.min(200, Math.max(1, Math.ceil(dt / (0.2 * tauRC))));
+  var h = dt / sub, v = ld.Vk + ld.rd * c.I, out = { s: s, t: [], iL: [], iLED: [], vsw: [] };
+  var led = function (vv) { return Math.max(0, (vv - ld.Vk) / ld.rd); };
+  for (var cyc = 0; cyc < warm + rec; cyc++) {
+    for (var k = 0; k < nPer; k++) {
+      var tau = k / nPer, iL = bkIL(s, tau), il;
+      if (C > 0) { for (var j = 0; j < sub; j++) { v += (h / C) * (bkIL(s, tau + j / (sub * nPer)) - led(v)); } il = led(v); }
+      else il = iL;
+      if (cyc >= warm) { out.t.push((cyc - warm + tau) * P); out.iL.push(iL); out.iLED.push(il); out.vsw.push(bkVsw(s, tau, c.Vin)); }
+    }
+  }
+  var mx = Math.max.apply(null, out.iLED), mn = Math.min.apply(null, out.iLED);
+  out.pp = mx - mn; out.mean = out.iLED.reduce(function (a, b) { return a + b; }, 0) / out.iLED.length;
+  out.est = C > 0 ? s.dI / (8 * s.f * C * ld.rd) : s.dI;
+  return out;
+}
+/* /model:buck */
+
+/* model:dim */
+/* PWM vs 아날로그 디밍: LX-Lamp 열 경로(8·12장 값)로 T_j를 반복 계산하고, 광속·효율·청색 피크·색좌표를 구한다. */
+var DIM = { N: 12, Rhs: 5.8, Rb: 5.0, Rj: 3.0, Ta: 40, conv: 0.737, ler: 353, I0: 0.35, etaDrv: 0.92 };
+function dimQth(T) { return Math.min(1, Math.max(0, 1 - 0.0005 * (T - 25))); }
+/** 6·8장의 전류에 따른 청색 편이(QCSE 차폐) + 온도 적색 편이 */
+function dimLam(I, T) { return LD.led.LX.peak + 3 * (1 - Math.log(Math.max(1e-6, I) / 0.01) / Math.log(35)) + LD.led.LX.dLdT * (T - 25); }
+function dimLED(I, T) {
+  var p = LD.led.lxPoint(Math.max(0, I), { T: T }), white = p.Popt * DIM.conv * dimQth(T);
+  return { p: p, Qc: Math.max(0, p.heat), Qph: Math.max(0, p.Popt - white), lm: white * DIM.ler };
+}
+/** 켜진 전류 Ion, 듀티 duty → 평균 발열로 T_j 고정점 반복(칩 열 시상수 약 1 ms ≫ 4 kHz 주기 0.25 ms라 평균으로 본다) */
+function dimTj(Ion, duty) {
+  var T = DIM.Ta;
+  for (var k = 0; k < 100; k++) {
+    var L = dimLED(Ion, T), Q = duty * (L.Qc + L.Qph), Tn = DIM.Ta + (DIM.N * DIM.Rhs + DIM.Rb) * Q + DIM.Rj * duty * L.Qc;
+    if (Math.abs(Tn - T) < 0.005) { T = Tn; break; } T = Tn;
+  }
+  return T;
+}
+function dimUV(lam) { var c = LD.led.xyz(LD.led.whiteSpec({ blue: lam }).s), d = -2 * c.x + 12 * c.y + 3; return { x: c.x, y: c.y, u: 4 * c.x / d, v: 9 * c.y / d }; }
+/** level 0..1, mode 'pwm' | 'analog' */
+function dimPoint(level, mode) {
+  level = Math.min(1, Math.max(0, level));
+  var Ion = mode === "pwm" ? DIM.I0 : DIM.I0 * level, duty = mode === "pwm" ? level : (level > 0 ? 1 : 0);
+  if (!(Ion > 0) || !(duty > 0)) return { level: level, Ion: 0, duty: 0, T: DIM.Ta, lm: 0, Pled: 0, eff: 0, lam: NaN, sys: 0 };
+  var T = dimTj(Ion, duty), L = dimLED(Ion, T), lm = DIM.N * duty * L.lm, Pled = DIM.N * duty * L.p.Pel;
+  return { level: level, Ion: Ion, duty: duty, T: T, lm: lm, Pled: Pled, eff: lm / Pled, sys: lm * 0.9 / (Pled / DIM.etaDrv), lam: dimLam(Ion, T), V: L.p.V };
+}
+function dimShift(level, mode) {
+  var ref = dimUV(dimPoint(1, "analog").lam), p = dimPoint(level, mode); if (!(p.lm > 0)) return { duv: 0, lam: NaN };
+  var q = dimUV(p.lam); return { duv: Math.hypot(q.u - ref.u, q.v - ref.v), lam: p.lam, x: q.x, y: q.y };
+}
+/* /model:dim */
+
+/* model:flk */
+/* 플리커 지표: 한 주기를 n점으로 나눠 퍼센트 플리커(변조 깊이)와 플리커 지수를 적분한다. IEEE 1789 권고선(요약). */
+function flkMetrics(fn, n) {
+  n = n || 2000; var a = [], mx = -Infinity, mn = Infinity, s = 0;
+  for (var i = 0; i < n; i++) { var v = Math.max(0, fn((i + 0.5) / n)); a.push(v); mx = Math.max(mx, v); mn = Math.min(mn, v); s += v; }
+  var avg = s / n, above = 0; for (i = 0; i < n; i++) above += Math.max(0, a[i] - avg);
+  return { max: mx, min: mn, avg: avg, mod: mx + mn > 0 ? 100 * (mx - mn) / (mx + mn) : 0, fi: s > 0 ? above / s : 0 };
+}
+/** 파형 모양 kind: pwm(duty, floor) | sine(m) | tri(m) | acd(k = 문턱/피크) — 한 주기 τ ∈ [0,1) */
+function flkWave(kind, p) {
+  if (kind === "pwm") return function (t) { return t < p.duty ? 1 : (p.floor || 0); };
+  if (kind === "sine") return function (t) { return 1 + p.m * Math.sin(2 * Math.PI * t); };
+  if (kind === "tri") return function (t) { return 1 + p.m * (t < 0.5 ? 4 * t - 1 : 3 - 4 * t); };
+  return function (t) { var s = Math.sin(Math.PI * t); return Math.min(1, Math.max(0, (s - p.k) / Math.max(1e-6, 1 - p.k) * (p.gain || 1))); };
+}
+/** IEEE 1789-2015 권고(요약): 저위험 f<90 Hz 0.025f, 90–1,250 Hz 0.08f, 1,250 Hz 위 제한 없음.
+    무영향(NOE) f<90 Hz 0.01f, 90–3,000 Hz 0.0333f, 3,000 Hz 위 면제. 단위 %. */
+function flkLimits(f) { return { low: f < 90 ? 0.025 * f : f <= 1250 ? 0.08 * f : Infinity, noe: f < 90 ? 0.01 * f : f <= 3000 ? 0.0333 * f : Infinity }; }
+function flkRisk(f, mod) { var L = flkLimits(f); return mod <= L.noe ? "noe" : mod <= L.low ? "low" : "high"; }
+/* /model:flk */
+
+/* model:ac */
+/* 교류 직결: 정류 사인 → (평활 커패시터) → LED 스트링 + 리니어 정전류(CCR). 스트링은 V_k + r_d i로 선형화, CCR은 I_set에서 자른다. */
+var AC = { Vrms: 220, fl: 60, N: 90, Iset: 0.1, Rs: 10, T: 85 };
+/** o = {Vrms, fl, N, Iset, C(F), Rs, mode:'direct'|'cap'} */
+function acSim(o) {
+  var c = Object.assign({}, AC, o || {}), ld = bkLoad(c.Iset, c.N, c.T), Vpk = c.Vrms * Math.SQRT2, P = 1 / c.fl, n = 2000, dt = P / n;
+  var led = function (v) { return Math.min(c.Iset, Math.max(0, (v - ld.Vk) / ld.rd)); };
+  var C = Math.max(0, c.C || 0), cap = c.mode === "cap" && C > 0, Rs = Math.max(0.1, c.Rs), sub = 1;
+  if (cap) sub = Math.min(400, Math.max(1, Math.ceil(dt / (0.2 * Math.min(Rs * C, ld.rd * C)))));
+  var h = dt / sub, v = Math.min(Vpk, ld.V + 2), warm = cap ? Math.min(200, Math.ceil(12 * Rs * C / P) + 4) : 0;
+  var out = { t: [], vs: [], iin: [], iled: [], vc: [] }, Pin = 0, Pled = 0, I2 = 0, V2 = 0;
+  for (var cyc = 0; cyc < warm + 1; cyc++) {
+    for (var k = 0; k < n; k++) {
+      var t = k / n, vs, iin = 0, il;
+      if (cap) {
+        for (var j = 0; j < sub; j++) { var vsj = Math.abs(Vpk * Math.sin(2 * Math.PI * (t + j / (sub * n)))), ij = Math.max(0, (vsj - v) / Rs); v += (h / C) * (ij - led(v)); }
+        vs = Math.abs(Vpk * Math.sin(2 * Math.PI * t)); iin = Math.max(0, (vs - v) / Rs); il = led(v);
+      } else { vs = Math.abs(Vpk * Math.sin(2 * Math.PI * t)); il = led(vs); iin = il; v = vs; }
+      if (cyc === warm) {
+        var sgn = Math.sin(2 * Math.PI * t) >= 0 ? 1 : -1;
+        out.t.push(t * P); out.vs.push(sgn * vs); out.iin.push(sgn * iin); out.iled.push(il); out.vc.push(v);
+        Pin += vs * iin; Pled += (ld.Vk + ld.rd * il) * il; I2 += iin * iin; V2 += vs * vs;
+      }
+    }
+  }
+  Pin /= n; Pled /= n; var Irms = Math.sqrt(I2 / n), Vr = Math.sqrt(V2 / n), m = flkMetrics(function (t) { return out.iled[Math.min(n - 1, Math.floor(t * n))]; }, n);
+  return { out: out, ld: ld, Vpk: Vpk, Iavg: m.avg, mod: m.mod, fi: m.fi, pf: Irms > 0 ? Pin / (Vr * Irms) : 0, eff: Pin > 0 ? Pled / Pin : 0, Pin: Pin, Pled: Pled, fr: 2 * c.fl, cond: out.iled.filter(function (x) { return x > 1e-6; }).length / n };
+}
+/** 단일단 PFC: 출력 전류가 2f_line에서 100 % 맥동, 출력 커패시터 C가 LED 동적 저항 r_d와 RC 저역 필터를 이룬다.
+    LED 전류 = I[1 − a cos(2π·2f t)], a = 1/√(1 + (ω_r r_d C)²) → 퍼센트 플리커 = 100 a */
+function acPfcMod(C, fr, rd) { var x = 2 * Math.PI * fr * rd * Math.max(0, C); return 100 / Math.sqrt(1 + x * x); }
+function acPfcC(modPct, fr, rd) { var a = Math.min(1, Math.max(1e-6, modPct / 100)); return Math.sqrt(1 / (a * a) - 1) / (2 * Math.PI * fr * rd); }
+function acPfc(o) {
+  var c = Object.assign({}, AC, { Vrms: 220, fl: 60 }, o || {}), ld = bkLoad(0.35, 12, 85), n = 2000, P = 1 / c.fl, a = acPfcMod(c.C || 0, 2 * c.fl, ld.rd) / 100;
+  var out = { t: [], vs: [], iin: [], iled: [], vc: [] }, Pled = 0;
+  for (var k = 0; k < n; k++) { var t = k / n, il = 0.35 * (1 - a * Math.cos(4 * Math.PI * t)); out.t.push(t * P); out.iled.push(il); Pled += (ld.Vk + ld.rd * il) * il; }
+  Pled /= n; var Pin = Pled / 0.9, Ipk = 2 * Pin / (c.Vrms * Math.SQRT2);
+  for (k = 0; k < n; k++) { var s = Math.sin(2 * Math.PI * k / n); out.vs.push(c.Vrms * Math.SQRT2 * s); out.iin.push(Ipk * s); out.vc.push(NaN); }
+  var m = flkMetrics(function (t) { return out.iled[Math.min(n - 1, Math.floor(t * n))]; }, n);
+  return { out: out, ld: ld, Vpk: c.Vrms * Math.SQRT2, Iavg: m.avg, mod: m.mod, fi: m.fi, pf: 1, eff: 0.9, Pin: Pin, Pled: Pled, fr: 2 * c.fl, cond: 1 };
+}
+/** CCR이 끊기지 않게 하는 최소 평활 용량: 골 전압이 스트링 전압 위에 머물 조건 C ≥ I / (2 f_line (V_pk − V_str)) */
+function acCmin(o) { var c = Object.assign({}, AC, o || {}), ld = bkLoad(c.Iset, c.N, c.T), dV = c.Vrms * Math.SQRT2 - ld.V; return dV > 0 ? c.Iset / (2 * c.fl * dV) : Infinity; }
+/* /model:ac */
+
+/* model:curve */
+/* 조광 곡선과 인지 밝기: CIE 1976 명도 L* = 116 (Y/Y_n)^{1/3} − 16 (Y/Y_n > 0.008856), 그 아래는 903.3 Y/Y_n */
+function crvL(Y) { Y = Math.max(0, Math.min(1, Y)); return Y > 0.008856 ? 116 * Math.cbrt(Y) - 16 : 903.3 * Y; }
+function crvY(x, kind) {
+  x = Math.max(0, Math.min(1, x));
+  if (kind === "sq") return x * x;
+  if (kind === "lstar") { var L = 100 * x; return L > 8 ? Math.pow((L + 16) / 116, 3) : L / 903.3; }
+  if (kind === "log") return x > 0 ? Math.pow(10, 3 * (x - 1)) : 0;
+  return x;
+}
+/** PWM 해상도: 타이머 클록 fclk, PWM 주파수 fpwm → 단계 수, 최소 듀티, 최소 듀티의 L* */
+function crvRes(fclk, fpwm) { var st = Math.max(1, Math.floor(fclk / fpwm)); return { steps: st, bits: Math.log2(st), dmin: 1 / st, Lmin: crvL(1 / st), ton: 1 / fclk }; }
+/* /model:curve */
+
+/* ================================================================ 화면 (DOM) */
+var DV$ = function (id) { return document.getElementById(id); };
+var dvmA = function (I) { return Math.abs(I) < 1 ? (I * 1000).toFixed(Math.abs(I) < 0.01 ? 2 : 1) + " mA" : I.toFixed(3) + " A"; };
+var dvPct = function (x, d) { return (x * 100).toFixed(d == null ? 1 : d) + " %"; };
+var dvSgn = function (x, d) { return (x >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(d == null ? 1 : d) + " %"; };
+var dvSiF = function (C) { return C >= 1e-3 ? (C * 1e3).toPrecision(3) + " mF" : C >= 1e-6 ? (C * 1e6).toPrecision(3) + " µF" : (C * 1e9).toPrecision(3) + " nF"; };
+var dvHz = function (f) { return f >= 1e6 ? (f / 1e6).toPrecision(3) + " MHz" : f >= 1e3 ? (f / 1e3).toPrecision(3) + " kHz" : f.toPrecision(3) + " Hz"; };
+
+/* ---------------------------------------------------------------- 1. I–V: 전압 vs 전류 구동 */
+(function () {
+  var gM = LD.seg("iv-m", draw);
+  var gD = LD.range("iv-dv", function (v) { return (v > 0 ? "+" : "") + v.toFixed(1) + " %"; }, draw);
+  var gT = LD.range("iv-t", function (v) { return v + " °C"; }, draw);
+  var gB = LD.range("iv-b", function (v) { return (v > 0 ? "+" : "") + v + " mV"; }, draw);
+  var Is = []; for (var k = 0; k <= 160; k++) Is.push(0.0005 + 0.8 * Math.pow(k / 160, 1.6));
+  function cur() {
+    var T = gT(), off = gB() / 1000, V, I;
+    if (gM() === "v") { V = ivV(0.35, 25, 0) * (1 + gD() / 100); I = ivI(V, T, off); }
+    else { I = 0.35; V = ivV(I, T, off); }
+    return { T: T, off: off, V: V, I: I };
+  }
+  var cv = LD.canvas(DV$("iv-cv"), function (ctx) {
+    var P = LD.palette(), c = cur();
+    var ser = [{ data: Is.map(function (I) { return [ivV(I, 25, 0), I]; }), color: P.faint, width: 1.6, dash: [5, 4], label: "25 °C, 편차 0" },
+      { data: Is.map(function (I) { return [ivV(I, c.T, c.off), I]; }), color: c.T > 25 ? P.heat : P.elec, width: 2.6, label: c.T + " °C, " + (c.off * 1000).toFixed(0) + " mV" }];
+    LD.chart(ctx, null, {
+      x: [2.3, 3.3], y: [0, 0.8], xLabel: "LED 전압 V (V)", yLabel: "전류 I (A)", series: ser, legend: "tl",
+      hbands: [{ y0: 0.35 * 0.95, y1: 0.35 * 1.05, color: LD.alpha(P.ok, 0.12), label: "±5 %" }],
+      vlines: gM() === "v" ? [{ x: c.V, color: P.elec, dash: [3, 3], label: c.V.toFixed(3) + " V" }] : [],
+      hlines: gM() === "i" ? [{ y: 0.35, color: P.light, dash: [3, 3], label: "350 mA" }] : [],
+      points: [{ x: Math.min(3.3, c.V), y: Math.min(0.8, c.I), color: P.accent, r: 5, ring: true }]
+    });
+  }, { aspect: 0.6, maxHeight: 380, minHeight: 240 });
+  function draw() {
+    var c = cur();
+    LD.stat("iv-i", dvmA(c.I)); LD.stat("iv-d", dvSgn(c.I / 0.35 - 1, 0)); LD.stat("iv-v", c.V.toFixed(3) + " V"); LD.stat("iv-r", ivRd(c.I).toFixed(3) + " Ω");
+    cv.redraw();
+  }
+  draw();
+})();
+
+/* ---------------------------------------------------------------- 2. 병렬 스트링 몬테카를로 */
+(function () {
+  var seed = 1, res = null, cold = null;
+  var gN = LD.range("par-n", function (v) { return v + "줄"; }, run);
+  var gS = LD.range("par-s", function (v) { return v + " mV"; }, run);
+  var gR = LD.range("par-r", function (v) { return v.toFixed(1) + " K/W"; }, run);
+  var gB = LD.range("par-b", function (v) { return v + " Ω"; }, run);
+  var gH = LD.seg("par-h", function (v) { gR.set(v === "com" ? 8 : 77.6); run(); });
+  DV$("par-seed").addEventListener("click", function () { seed = seed % 999 + 1; DV$("par-sd").textContent = seed; run(); });
+  var cv = LD.canvas(DV$("par-cv"), function (ctx, w, h) {
+    if (!res) return;
+    var P = LD.palette(), n = res.I.length, ymax = Math.max(0.8, Math.ceil(res.max * 10 + 0.5) / 10);
+    LD.chart(ctx, { x: 58, y: 16, w: w - 58 - 52, h: h - 16 - 46 }, {
+      x: [0.5, n + 0.5], y: [0, ymax], xLabel: "스트링 번호", yLabel: "스트링 전류 (A)", xTicks: res.I.map(function (_, k) { return k + 1; }), xFmt: function (v) { return String(Math.round(v)); },
+      hlines: [{ y: res.mean, color: P.dim, dash: [4, 4], label: "평균 350 mA" }],
+      after: function (c, a) {
+        var bw = Math.max(8, (a.X(1.5) - a.X(1)) * 0.6);
+        res.I.forEach(function (I, k) {
+          var x = a.X(k + 1);
+          c.fillStyle = LD.alpha(I > res.mean ? P.heat : P.elec, 0.75); c.fillRect(x - bw / 2, a.Y(Math.min(I, ymax)), bw, a.Y(0) - a.Y(Math.min(I, ymax)));
+          c.fillStyle = LD.alpha(P.faint, 0.9); c.fillRect(x - bw / 2 - 3, a.Y(cold.I[k]) - 1, bw + 6, 2);
+          var ty = a.Y(0) - (a.Y(0) - a.Y(ymax)) * Math.min(1, res.T[k] / 250);
+          c.fillStyle = P.heat; c.beginPath(); c.arc(x, ty, 4.5, 0, 7); c.fill();
+          LD.text(c, res.T[k].toFixed(0) + "°", x + 7, ty, { size: 11, color: P.heat, baseline: "middle", halo: true });
+        });
+        // 오른쪽 온도 축
+        for (var t = 0; t <= 250; t += 50) { var yy = a.Y(0) - (a.Y(0) - a.Y(ymax)) * t / 250; LD.text(c, t + "", a.box.x + a.box.w + 6, yy, { size: 11, color: P.heat, baseline: "middle" }); }
+        LD.text(c, "T_j (°C)", a.box.x + a.box.w + 6, a.box.y - 6, { size: 11, color: P.heat });
+      }
+    });
+  }, { aspect: 0.58, maxHeight: 360, minHeight: 240 });
+  function run() {
+    var o = { n: gN(), sig: gS() / 1000, seed: seed, Rind: gR(), Rsh: gH() === "com" ? PAR.Rsh : 0, Rb: gB() };
+    res = parSolve(o); cold = parCold(o);
+    LD.stat("par-o", dvSgn(res.over, 1) + " (" + dvmA(res.max) + ")");
+    LD.stat("par-u", dvPct(res.imb, 1)); LD.stat("par-c", dvPct(cold.imb, 1));
+    LD.stat("par-t", res.Tmax.toFixed(1) + " °C · " + (res.status === "hog" ? "<span style=\"color:var(--bad)\">전류 독점</span>" : res.status === "ok" ? "수렴(" + res.iters + "회)" : "느림"));
+    cv.redraw();
+  }
+  run();
+})();
+
+/* ---------------------------------------------------------------- 3. 저항 · 리니어 · 벅 */
+(function () {
+  var gV = LD.seg("lin-v", draw);
+  var gVin = LD.range("lin-vin", function (v) { return v.toFixed(1) + " V"; }, draw);
+  var gD = LD.range("lin-d", function (v) { return v + " V → R " + linRdesign(v, 0.35).toFixed(1) + " Ω"; }, draw);
+  var Vs = []; for (var v = 30; v <= 60.001; v += 0.25) Vs.push(v);
+  var cv = LD.canvas(DV$("lin-cv"), function (ctx) {
+    var P = LD.palette(), R = linRdesign(gD(), 0.35), e = gV() === "e", key = e ? "eff" : "I";
+    var f = function (fn) { return Vs.map(function (V) { return [V, fn(V)[key]]; }); };
+    LD.chart(ctx, null, {
+      x: [30, 60], y: e ? [0, 1] : [0, 0.8], xLabel: "입력 전압 V_{in} (V)", yLabel: e ? "효율 η" : "LED 전류 (A)", legend: "tl",
+      series: [{ data: f(function (V) { return linRes(V, R); }), color: P.heat, width: 2.4, label: "저항 " + R.toFixed(1) + " Ω" },
+        { data: f(function (V) { return linCCR(V, 0.35); }), color: P.elec, width: 2.4, dash: [7, 3], label: "리니어 CCR" },
+        { data: f(function (V) { return linBuck(V, 0.35); }), color: P.light, width: 2.4, label: "벅 (η 0.92)" }],
+      vlines: [{ x: gVin(), color: P.dim, dash: [3, 3] }, { x: linVstr(0.35), color: P.faint, dash: [2, 4], label: "V_{str} 34.0" }]
+    });
+  }, { aspect: 0.58, maxHeight: 360, minHeight: 240 });
+  function draw() {
+    var V = gVin(), R = linRdesign(gD(), 0.35), a = linRes(V, R), b = linCCR(V, 0.35), k = linBuck(V, 0.35);
+    var s = function (r) { return dvmA(r.I) + " · " + r.eff.toFixed(3); };
+    LD.stat("lin-r", s(a)); LD.stat("lin-c", s(b)); LD.stat("lin-b", s(k)); LD.stat("lin-p", b.Ploss.toFixed(2) + " W");
+    cv.redraw();
+  }
+  draw();
+})();
+
+/* ---------------------------------------------------------------- 4. 벅 정전류 */
+(function () {
+  var W = null;
+  var gM = LD.seg("bk-m", run);
+  var gVin = LD.range("bk-vin", function (v) { return v + " V"; }, run);
+  var gL = LD.range("bk-l", function (v) { return v + " µH"; }, run);
+  var gF = LD.range("bk-f", function (v) { return v + " kHz"; }, run);
+  var gH = LD.range("bk-h", function (v) { return "±" + (v * 50).toFixed(0) + " %"; }, run);
+  var gC = LD.range("bk-c", function (v) { return v === 0 ? "없음" : v.toFixed(1) + " µF"; }, run);
+  var gI = LD.range("bk-i", function (v) { return v + " mA"; }, run);
+  var cv = LD.canvas(DV$("bk-cv"), function (ctx, w, h) {
+    if (!W) return;
+    var P = LD.palette(), s = W.s;
+    if (!s.ok) { LD.text(ctx, "V_{in}이 스트링 전압 " + s.Vo.toFixed(1) + " V보다 낮다: 벅으로는 불가(부스트 필요)", w / 2, h / 2, { size: 13, color: P.bad, align: "center" }); return; }
+    var t = W.t.map(function (x) { return x * 1e6; }), t1 = t[t.length - 1], gap = 8, top = 10, hh = (h - top - 46 - 2 * gap) / 3.2, bx = 58, bw = w - 58 - 14;
+    var iMax = Math.max(s.Imax, W.iLED.reduce(function (a, b) { return Math.max(a, b); }, 0)) * 1.15 + 0.01;
+    LD.chart(ctx, { x: bx, y: top, w: bw, h: hh * 0.8 }, { x: [0, t1], y: [0, gVin() * 1.1], yLabel: "V_{sw}", xTicks: [], series: [{ data: t.map(function (x, i) { return [x, W.vsw[i]]; }), color: P.elec, width: 1.8 }] });
+    LD.chart(ctx, { x: bx, y: top + hh * 0.8 + gap, w: bw, h: hh * 1.2 }, { x: [0, t1], y: [0, iMax], yLabel: "i_L (A)", xTicks: [],
+      hlines: [{ y: gI() / 1000, color: P.dim, dash: [3, 3] }], series: [{ data: t.map(function (x, i) { return [x, W.iL[i]]; }), color: P.heat, width: 2 }] });
+    var mn = Math.min.apply(null, W.iLED), mx = Math.max.apply(null, W.iLED), pad = Math.max(0.002, (mx - mn) * 0.3);
+    LD.chart(ctx, { x: bx, y: top + 2 * hh + 2 * gap, w: bw, h: hh * 1.2 }, { x: [0, t1], y: [Math.max(0, mn - pad), mx + pad], yLabel: "i_{LED} (A)", xLabel: "시간 (µs)",
+      series: [{ data: t.map(function (x, i) { return [x, W.iLED[i]]; }), color: P.light, width: 2.2 }] });
+  }, { aspect: 0.72, maxHeight: 440, minHeight: 320 });
+  function run() {
+    var hyst = gM() === "hyst";
+    W = bkWave({ Vin: gVin(), L: gL() * 1e-6, f: gF() * 1e3, C: gC() * 1e-6, I: gI() / 1000, ctrl: gM(), band: gH() });
+    var s = W.s;
+    if (!s.ok) { ["bk-d", "bk-di", "bk-f2", "bk-r"].forEach(function (id) { LD.stat(id, "—"); }); LD.stat("bk-d", "V<sub>in</sub> 부족"); }
+    else {
+      LD.stat("bk-d", s.D.toFixed(3) + " · " + s.mode); LD.stat("bk-di", dvmA(s.dI) + " (" + dvPct(s.dI / (gI() / 1000), 0) + ")");
+      LD.stat("bk-f2", dvHz(s.f) + (hyst ? " (가변)" : ""));
+      LD.stat("bk-r", dvmA(W.pp) + " · " + dvmA(W.est));
+    }
+    cv.redraw();
+  }
+  run();
+})();
+
+/* ---------------------------------------------------------------- 5. PWM vs 아날로그 디밍 */
+(function () {
+  var gV = LD.seg("dim-v", function () { cv.redraw(); });
+  var gL = LD.range("dim-l", function (v) { return v + " %"; }, draw);
+  var Ls = [], A = [], Pw = []; for (var l = 1; l <= 100; l += 3) Ls.push(l); if (Ls[Ls.length - 1] !== 100) Ls.push(100);
+  Ls.forEach(function (l) { A.push(dimPoint(l / 100, "analog")); Pw.push(dimPoint(l / 100, "pwm")); });
+  var cv = LD.canvas(DV$("dim-cv"), function (ctx) {
+    var P = LD.palette(), v = gV(), key = v === "eff" ? "eff" : v === "lm" ? "lm" : "lam";
+    var yr = v === "eff" ? [120, 220] : v === "lm" ? [0, 1800] : [449, 456];
+    var ser = [{ data: Ls.map(function (l, i) { return [l, A[i][key]]; }), color: P.elec, width: 2.4, label: "아날로그" },
+      { data: Ls.map(function (l, i) { return [l, Pw[i][key]]; }), color: P.light, width: 2.4, dash: [7, 3], label: "PWM" }];
+    if (v === "lm") ser.push({ data: [[0, 0], [100, 1701]], color: P.faint, width: 1.2, dash: [2, 4], label: "설정에 비례" });
+    var a = dimPoint(gL() / 100, "analog"), p = dimPoint(gL() / 100, "pwm");
+    LD.chart(ctx, null, { x: [0, 100], y: yr, xLabel: "밝기 설정 (%)", yLabel: v === "eff" ? "LED 발광 효율 (lm/W)" : v === "lm" ? "모듈 광속 (lm)" : "청색 피크 λ (nm)", legend: v === "eff" ? "tr" : "tl", series: ser,
+      bands: [{ x0: 0, x1: 10, color: LD.alpha(P.faint, 0.15), label: "아날로그 범위 밖" }],
+      points: [{ x: gL(), y: a[key], color: P.elec, r: 5 }, { x: gL(), y: p[key], color: P.light, r: 5 }] });
+  }, { aspect: 0.58, maxHeight: 360, minHeight: 240 });
+  function draw() {
+    var x = gL() / 100, a = dimPoint(x, "analog"), p = dimPoint(x, "pwm"), sa = dimShift(x, "analog"), sp = dimShift(x, "pwm");
+    LD.stat("dim-a", a.lm.toFixed(0) + " lm · " + a.eff.toFixed(0)); LD.stat("dim-p", p.lm.toFixed(0) + " lm · " + p.eff.toFixed(0));
+    LD.stat("dim-t", a.T.toFixed(1) + " / " + p.T.toFixed(1) + " °C");
+    LD.stat("dim-c", a.lam.toFixed(1) + " / " + p.lam.toFixed(1) + " nm · " + sa.duv.toFixed(4) + " / " + sp.duv.toFixed(4));
+    cv.redraw();
+  }
+  draw();
+})();
+
+/* ---------------------------------------------------------------- 6. 플리커와 IEEE 1789 */
+(function () {
+  var PNAME = { pwm: "듀티 D", sine: "리플 진폭 m", acd: "문턱/피크 비 k", tri: "리플 진폭 m" };
+  var PDEF = { pwm: 0.5, sine: 0.1, acd: 0.76, tri: 0.0014 };
+  var FDEF = { pwm: 4000, sine: 120, acd: 100, tri: 400000 };
+  var gK = LD.seg("flk-k", function (k) { DV$("flk-p-name").textContent = PNAME[k]; gP.set(k === "tri" ? 0.01 : PDEF[k]); gF.set(Math.log10(FDEF[k])); draw(); });
+  var gF = LD.range("flk-f", function (v) { return dvHz(Math.pow(10, v)); }, draw);
+  var gP = LD.range("flk-p", function (v) { return v.toFixed(2); }, draw);
+  var gZ = LD.range("flk-z", function (v) { return v.toFixed(2); }, draw);
+  function wave() { var k = gK(), p = gP(); return flkWave(k, k === "pwm" ? { duty: p, floor: gZ() } : k === "acd" ? { k: Math.min(0.99, p) } : { m: p }); }
+  var REF = [{ f: 4000, mod: 100, label: "LX-Drv PWM 4 kHz" }, { f: 400000, mod: 0.14, label: "LX-Drv 벅 리플" }, { f: 100, mod: 100, label: "교류 직결 100 Hz" }];
+  var cv = LD.canvas(DV$("flk-cv"), function (ctx, w, h) {
+    var P = LD.palette(), fn = wave(), m = flkMetrics(fn), f = Math.pow(10, gF()), hTop = Math.max(90, (h - 46) * 0.33);
+    var pts = []; for (var i = 0; i <= 400; i++) { var t = i / 200; pts.push([t, fn(t % 1)]); }
+    LD.chart(ctx, { x: 58, y: 10, w: w - 72, h: hTop - 26 }, { x: [0, 2], y: [0, Math.max(1.05, m.max * 1.05)], yLabel: "L", xTicks: [0, 1, 2], xFmt: function (v) { return v + "T"; },
+      hlines: [{ y: m.avg, color: P.accent, dash: [5, 4], label: "평균" }], series: [{ data: pts, color: P.light, width: 2, fill: LD.alpha(P.light, 0.15) }] });
+    var bx = { x: 58, y: hTop + 12, w: w - 72, h: h - hTop - 12 - 46 };
+    var mod = Math.max(0.01, m.mod);
+    LD.chart(ctx, bx, { x: [10, 1e6], y: [0.1, 200], logX: true, logY: true, xLabel: "주파수 f (Hz)", yLabel: "Mod (%)",
+      after: function (c, a) {
+        var fs = []; for (var e = 1; e <= 6.0001; e += 0.02) fs.push(Math.pow(10, e));
+        var poly = function (key, yTop, col) {
+          c.beginPath(); c.moveTo(a.X(10), a.Y(0.1));
+          fs.forEach(function (ff) { var L = flkLimits(ff)[key]; c.lineTo(a.X(ff), a.Y(Math.min(yTop, Math.max(0.1, isFinite(L) ? L : yTop)))); });
+          c.lineTo(a.X(1e6), a.Y(0.1)); c.closePath(); c.fillStyle = col; c.fill();
+        };
+        c.fillStyle = LD.alpha(P.bad, 0.12); c.fillRect(a.box.x, a.box.y, a.box.w, a.box.h);
+        poly("low", 200, LD.alpha(P.warn, 0.22)); poly("noe", 200, LD.alpha(P.ok, 0.28));
+        LD.text(c, "고위험", a.X(15), a.Y(120), { size: 11, color: P.bad });
+        LD.text(c, "저위험", a.X(300), a.Y(12), { size: 11, color: P.warn, halo: true });
+        LD.text(c, "NOE", a.X(300), a.Y(1.2), { size: 11, color: P.ok, halo: true });
+        REF.forEach(function (r) { var x = a.X(r.f), y = a.Y(Math.max(0.1, r.mod)); c.strokeStyle = P.dim; c.lineWidth = 1.5; c.strokeRect(x - 4, y - 4, 8, 8);
+          LD.text(c, r.label, x + (r.f > 1e5 ? -8 : 8), y + 12, { size: 11, color: P.dim, align: r.f > 1e5 ? "right" : "left", halo: true }); });
+      },
+      points: [{ x: f, y: Math.min(200, mod), color: P.accent, r: 6, ring: true }] });
+  }, { aspect: 0.8, maxHeight: 480, minHeight: 360 });
+  function draw() {
+    var m = flkMetrics(wave()), f = Math.pow(10, gF()), L = flkLimits(f), r = flkRisk(f, m.mod);
+    LD.stat("flk-m", m.mod.toFixed(m.mod < 1 ? 3 : 1) + " %"); LD.stat("flk-i", m.fi.toFixed(3));
+    var fmtL = function (x) { return isFinite(x) ? x.toFixed(x < 10 ? 2 : 1) + " %" : "없음"; };
+    LD.stat("flk-l", fmtL(L.low) + " / " + fmtL(L.noe));
+    LD.stat("flk-r", r === "noe" ? "<span style=\"color:var(--ok)\">무영향(NOE)</span>" : r === "low" ? "<span style=\"color:var(--warn)\">저위험</span>" : "<span style=\"color:var(--bad)\">고위험</span>");
+    cv.redraw();
+  }
+  draw();
+})();
+
+/* ---------------------------------------------------------------- 7. 교류 직결 */
+(function () {
+  var R = null;
+  var gG = LD.seg("ac-g", run), gM = LD.seg("ac-m", run);
+  var gC = LD.range("ac-c", function (v) { return dvSiF(1e-6 * Math.pow(10, v)); }, LD.debounce ? LD.debounce(run, 30) : run);
+  var gN = LD.range("ac-n", function (v) { return v + "개"; }, LD.debounce ? LD.debounce(run, 30) : run);
+  var cv = LD.canvas(DV$("ac-cv"), function (ctx) {
+    if (!R) return;
+    var P = LD.palette(), o = R.out, t = o.t.map(function (x) { return x * 1e3; }), T1 = t[t.length - 1];
+    var im = Math.max(0.12, Math.max.apply(null, o.iin.map(Math.abs)), Math.max.apply(null, o.iled)) * 1.1;
+    LD.chart(ctx, null, { x: [0, T1], y: [-im, im], xLabel: "시간 (ms)", yLabel: "전류 (A)", legend: "bl",
+      hlines: [{ y: 0, color: P.faint }],
+      series: [{ data: t.map(function (x, i) { return [x, o.vs[i] / R.Vpk * im * 0.95]; }), color: P.faint, width: 1.4, dash: [4, 3], label: "입력 전압(눈금 없음)" },
+        { data: t.map(function (x, i) { return [x, o.iin[i]]; }), color: P.elec, width: 2, label: "입력 전류" },
+        { data: t.map(function (x, i) { return [x, o.iled[i]]; }), color: P.light, width: 2.4, label: "LED 전류" }] });
+  }, { aspect: 0.58, maxHeight: 360, minHeight: 250 });
+  function run() {
+    var fl = Number(gG()), o = { fl: fl, Vrms: fl === 50 ? 230 : 220, N: gN(), C: 1e-6 * Math.pow(10, gC()), mode: gM() };
+    R = o.mode === "pfc" ? acPfc(o) : acSim(o);
+    LD.stat("ac-i", dvmA(R.Iavg)); LD.stat("ac-f", R.mod.toFixed(1) + " % · " + R.fi.toFixed(3) + " (" + R.fr + " Hz)");
+    LD.stat("ac-p", R.pf.toFixed(3)); LD.stat("ac-e", R.eff.toFixed(3));
+    cv.redraw();
+  }
+  run();
+})();
+
+/* ---------------------------------------------------------------- 8. 조광 곡선 */
+(function () {
+  var gK = LD.seg("crv-k", draw);
+  var gX = LD.range("crv-x", function (v) { return v + " %"; }, draw);
+  var gC = LD.range("crv-c", function (v) { return v + " MHz"; }, draw);
+  var gF = LD.range("crv-f", function (v) { return v.toFixed(1) + " kHz"; }, draw);
+  var xs = []; for (var i = 0; i <= 200; i++) xs.push(i / 2);
+  var cv = LD.canvas(DV$("crv-cv"), function (ctx) {
+    var P = LD.palette(), k = gK(), x = gX() / 100, Y = crvY(x, k);
+    LD.chart(ctx, null, { x: [0, 100], y: [0, 1], xLabel: "손잡이 위치 x (%)", yLabel: "Y/Y_{max} · L*/100", legend: "tl",
+      series: [{ data: xs.map(function (v) { return [v, crvY(v / 100, k)]; }), color: P.light, width: 2.6, label: "광속 Y" },
+        { data: xs.map(function (v) { return [v, crvL(crvY(v / 100, k)) / 100]; }), color: P.accent, width: 2.2, dash: [7, 3], label: "인지 밝기 L*/100" },
+        { data: [[0, 0], [100, 1]], color: P.faint, width: 1, dash: [2, 4], label: "이상(L* = x)" }],
+      points: [{ x: gX(), y: Y, color: P.light, r: 5 }, { x: gX(), y: crvL(Y) / 100, color: P.accent, r: 5 }] });
+  }, { aspect: 0.58, maxHeight: 360, minHeight: 240 });
+  function draw() {
+    var Y = crvY(gX() / 100, gK()), r = crvRes(gC() * 1e6, gF() * 1e3);
+    LD.stat("crv-y", (Y * 100).toFixed(Y < 0.1 ? 2 : 1) + " %"); LD.stat("crv-l", crvL(Y).toFixed(1));
+    LD.stat("crv-s", r.steps.toLocaleString("en-US") + " · " + r.bits.toFixed(1) + " bit");
+    LD.stat("crv-m", (r.dmin * 100).toPrecision(2) + " % · L* " + r.Lmin.toFixed(2));
+    cv.redraw();
+  }
+  draw();
+})();
+</script>
+</body>
+</html>

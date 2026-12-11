@@ -229,7 +229,7 @@
       range(6).forEach((i) => { s += `<rect x="${30 + i * 26}" y="22" width="6" height="8" fill="${W}" fill-opacity=".5"/>`; });
       return svg(s);
     },
-    // 이하 fab·process·etch·cmp·film·plasma·power·gpu는 SemiBooks에서 만들어 books 포털과 함께 쓰는 표지다. 움직임은 .fb-·.pr-·.et- 클래스가 맡고,
+    // 이하 fab·process·etch·cmp·film·plasma·power·gpu·led는 SemiBooks에서 만들어 books 포털과 함께 쓰는 표지다. 움직임은 .fb-·.pr-·.et- 클래스가 맡고,
     // 애니메이션이 없을 때(동작 줄이기)도 그 자체로 완성된 그림이 되도록 기본 도형을 첫 프레임과 같게 그린다.
     // 팹 인프라 단면: FFU가 내려보낸 공기는 바닥 구멍을 지나 양쪽 샤프트를 타고 천장으로 돌아가고,
     // 천장 레일의 OHT는 FOUP을 장비 앞 로드 포트에 내려놓는다. 바닥 아래 배관은 초순수와 가스를 장비로 올려 보낸다.
@@ -414,6 +414,22 @@
           s += `<path class="gp-bw" style="animation-delay:${((k + side * 3) * 0.17).toFixed(2)}s" d="M${x0} ${y + 10} H${x1}" stroke="#ffd8a8" stroke-width="2" stroke-dasharray="3 3"/>`;
         });
       });
+      return svg(s);
+    },
+    // LED 패키지 단면: 기판 위 칩의 양자 우물에서 나온 청색 광자가 형광체층과 돔 렌즈를 지나 사방으로 퍼진다.
+    // 왼쪽 위 밴드 그림에서는 전도대의 전자가 가전자대의 정공으로 떨어지며 광자 하나를 낸다.
+    led() {
+      let s = `<rect x="58" y="108" width="112" height="9" rx="2" fill="${W}" fill-opacity=".4"/>`;
+      s += `<path d="M66 108 A48 48 0 0 1 162 108 Z" fill="${W}" fill-opacity=".07" stroke="${W}" stroke-opacity=".55" stroke-width="1.2"/>`;
+      s += `<path d="M94 108 V92 Q114 84 134 92 V108 Z" fill="#fff3a3" fill-opacity=".32" stroke="#fff3a3" stroke-opacity=".6"/>`;
+      s += `<rect x="102" y="98" width="24" height="10" rx="1" fill="${W}" fill-opacity=".5"/><path d="M103 101.5 H125" stroke="#c5b8ff" stroke-width="1.6"/>`;
+      [-62, -38, -14, 10, 34, 58].forEach((a, k) => {
+        const r = (a * Math.PI) / 180, x0 = 114 + 14 * Math.sin(r), y0 = 96 - 10 * Math.cos(r), x1 = 114 + 58 * Math.sin(r), y1 = 100 - 62 * Math.cos(r);
+        s += `<path class="ld-ray" style="animation-delay:${(k * 0.18).toFixed(2)}s" d="M${x0.toFixed(1)} ${y0.toFixed(1)} L${x1.toFixed(1)} ${y1.toFixed(1)}" stroke="${k % 2 ? "#fff3a3" : "#c5b8ff"}" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 5"/>`;
+      });
+      s += `<path d="M16 22 H54 M16 54 H54" stroke="${W}" stroke-opacity=".7" stroke-width="1.4"/>`;
+      s += `<circle class="ld-e" cx="30" cy="22" r="3" fill="${W}"/><circle cx="30" cy="54" r="3" fill="none" stroke="${W}" stroke-width="1.2"/>`;
+      s += `<path class="ld-ph" d="M36 38 q3 -5 6 0 t6 0 t6 0" fill="none" stroke="#c5b8ff" stroke-width="1.6"/>`;
       return svg(s);
     },
     // 인과적 어텐션 히트맵
