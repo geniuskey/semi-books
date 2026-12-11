@@ -26,6 +26,13 @@
   .numbers div { background: var(--bg-elev); padding: 18px 20px; }
   .numbers b { display: block; font-family: var(--mono); font-size: 26px; letter-spacing: -0.02em; color: var(--text); }
   .numbers span { color: var(--text-dim); font-size: 14px; }
+  .tryit { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+  .tryit .bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 14px; color: var(--text-dim); }
+  .tryit .bar output { font-family: var(--mono); color: var(--text); min-width: 7.5em; }
+  .tryit input[type=range] { flex: 1; min-width: 140px; }
+  .tryit canvas { display: block; width: 100%; border-radius: 12px; border: 1px solid var(--border); }
+  .tryit .seg { flex: none; }
+  .try-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 0; font-size: 14px; color: var(--text-dim); }
   .hero-badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
   .hero-badges span { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); background: var(--bg-elev); }
 </style>
@@ -56,6 +63,20 @@
 </section>
 
 <section class="home-section">
+  <h2>손잡이 두 개로 픽셀 하나를 따라가 보자</h2>
+  <p class="sub">한 문장으로: <b>화질은 픽셀 하나가 모은 전자 수로 정해진다.</b> 장면 밝기와 픽셀 크기를 바꾸면 중간 회색(반사율 18 %) 한 점에서 광자 → 전자 → 신호 대 잡음비(SNR)가 어떻게 바뀌는지 1장 카메라 방정식과 7장 노이즈 모델로 계산한다. 밝을 때는 자동 노출이 셔터를 줄여 SNR이 풀웰에 묶이고, 어두우면 노출이 1/30 s에 걸려 SNR이 떨어진다.</p>
+  <div class="tryit">
+    <canvas id="try-cv" aria-label="장면 조도와 픽셀 크기에 따른 픽셀당 광자·전자 수와 SNR"></canvas>
+    <div class="bar">
+      <span>장면 조도</span><input type="range" id="try-lux" min="-1" max="5" step="0.01" value="2.3"><output id="try-lux-out"></output>
+      <span>픽셀 피치</span><input type="range" id="try-p" min="0.56" max="4" step="0.01" value="1"><output id="try-p-out"></output>
+      <span>조리개</span><div class="seg" id="try-n"><button data-value="1.8" class="on">f/1.8</button><button data-value="2.8">f/2.8</button><button data-value="4">f/4</button></div>
+    </div>
+  </div>
+  <p class="try-links">더 깊이: <a href="chapters/light.html#camera">1장 카메라 방정식</a><a href="chapters/noise.html">7장 노이즈와 SNR</a><a href="chapters/pixel.html">3장 픽셀 크기</a><a href="chapters/design.html">21장 설계 플레이그라운드</a></p>
+</section>
+
+<section class="home-section" style="padding-top:0">
   <h2>이미지 센서는 무엇을 하는가</h2>
   <p class="sub">한 문장으로: <b>광자를 전자로 바꾸고, 전자를 세어서 숫자로 만든다.</b> 그 과정이 이 교과서의 목차입니다.</p>
   <figure class="diagram chain">
@@ -175,6 +196,7 @@
     <div><b>계산하기</b>예제 수치를 직접 따라가며 감을 잡습니다.</div>
     <div><b>확인하기</b>장마다 퀴즈, 마지막 장에서 종합 퀴즈로 마무리합니다.</div>
   </div>
+  <p style="margin-top:22px;color:var(--text-dim);font-size:15px">이어 읽기: PN 접합과 MOSFET은 <a href="../device/">DeviceBook</a>, 렌즈·회절·간섭은 <a href="../optics/">OpticsBook</a>, 컬럼 ADC와 증폭기는 <a href="../analog/">AnalogBook</a>, 이온 주입·식각·박막 공정은 <a href="../process/">ProcessBook</a>, 하이브리드 본딩과 웨이퍼 레벨 패키지는 <a href="../packaging/">PackagingBook</a>, 화면 쪽 이야기는 <a href="../display/">DisplayBook</a>과 <a href="../led/">LEDBook</a>에서 이어집니다.</p>
 </section>
 
 <script>
@@ -189,6 +211,78 @@
       <p>${c.desc}</p>
       <span class="tags">${c.tags.map((t) => `<span class="${t === "sim" ? "tag-sim" : t === "3d" ? "d3" : ""}">${tagName[t] || t}</span>`).join("")}</span>
     </a>`).join("");
+
+  // home simulator: one mid-grey pixel from scene lux to SNR (camera equation of ch.1, noise model of ch.7)
+  (function () {
+    const cv = document.getElementById("try-cv");
+    if (!cv) return;
+    const T_LENS = 0.9, R = 0.18;                     // 렌즈 투과, 중간 회색 반사율
+    const K_PH = 10900, K_E = 2606;                    // D65 1 lx·s, 1 µm²당 400–700 nm 광자 수와 G 채널 전자 수(1장)
+    const FW_A = 6000, RN = 1.5, DARK = 5, T_MAX = 1 / 30; // 풀웰 e⁻/µm², 읽기 노이즈 e⁻, 암전류 e⁻/s, 최장 노출
+    function pixel(lux, p, N) {
+      const A = p * p, FW = FW_A * A;
+      const Es = (lux * R * T_LENS) / (4 * N * N);      // 상면 조도(lux)
+      // 자동 노출: 중간 회색을 풀웰의 1/8(하이라이트 3스톱 여유)에 두되 1/30 s보다 길게는 열지 않는다
+      const tAE = (FW / 8) / (Es * K_E * A);
+      const t = Math.min(T_MAX, tAE);
+      const H = Es * t;
+      const ph = H * K_PH * A, e = Math.min(FW, H * K_E * A), d = DARK * t;
+      const noise = Math.sqrt(e + RN * RN + d);
+      return { A, FW, Es, t, ph, e, d, noise, snr: e / noise };
+    }
+    const lux = SB.range("try-lux", (v) => { const x = Math.pow(10, v); return (x < 10 ? x.toPrecision(2) : Math.round(x).toLocaleString("en-US")) + " lux"; }, () => st.redraw());
+    const pitch = SB.range("try-p", (v) => v.toFixed(2) + " µm", () => st.redraw());
+    const fnum = SB.seg("try-n", () => st.redraw());
+    const scene = (x) => x < 1 ? "달빛·야경" : x < 30 ? "어두운 실내" : x < 1000 ? "실내 조명" : x < 20000 ? "흐린 날 바깥" : "맑은 날 햇빛";
+    // 노이즈 패치: 난수는 한 번만 뽑아 두고(hover로 다시 그려도 그대로) SNR로 크기만 바꾼다
+    const PW = 56, PH = 40, rnd = Float32Array.from({ length: PW * PH }, () => SB.randn());
+    const off = document.createElement("canvas"); off.width = PW; off.height = PH;
+    const octx = off.getContext("2d"), img = octx.createImageData(PW, PH);
+    const st = SB.canvas(cv, (ctx, w, h) => {
+      const P = SB.palette(), N = Number(fnum()), x = Math.pow(10, lux()), p = pitch();
+      const r = pixel(x, p, N);
+      const narrow = w < 720, pad = 14;
+      const leftW = narrow ? w - 2 * pad : Math.min(390, w * 0.38);
+      // ---- left: noisy mid-grey patch + chain
+      const patchH = narrow ? 118 : 150, px0 = pad, py0 = pad + 18;
+      SB.text(ctx, "중간 회색 한 장면을 이 픽셀로 찍으면", px0, pad + 6, { size: 12.5, weight: 600, color: P.dim, baseline: "middle" });
+      const g = 0.5, sig = 1 / Math.max(r.snr, 1e-3);
+      for (let i = 0; i < PW * PH; i++) { const v = Math.round(255 * SB.clamp(g * (1 + sig * rnd[i]), 0, 1)); img.data[4 * i] = img.data[4 * i + 1] = img.data[4 * i + 2] = v; img.data[4 * i + 3] = 255; }
+      octx.putImageData(img, 0, 0);
+      ctx.save(); ctx.imageSmoothingEnabled = false; SB.rrect(ctx, px0, py0, leftW, patchH, 8); ctx.clip(); ctx.drawImage(off, px0, py0, leftW, patchH); ctx.restore();
+      SB.badge(ctx, "SNR " + r.snr.toFixed(1) + " (" + (20 * Math.log10(r.snr)).toFixed(0) + " dB)", px0 + 8, py0 + 16, { align: "left", bg: SB.alpha(P.bg, 0.9), fg: r.snr >= 10 ? P.ok : P.bad, border: r.snr >= 10 ? P.ok : P.bad, weight: 700 });
+      // chain rows
+      const rows = [
+        { k: "노출 시간", v: r.t >= T_MAX - 1e-9 ? "1/30 s (최대 — 빛이 모자람)" : "1/" + Math.round(1 / r.t).toLocaleString("en-US") + " s (자동 노출)", c: P.dim },
+        { k: "픽셀에 온 광자", v: SB.fmt(r.ph, 3) + " 개", c: P.photon },
+        { k: "→ G 채널 전자", v: SB.fmt(r.e, 3) + " e⁻" + (r.e >= r.FW - 1e-6 ? " (포화)" : ""), c: P.e },
+        { k: "노이즈 (샷·읽기·암전류)", v: r.noise.toFixed(1) + " e⁻", c: P.noise },
+        { k: "풀웰 (" + p.toFixed(2) + " µm)", v: SB.fmt(r.FW, 3) + " e⁻", c: P.dim },
+      ];
+      const ry0 = py0 + patchH + 12, rh = narrow ? 19 : 21;
+      rows.forEach((row, k) => {
+        const y = ry0 + k * rh + rh / 2;
+        ctx.fillStyle = row.c; ctx.fillRect(px0, y - 5, 4, 10);
+        SB.text(ctx, row.k, px0 + 10, y, { size: 12.5, color: P.dim, baseline: "middle" });
+        SB.text(ctx, row.v, px0 + leftW, y, { size: 12.5, weight: 700, color: P.text, baseline: "middle", align: "right", font: SB.font(12.5, 700, true) });
+      });
+      // ---- right: SNR vs lux for three pitches + current
+      const top = narrow ? ry0 + rows.length * rh + 22 : pad + 22;
+      const box = narrow ? { x: 62, y: top, w: w - 62 - 14, h: h - top - 46 } : { x: leftW + pad + 62, y: top, w: w - leftW - pad - 62 - 16, h: h - top - 46 };
+      const xs = []; for (let e = -1; e <= 5.0001; e += 0.05) xs.push(Math.pow(10, e));
+      const curve = (pp) => xs.map((L) => [L, pixel(L, pp, N).snr]);
+      const refs = [[0.7, P.accent2], [1.4, P.warn], [2.8, P.ok]];
+      const series = refs.map(([pp, col]) => ({ data: curve(pp), color: SB.alpha(col, 0.75), width: 1.6, dash: [5, 4], label: pp + " µm" }));
+      series.push({ data: curve(p), color: P.accent, width: 2.8, label: "현재 " + p.toFixed(2) + " µm" });
+      SB.chart(ctx, box, {
+        x: [0.1, 1e5], y: [0.3, 300], logX: true, logY: true, xLabel: "장면 조도 (lux)", yLabel: "SNR (중간 회색)",
+        series, legend: "tl", hover: { xFmt: (v) => SB.fmt(v, 2) + " lux", yFmt: (v) => v.toFixed(1) },
+        hlines: [{ y: 10, color: P.ok, label: "SNR 10: 쓸 만한 화질", dash: [3, 3] }, { y: 1, color: P.bad, label: "SNR 1: 신호 = 노이즈", dash: [3, 3] }],
+        points: [{ x, y: r.snr, color: P.accent, r: 5.5, label: scene(x) }],
+        bands: [{ x0: 0.1, x1: 1, color: SB.alpha(P.text, 0.04) }],
+      });
+    }, { hover: true, height: (w) => (w < 720 ? 640 : 380) });
+  })();
 
   // hero 3D: 6x6 Bayer pixel array with microlenses and falling photons
   const el = document.getElementById("hero3d");
