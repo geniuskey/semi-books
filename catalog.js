@@ -584,7 +584,7 @@ window.SEMI_BOOKS = [
   "stage": "device",
   "status": "published",
   "chapters": 22,
-  "simulators": 183,
+  "simulators": 187,
   "color": "#0a84c6",
   "colorDark": "#38b6f5",
   "topics": [

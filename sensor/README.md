@@ -35,7 +35,7 @@ python3 -m http.server 8000   # → http://localhost:8000
 | 19 | chapters/interface.html | MIPI D-PHY·C-PHY, CSI-2 패킷, 라인·프레임 타이밍, PLL, 레지스터 제어, 다중 카메라 동기 |
 | 20 | chapters/iq.html | 슬랜티드 에지 MTF, 텍스처 손실, 시각 노이즈, ΔE 색 정확도, 왜곡·플레어 측정 |
 | 21 | chapters/design.html | 센서 설계 플레이그라운드, 스펙시트 읽기 |
-| 22 | chapters/glossary.html | 용어집(421개), 종합 퀴즈(43문항) |
+| 22 | chapters/glossary.html | 용어집(439개), 종합 퀴즈(43문항) |
 
 공통 코드: `css/style.css`(디자인 토큰, 라이트/다크), `js/common.js`(내비게이션, 캔버스·차트·3D 헬퍼).
 챕터 작성 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요.
