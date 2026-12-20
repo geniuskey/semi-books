@@ -407,7 +407,7 @@
     const body = document.body;
     const root = body.dataset.root != null ? body.dataset.root : body.dataset.chapter ? "../" : "";
     const curSlug = body.dataset.chapter || "";
-    const href = (slug) => (slug ? `${root}chapters/${slug}.html` : `${root}index.html`);
+    const href = (slug) => (slug ? `${root}chapters/${slug}.html` : root || "./");
 
     // top bar: the series standard from @euiyun/book (shared/js/book-ui.js)
     const { bar } = EuiyunBook.topbar({

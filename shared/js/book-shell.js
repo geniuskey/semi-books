@@ -9,7 +9,7 @@
   const script = document.currentScript;
   const site = new URL("../../", script.src).href;
   const NS = (window.EuiyunBook = window.EuiyunBook || {});
-  NS.shelf = { href: site + "index.html", label: "반도체 서가", title: "SemiBooks · 반도체 서가", back: "← 반도체 서가로" };
+  NS.shelf = { href: site, label: "반도체 서가", title: "SemiBooks · 반도체 서가", back: "← 반도체 서가로" };
   const slug = script.dataset.book;
   if (!slug) return;
   const book = site + slug + "/";
@@ -36,7 +36,7 @@
   const links = (q) => {
     const enc = encodeURIComponent(q);
     return `<a href="${terms}${q ? "?q=" + enc : ""}">찾아보기${q ? `에서 ‘${esc(q)}’` : " (가나다 색인)"} →</a>` +
-      (q ? ` · <a href="${site}index.html?q=${enc}">반도체 서가 전체에서 찾기 →</a>` : "");
+      (q ? ` · <a href="${site}?q=${enc}">반도체 서가 전체에서 찾기 →</a>` : "");
   };
   function run(query) {
     if (!engine) return { note: failed ? "색인을 불러오지 못했습니다." : "색인을 불러오는 중…", footer: links(query) };

@@ -517,7 +517,7 @@
     const body = document.body;
     const root = body.dataset.root != null ? body.dataset.root : body.dataset.chapter ? "../" : "";
     const curSlug = body.dataset.chapter || "";
-    const href = (slug) => (slug ? `${root}chapters/${slug}.html` : `${root}index.html`);
+    const href = (slug) => (slug ? `${root}chapters/${slug}.html` : root || "./");
 
     // favicon
     if (!document.querySelector('link[rel="icon"]')) { const fi = document.createElement("link"); fi.rel = "icon"; fi.type = "image/svg+xml"; fi.href = root + "favicon.svg"; document.head.appendChild(fi); }

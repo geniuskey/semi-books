@@ -112,8 +112,14 @@ async function pages(directory) {
   for (const item of await readdir(directory, { withFileTypes: true })) {
     const file = join(directory, item.name);
     if (item.isDirectory()) { await pages(file); continue; }
-    if (!item.name.endsWith('.html')) continue;
     const rel = relative(output, file).split(sep).join('/');
+    // Link a home as its directory (../, ./, /memory/): a link to …/index.html is a second URL that Google
+    // crawls and then files under "Alternate page with proper canonical tag".
+    if (/\.(html|js)$/.test(item.name) && !rel.startsWith('node_modules/')) {
+      const link = (await readFile(file, 'utf8')).match(/href=["'][^"'#?]*index\.html|\bhref:\s*[^,;\n]*["'`]index\.html|[}+]\s*["'`]?index\.html\b(?!["'`]\)\.replace)/);
+      if (link) throw new Error(`${rel}: link to index.html ("${link[0]}") — link the directory instead`);
+    }
+    if (!item.name.endsWith('.html')) continue;
     const url = `${origin}/${rel.replace(/(^|\/)index\.html$/, '$1')}`;
     let html = stripAnalytics(await readFile(file, 'utf8'));
     if (!/<\/head>/i.test(html)) throw new Error(`Missing </head>: ${rel}`);
