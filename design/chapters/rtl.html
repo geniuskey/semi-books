@@ -119,11 +119,30 @@
         </g>
         <path d="M168 105 H340" class="s-line" marker-end="url(#ar)"/><text x="255" y="96" text-anchor="middle" class="lbl-acc">car = 1</text>
         <path d="M438 105 H610" class="s-line" marker-end="url(#ar)"/><text x="525" y="96" text-anchor="middle" class="lbl-dim">타이머 끝</text>
-        <path d="M640 160 C560 225 220 225 140 160" class="s-line" marker-end="url(#ar)"/><text x="390" y="218" text-anchor="middle" class="lbl-dim">3 클럭 뒤</text>
+        <path d="M640 160 C560 225 220 225 140 160" class="s-line" marker-end="url(#ar)"/><text x="390" y="198" text-anchor="middle" class="lbl-dim">3 클럭 뒤</text>
         <path d="M95 72 C70 20 170 20 145 72" class="s-line" marker-end="url(#ar)"/><text x="120" y="22" text-anchor="middle" class="lbl-dim">car = 0</text>
       </svg>
       <figcaption><b>그림 02-1.</b> 신호등 FSM의 상태도. 상태 셋은 이진 인코딩으로 2비트(00, 01, 10), 원-핫 인코딩으로 3비트(001, 010, 100)가 필요하다. 원-핫은 플롭이 늘지만 다음 상태 논리가 단순하고 빨라서 FPGA와 고속 설계에서 자주 쓴다. 합성기가 상태 인코딩을 바꾸기도 한다.</figcaption>
     </figure>
+    <p>상태도를 코드로 옮길 때는 세 부분을 나눠 쓰는 것이 읽기 쉽고 실수도 적다. 순차 블록은 상태와 타이머를 <code>&lt;=</code>로 갱신하기만 하고, 다음 상태는 조합 블록에서 <code>=</code>로 정한다. 조합 블록 첫 줄에 <strong>기본값</strong>(“그대로 있는다”)을 넣으면 빠진 분기가 래치가 되지 않는다.</p>
+    <pre class="code no-math"><span class="k">typedef enum logic</span> [1:0] {GREEN, YELLOW, RED} state_t;
+state_t st, st_n;  <span class="k">logic</span> [1:0] t, t_n;
+
+<span class="k">always_ff</span> @(posedge clk)                 <span class="c">// ① 상태 레지스터</span>
+  <span class="k">if</span> (rst) <span class="k">begin</span> st &lt;= GREEN; t &lt;= 0;   <span class="k">end</span>
+  <span class="k">else</span>     <span class="k">begin</span> st &lt;= st_n;  t &lt;= t_n; <span class="k">end</span>
+
+<span class="k">always_comb begin</span>                        <span class="c">// ② 다음 상태 논리</span>
+  st_n = st;  t_n = 0;                    <span class="c">//    기본값: 래치 방지</span>
+  <span class="k">case</span> (st)
+    GREEN:   <span class="k">if</span> (car)    st_n = YELLOW;
+    YELLOW:  <span class="k">if</span> (t == 1) st_n = RED;   <span class="k">else</span> t_n = t + 1;   <span class="c">// 2클럭</span>
+    RED:     <span class="k">if</span> (t == 2) st_n = GREEN; <span class="k">else</span> t_n = t + 1;   <span class="c">// 3클럭</span>
+    <span class="k">default</span>: st_n = GREEN;               <span class="c">//    쓰지 않는 코드 11에서 복귀</span>
+  <span class="k">endcase</span>
+<span class="k">end</span>
+
+<span class="k">assign</span> main_go = (st == GREEN);          <span class="c">// ③ 출력 논리(무어): 상태에만 의존</span></pre>
   </section>
 
   <section id="verify">
@@ -136,6 +155,22 @@
       <li><strong>형식 검증</strong>: 시뮬레이션 대신 수학적으로 모든 입력에 대해 성질을 증명한다. RTL과 합성 후 넷리스트가 같은지 보는 <strong>등가성 검사</strong>(LEC)는 모든 칩이 거친다(3장).</li>
       <li><strong>에뮬레이션·FPGA 프로토타입</strong>: 시뮬레이터보다 수천 배 빨리 돌려 운영체제 부팅 같은 긴 시나리오를 돌린다.</li>
     </ul>
+    <p>위 신호등 FSM을 검증한다면 테스트벤치와 어서션은 이렇게 생겼다. 자극은 무작위로 넣고, 지켜야 할 성질은 어서션이 매 클럭 감시한다.</p>
+    <pre class="code no-math"><span class="k">initial begin</span>                                   <span class="c">// 테스트벤치: 합성되지 않는다</span>
+  rst = 1; car = 0; <span class="k">repeat</span> (2) @(negedge clk); rst = 0;
+  <span class="k">repeat</span> (1000) @(negedge clk) car = ($urandom_range(0, 3) == 0);  <span class="c">// 25% 확률로 차 도착</span>
+  $finish;
+<span class="k">end</span>
+
+<span class="c">// 초록에서 차가 오면 다음 클럭은 노랑</span>
+a_go:  <span class="k">assert property</span> (@(posedge clk) <span class="k">disable iff</span> (rst)
+         (st == GREEN &amp;&amp; car) |=&gt; (st == YELLOW));
+<span class="c">// 노랑은 정확히 2클럭, 그다음은 빨강</span>
+a_yel: <span class="k">assert property</span> (@(posedge clk) <span class="k">disable iff</span> (rst)
+         $rose(st == YELLOW) |-&gt; (st == YELLOW)[*2] ##1 (st == RED));
+<span class="c">// 빨강 중에 차가 기다리는 상황을 실제로 겪었는가</span>
+c_wait: <span class="k">cover property</span> (@(posedge clk) st == RED &amp;&amp; car);</pre>
+    <p><code>|-&gt;</code>는 조건이 성립한 <strong>같은 클럭</strong>부터, <code>|=&gt;</code>는 <strong>다음 클럭</strong>부터 뒤쪽 성질을 검사한다. 입력을 하강 엣지에서 바꾸는 것은 상승 엣지에서 값을 읽는 설계와 경쟁하지 않게 하려는 것이다. 같은 어서션을 형식 검증 도구에 넣으면 무작위 1,000클럭이 아니라 도달 가능한 모든 상태에 대해 증명하거나 반례 파형을 내놓는다.</p>
     <div class="sim" id="sim-cov">
       <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>무작위 테스트와 기능 커버리지</h3></div>
       <div class="sim-body side">
@@ -185,6 +220,12 @@
       <div class="quiz-q"><p>RTL과 합성 후 게이트 넷리스트가 같은 기능인지 모든 입력에 대해 증명하는 방법은?</p><div class="opts">
         <button class="opt">무작위 시뮬레이션</button><button class="opt">코드 커버리지</button><button class="opt" data-correct>등가성 검사 (형식 검증)</button><button class="opt">에뮬레이션</button>
       </div><div class="quiz-exp">시뮬레이션은 넣어 본 입력만 확인한다. 등가성 검사는 두 회로의 출력 함수가 같음을 수학적으로 보인다.</div></div>
+      <div class="quiz-q"><p>어서션 <code>req |=&gt; ack</code>가 요구하는 것은?</p><div class="opts">
+        <button class="opt">req가 1인 바로 그 클럭에 ack도 1</button><button class="opt" data-correct>req가 1이면 그다음 클럭에 ack가 1</button><button class="opt">ack가 1이면 이전 클럭에 req가 1</button><button class="opt">req와 ack가 동시에 1이 되지 않음</button>
+      </div><div class="quiz-exp"><code>|=&gt;</code>는 조건이 성립한 다음 클럭부터 검사한다. 같은 클럭부터 검사하려면 <code>|-&gt;</code>를 쓴다. 거꾸로 “ack가 있으면 앞서 req가 있었다”는 별도의 어서션이 필요하다.</div></div>
+      <div class="quiz-q"><p>다음 상태를 정하는 조합 블록 첫 줄에 <code>st_n = st;</code>를 두는 주된 이유는?</p><div class="opts">
+        <button class="opt">클럭 주파수를 높이려고</button><button class="opt" data-correct>조건을 다루지 않은 분기에서 래치가 생기지 않게 하려고</button><button class="opt">상태 레지스터를 리셋하려고</button><button class="opt">원-핫 인코딩을 강제하려고</button>
+      </div><div class="quiz-exp">모든 경로에서 st_n에 값이 정해지므로 기억 소자가 필요 없다. 빠뜨린 분기의 동작도 “현재 상태 유지”로 분명해진다.</div></div>
     </div>
   </section>
 </main>

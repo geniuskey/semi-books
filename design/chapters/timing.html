@@ -109,6 +109,37 @@
       </div>
       <div class="sim-note">해볼 것: ① 노드 위의 숫자는 AT/RT, 색은 슬랙(빨강 음수, 초록 여유)이다. 굵은 경로가 임계 경로다. ② 임계 경로 위 게이트 하나를 빠르게 하면 임계 경로가 다른 곳으로 옮겨 간다. 타이밍 수정이 “두더지 잡기”인 이유다. ③ <b>업사이징</b> 버튼을 반복하면 WNS가 좋아지다가 더 이상 좋아지지 않는 지점이 온다. 실제 도구는 큰 셀이 앞단 부하를 늘리는 효과까지 계산한다(여기서는 무시). ④ 홀드 모드로 바꾸면 최소 지연 경로를 본다. 셋업과 홀드의 임계 경로는 서로 다르다. (플롭 t<sub>cq</sub> 40 ps, t<sub>setup</sub> 25 ps, t<sub>hold</sub> 15 ps, 배선 지연은 게이트 지연에 포함)</div>
     </div>
+    <h3>타이밍 보고서 읽기</h3>
+    <p>STA 도구의 결과는 경로 하나하나를 적은 보고서다. 위 셋업 식이 표로 펼쳐진 것일 뿐이니, 어느 줄이 어느 항인지만 알면 읽을 수 있다. 주기 300 ps인 클럭에서 6 ps를 어긴 예다.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>지점</th><th>증가 (ps)</th><th>누적 (ps)</th><th>식의 항</th></tr></thead>
+        <tbody>
+          <tr><td>런치 클럭 엣지 + 클럭 트리</td><td>110</td><td>110</td><td>런치 지연</td></tr>
+          <tr><td>FF1/Q (DFF_X1)</td><td>42</td><td>152</td><td>t<sub>cq</sub></td></tr>
+          <tr><td>U12/Y (NAND2_X1)</td><td>24</td><td>176</td><td rowspan="5">t<sub>comb,max</sub> = 231</td></tr>
+          <tr><td>U15/Y (NOR2_X1)</td><td>31</td><td>207</td></tr>
+          <tr><td>긴 배선 n38</td><td>96</td><td>303</td></tr>
+          <tr><td>U21/Y (INV_X1, 큰 부하)</td><td>52</td><td>355</td></tr>
+          <tr><td>U30/Y (NAND2_X1) → FF2/D</td><td>28</td><td>383</td></tr>
+          <tr><td><b>도착 시간</b></td><td></td><td><b>383</b></td><td>AT</td></tr>
+          <tr><td>캡처 클럭 엣지 (주기 300) + 클럭 트리 118</td><td></td><td>418</td><td>T + 캡처 지연</td></tr>
+          <tr><td>공통 경로 비관성 제거 (CPPR)</td><td>+4</td><td>422</td><td>6장</td></tr>
+          <tr><td>클럭 불확실성 (지터·여유)</td><td>−20</td><td>402</td><td>SDC</td></tr>
+          <tr><td>FF2 셋업 시간</td><td>−25</td><td>377</td><td>t<sub>setup</sub></td></tr>
+          <tr><td><b>요구 시간</b></td><td></td><td><b>377</b></td><td>RT</td></tr>
+          <tr><td><b>슬랙 (위반)</b></td><td></td><td><b>−6</b></td><td>RT − AT</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>고칠 곳은 가장 큰 증가분에서 찾는다. 여기서는 배선 96 ps와 그 뒤 INV_X1의 52 ps다. INV_X1을 X4로 바꿔 52 → 24 ps가 되고, 커진 입력 커패시턴스 때문에 앞 배선 지연이 96 → 104 ps로 늘었다면 순이득은 20 ps이고 슬랙은 +14 ps가 된다. 고치지 않고 클럭을 늦추면 주기 306 ps, 약 3.27 GHz에서 겨우 맞는다.</p>
+    <h3>예외 경로: 도구에게 알려 줘야 하는 것</h3>
+    <p>기본 제약(클럭 주기, 입출력 지연)은 <a href="synthesis.html">3장</a>에서 적었다. STA는 회로의 기능을 모르므로, 한 주기 안에 끝나지 않아도 되는 경로는 설계자가 SDC로 알려야 한다.</p>
+    <pre style="font-family:var(--mono);font-size:12.5px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px 14px;overflow-x:auto;line-height:1.5" class="no-math">set_clock_uncertainty -setup 0.020 [get_clocks clk]        # 지터 + 여유 20 ps
+set_false_path -from [get_ports test_mode]                 # 동작 중 바뀌지 않는 신호
+set_multicycle_path 2 -setup -from [get_cells mul_in_reg*] -to [get_cells mul_out_reg*]
+set_multicycle_path 1 -hold  -from [get_cells mul_in_reg*] -to [get_cells mul_out_reg*]</pre>
+    <p>멀티사이클에서 홀드 줄을 빠뜨리는 것은 흔한 실수다. 셋업 검사를 2주기 뒤로 옮기면 홀드 검사도 기본으로 1주기 뒤 엣지로 따라 옮겨 가서, 도구가 경로에 한 주기만큼의 지연 셀을 넣으려 든다. 둘째 줄이 홀드 검사를 원래 엣지로 되돌린다. 반대로 거짓 경로를 넓게 잡으면 진짜 위반이 보고서에서 사라진다. 잘못 쓴 예외는 STA가 잡아 주지 않으므로 예외 목록은 따로 검토한다.</p>
   </section>
 
   <section id="nldm">
@@ -244,6 +275,9 @@
       <div class="quiz-q"><p>NLDM 표의 두 축은?</p><div class="opts">
         <button class="opt">전압과 온도</button><button class="opt" data-correct>입력 슬루(전이 시간)와 출력 부하 커패시턴스</button><button class="opt">셀 면적과 구동력</button><button class="opt">클럭 주기와 스큐</button>
       </div><div class="quiz-exp">PVT는 표가 아니라 라이브러리 파일 자체(코너별 .lib)로 구분한다. 한 표 안의 축은 입력 슬루와 부하다.</div></div>
+      <div class="quiz-q"><p><code>set_multicycle_path 2 -setup</code>만 쓰고 홀드 예외를 쓰지 않으면?</p><div class="opts">
+        <button class="opt">홀드 검사는 원래 엣지에 그대로 남는다</button><button class="opt" data-correct>홀드 검사가 한 주기 뒤 엣지로 옮겨 가 지나친 지연이 필요해진다</button><button class="opt">셋업 검사가 무시된다</button><button class="opt">경로 전체가 거짓 경로가 된다</button>
+      </div><div class="quiz-exp">홀드 검사는 기본으로 셋업 캡처 엣지의 한 주기 앞을 본다. 셋업이 2주기로 가면 홀드는 1주기 엣지로 옮겨 가므로 <code>set_multicycle_path 1 -hold</code>로 되돌린다.</div></div>
     </div>
   </section>
 </main>
