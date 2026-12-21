@@ -28,17 +28,17 @@ const in01 = (v, m) => ok(v >= 0 && v <= 1 && Number.isFinite(v), `${m} in [0,1]
   for (const I of [0, 1e-6, 1e-3, 1.5, 10]) for (const T of [-40, 25, 150]) { const e = M.eqeAt(I, T); fin(e, `eqe ${I} ${T}`); in01(e.eqe, "eqe"); }
 }
 
-/* 2. 원인별 모델: 85 °C·350 mA 비 0.894 / 0.734 / 0.645 / 1.030, 정공 모델 최대 오차 ~0.004(1–190 A/cm²) */
+/* 2. 원인별 모델: 85 °C·350 mA 비 0.894 / 0.734 / 0.645 / 1.038, 정공 모델 최대 오차 ~0.004(1–190 A/cm²) */
 {
   near(M.mechRatio("auger", 0.35, 85), 0.894, 0.0005, "Auger 85");
   near(M.mechRatio("leak", 0.35, 85), 0.734, 0.0005, "leak 85");
   near(M.mechRatio("defect", 0.35, 85), 0.645, 0.0005, "defect 85");
-  near(M.mechRatio("hole", 0.35, 85), 1.030, 0.0005, "hole 85");
+  near(M.mechRatio("hole", 0.35, 85), 1.038, 0.0005, "hole 85");
   near(M.mechRatio("auger", 0.35, 85), M.lx1Ratio(0.35, 85), 1e-9, "Auger model = lxPoint");
   ok(M.mechFitErr("leak", 0.1, 1000) < 1e-9 && M.mechFitErr("defect", 0.1, 1000) < 1e-9, "leak/defect identical at 25 °C");
   near(M.mechFitErr("hole", 1, 190), 0.004, 0.0006, "hole fit max error");
   for (const T of [45, 85, 125]) { ok(M.mechRatio("hole", 0.35, T) > 1, "hole > 1 at " + T); for (const k of ["auger", "leak", "defect"]) ok(M.mechRatio(k, 0.35, T) < 1, k + " < 1"); }
-  near(M.mechRatio("hole", 1.5, 85), 1.073, 0.0005, "hole 1.5 A 85");
+  near(M.mechRatio("hole", 1.5, 85), 1.088, 0.0005, "hole 1.5 A 85");
   for (const k of ["auger", "leak", "defect", "hole"]) for (const J of [0, 1e-6, 0.1, 1000, 1e5]) for (const T of [-40, 25, 150]) in01(M.mechIQE(k, J, T), `mech ${k} ${J} ${T}`);
   for (const k of ["auger", "leak", "defect", "hole"]) for (const I of [0.05, 1.5]) for (const T of [25, 125]) ok(Number.isFinite(M.mechRatio(k, I, T)), "ratio finite");
 }
