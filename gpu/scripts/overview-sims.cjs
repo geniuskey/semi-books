@@ -120,8 +120,8 @@ const fin = (v, m) => ok(Number.isFinite(v) && v >= 0, `${m} finite/non-negative
 /* 7. 패키지 */
 {
   const s = M.pkgStats();
-  ok(s.fits, "HBM inside interposer"); ok(s.interpA === 2500, "interposer 2,500 mm²"); near(s.util, 0.54, 0.01, "util 54 %");
-  near(s.shoreFrac, 0.95, 1e-9, "shoreline 95 %"); near(s.bw, 7.3728e12, 1e-9, "HBM 7.37 TB/s"); near(s.bwStack, 1228.8e9, 1e-9, "stack BW"); ok(s.cap === 144, "144 GB");
+  ok(s.fits, "HBM inside interposer"); ok(s.interpA === 2494, "interposer 58×43"); near(s.util, 0.577, 0.001, "util 58 %");
+  near(s.shoreFrac, 1, 1e-9, "shoreline 100 %"); near(s.bw, 7.3728e12, 1e-9, "HBM 7.37 TB/s"); near(s.bwStack, 1228.8e9, 1e-9, "stack BW"); ok(s.cap === 144, "144 GB");
   const h = M.hbmPlacement(); ok(h.length === 6, "6 stacks");
   for (let i = 0; i < h.length; i++) for (let j = i + 1; j < h.length; j++) ok(Math.abs(h[i].x - h[j].x) >= h[i].w || Math.abs(h[i].z - h[j].z) >= h[i].d, "stacks do not overlap");
   h.forEach((b) => ok(Math.abs(b.z) - b.d / 2 >= M.PKG.die.d / 2, "stack clear of die"));

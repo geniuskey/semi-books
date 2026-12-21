@@ -134,9 +134,9 @@ near(M.gemmModel(8, 8, 8, "fp32").ridge, 8, 1e-9, "ridge FP32");
 
 /* 8. 면적·전력 */
 {
-  const a = M.areaModel(0.2, "bf16"), f8 = M.areaModel(0.2, "fp8");
-  near(a.tflops, 943.7, 0.05, "area 20%"); near(a.densRatio, 9.6, 1e-9, "9.6x"); near(a.dieShare, 0.131, 0.001, "die 13%");
-  near(M.FP32_DENS, 333.3, 0.1, "FP32 333/mm2"); near(M.AR_DENS, 3200, 1e-6, "BF16 3200/mm2");
+  const a = M.areaModel(0.25, "bf16"), f8 = M.areaModel(0.25, "fp8");
+  near(a.tflops, 943.7, 0.05, "area 25%"); near(a.densRatio, 9, 1e-9, "9x"); near(a.dieShare, 0.164, 0.001, "die 16%");
+  near(M.FP32_DENS, 284.4, 0.1, "FP32 284/mm2"); near(M.AR_DENS, 2560, 1e-6, "BF16 2560/mm2");
   near(a.pTensor, 94.4, 0.05, "94 W"); near(a.ePerFlopV, 1.775, 1e-9, "FP32 1.78 pJ/FLOP");
   near(f8.tflops, 1887.4, 0.05, "FP8 area"); near(f8.ePerFlopT, 0.0832, 0.0001, "FP8 pJ"); near(f8.eRatio, 21.3, 0.05, "1/21");
   for (const p of ["bf16", "fp8", "int8"]) for (const fr of [0.05, 0.5]) { const r = M.areaModel(fr, p); [r.tflops, r.densRatio, r.ePerFlopT, r.dieShare, r.pTensor].forEach((v) => fin(v, "area")); }
