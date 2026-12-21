@@ -88,7 +88,7 @@
 - 표: `<div class="table-wrap"><table>…</table></div>`. 숫자 칸은 `class="num"`.
 - 용어: `<span class="term">초점 심도</span><span class="en">(Depth of focus)</span>`.
 - 범례: `<div class="legend"><span><i style="background:var(--bad)"></i>불량</span></div>`, `.pill`, `.ok-t` `.bad-t` `.warn-t`.
-- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 3~4문항, 정답 위치를 섞는다).
+- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 6문항, 정답 위치를 섞는다).
 - 타깃 파일(아래 "이어지는 타깃" 참조):
 ```html
 <div class="casefile">
@@ -177,7 +177,7 @@
 - `TC.spacerFlow({Lg 45, H 50, tox 1.2, w 25, over 0.1, dx 1})` 등각 질화막 → 이방성 에치백 → `{topo, width(바닥 폭), stages: [{name, regions}]}`. 바닥 폭 = 증착 두께(w 10·20·25·35 → 10·20·25·35 nm), 위로 갈수록 좁다(y −45 nm에서 12 nm). 약 40 ms.
 - TN-45: `TC.TN45_RECIPE` 단계 배열 `{id, name, kind, …}`: sub(B 1e16) → well(B 50 keV 3e13) → vt(BF2 10 keV 1e13) → wellAnneal(1000 °C 10 s) → gox(1.2 nm, 800 °C 30 s) → gate(Lg 45, H 50) → offset(오프셋 스페이서 2 nm) → halo(BF2 15 keV 8e13, 30°, rot 2) → ext(As 4 keV 1e15, 이중 피어슨) → spacer(25 nm, 게이트 끝부터) → sd(As 40 keV 3e15) → spike(1050 °C, 150/75 °C/s, TED 3배). 할로·문턱 조절 도즈는 `TC.tn45Device`의 해석식 TN-45와 문턱 전압이 맞도록 정했다.
 - `TC.tn45Process(overrides, grid)` → `{xs, ys, nx, ny, net(활성 Nd−Na), Na, Nd(활성), NaChem, NdChem, fields, xjExt(게이트 끝 +2 nm), xjSD(스페이서 끝 +35 nm), Leff(y = 1 nm 표면 접합 간격), Nch(채널 중앙 표면 p), steps: [{id, name, kind, Na, Nd, net(화학), regions}], regions, recipe, cut(x), cutY(y), dopingFn(x, y), totalFn(x, y)(Na+Nd), ms}`. overrides: `{단계 id: {…}, Lg, spacer, offset}`(예: `{halo: {dose: 4e13}, spike: {peak: 1000, ted: null}, Lg: 30}`). 기본 격자 x −120~120 nm 121점 × y 0~150 nm 67점(표면 0.5 nm), node에서 약 230~350 ms, 브라우저 첫 실행은 0.5~0.9 s까지 걸린다(슬라이더에 직접 묶지 말고 스파이크를 빼거나 단계별로 나눠 돌린다). 2D 소자로 넘길 때: `TC.tn45Device({doping: R.dopingFn, total: R.totalFn})`.
-  - 기본 결과: 확장부 xj 18.9 nm(주입 직후 13.6), 깊은 S/D xj 76 nm, Leff 24.7 nm, 채널 중앙 p 표면 5.6e18·정점 6.3e18(깊이 12 nm), 웰 70 nm에서 4.6e17·140 nm에서 2e18(레트로그레이드), S/D 면저항 약 54 Ω/□, 스페이서 밑 확장부 약 119 Ω/□.
+  - 기본 결과: 확장부 xj 18.9 nm(주입 직후 12.6), 깊은 S/D xj 76 nm, Leff 24.7 nm, 채널 중앙 p 표면 5.6e18·정점 6.3e18(깊이 12 nm), 웰 70 nm에서 4.6e17·140 nm에서 2e18(레트로그레이드), S/D 면저항 약 54 Ω/□, 스페이서 밑 확장부 약 119 Ω/□.
   - 2D 소자(device2d, 기본 격자): Vt,lin 0.34 V, Vt,sat 0.255 V, SS 80 mV/dec, DIBL 90 mV/V, Ion 0.70 mA/µm, Ioff 2 nA/µm(해석식 TN-45: 0.356, 0.259, 79, 101, 0.715, 1.5 nA).
   - 민감도: TED 끄면 xjExt 16.1·Leff 29.7, 스파이크 1000 °C면 14.9·33.2, 1100 °C면 43·13(확장부가 S/D 꼬리와 이어진다). Lg 30이면 Leff 10 nm, Lg 60이면 40 nm. 할로 없으면 xjExt 45 nm(웰만으로는 확장부가 깊어진다), 스페이서 15 nm면 S/D 측면 꼬리가 게이트 끝까지 와서 xjExt 62 nm. 깊은 S/D As 20 keV면 xjSD 50 nm.
 
