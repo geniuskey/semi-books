@@ -102,7 +102,7 @@
 - 표: `<div class="table-wrap"><table>…</table></div>`. 숫자 칸은 `class="num"`.
 - 용어: `<span class="term">파운드리</span><span class="en">(Foundry)</span>`. 회사: `<span class="co"><i class="kr"></i>SK하이닉스</span>`.
 - 범례: `.legend`, `.pill`, `.ok-t` `.bad-t` `.warn-t`.
-- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 4문항, 정답 위치를 섞는다).
+- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 6문항, 정답 위치를 섞는다).
 - 타깃 파일:
 ```html
 <div class="casefile">
