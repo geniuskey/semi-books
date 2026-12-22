@@ -250,7 +250,7 @@ window.BOOK_GLOSSARY = {
     {"ko": "온도 역전", "en": "Temperature inversion", "abbr": "", "def": "낮은 공급 전압에서 온도가 오를 때 문턱 전압 하락 효과가 이동도 감소를 이겨 회로가 오히려 빨라지는 현상. 저전압 설계는 저온 코너도 검증해야 한다.", "chapters": ["robust"]},
     {"ko": "몬테카를로 시뮬레이션", "en": "Monte Carlo simulation", "abbr": "MC", "def": "통계 모델에서 소자 파라미터를 무작위로 뽑아 회로를 수천 번 시뮬레이션해 지연·수율의 분포를 구하는 방법.", "chapters": ["robust"]},
     {"ko": "NBTI", "en": "Negative Bias Temperature Instability", "abbr": "NBTI", "def": "켜진 pMOS가 고온에서 오래 스트레스를 받아 계면 결함과 갇힌 전하가 생기고 |Vt|가 시간의 거듭제곱으로 커지는 노화 기구. 일부 회복된다.", "chapters": ["robust"]},
-    {"ko": "고온 캐리어 주입", "en": "Hot Carrier Injection", "abbr": "HCI", "def": "스위칭 중 드레인 근처 강한 전기장에서 에너지를 얻은 캐리어가 산화막에 갇혀 Vt를 올리는 노화. 활동도에 비례한다.", "chapters": ["robust"]},
+    {"ko": "고온 캐리어 주입", "en": "Hot Carrier Injection", "abbr": "HCI", "def": "스위칭 중 드레인 근처 강한 전기장에서 에너지를 얻은 캐리어가 산화막에 갇혀 Vt를 올리는 노화. 활동도가 높을수록 심하다.", "chapters": ["robust"]},
     {"ko": "전자 이동", "en": "Electromigration", "abbr": "EM", "def": "높은 전류 밀도의 전자가 금속 원자를 밀어 보이드와 힐록을 만드는 배선 마모. 수명은 블랙 방정식 MTTF = A·J^(−n)·e^(Ea/kT)를 따른다.", "chapters": ["robust"]},
     {"ko": "소프트 에러", "en": "Soft error (Single-Event Upset)", "abbr": "SEU", "def": "알파 입자나 중성자가 만든 전하가 저장 노드를 뒤집어 생기는 일시적 비트 오류. 소자는 망가지지 않는다.", "chapters": ["robust"]},
     {"ko": "임계 전하", "en": "Critical charge", "abbr": "Qcrit", "def": "저장 노드에 모였을 때 비트를 뒤집는 최소 전하. 대략 노드 커패시턴스×공급 전압에 비례하고 복원 전류만큼 더 크다.", "chapters": ["robust"]},
