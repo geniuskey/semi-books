@@ -148,7 +148,7 @@
     { id: "ibiden", name: "Ibiden", ko: "이비덴", rg: "jp", country: "일본", seg: "mat", model: "mat", rev: 2.4, note: "고성능 패키지 기판" },
     { id: "semco", name: "Samsung Electro-Mechanics", ko: "삼성전기", rg: "kr", country: "한국", seg: "mat", model: "mat", rev: 1.6, note: "패키지 기판(FC-BGA). 매출은 기판 부문 근사치" },
     // 패키징·테스트(OSAT)
-    { id: "ase", name: "ASE", ko: "ASE", rg: "tw", country: "대만", seg: "atp", model: "osat", rev: 12, note: "OSAT 1위. 매출은 패키징·테스트 부문 근사치(EMS 제외)" },
+    { id: "ase", name: "ASE", ko: "ASE", rg: "tw", country: "대만", seg: "atp", model: "osat", rev: 10, note: "OSAT 1위. 매출은 패키징·테스트 부문(약 3,260억 대만달러)이며 EMS는 뺐다" },
     { id: "amkor", name: "Amkor", ko: "앰코", rg: "us", country: "미국(본사)·한국 출신", seg: "atp", model: "osat", rev: 6.3, note: "OSAT 2위. 한국·필리핀·베트남 공장" },
     { id: "jcet", name: "JCET", ko: "JCET", rg: "cn", country: "중국", seg: "atp", model: "osat", rev: 5.0, note: "OSAT 3위. 싱가포르 STATS ChipPAC 인수" },
     { id: "tfme", name: "Tongfu (TFME)", ko: "퉁푸", rg: "cn", country: "중국", seg: "atp", model: "osat", rev: 3.3, note: "AMD 물량 비중이 크다" },
@@ -172,22 +172,22 @@
     [2010, 69], [2011, 61], [2012, 57], [2013, 67], [2014, 79], [2015, 77], [2016, 77], [2017, 124], [2018, 158], [2019, 106],
     [2020, 117], [2021, 154], [2022, 130], [2023, 92], [2024, 165], [2025, 223],
   ];
-  // 2024년 제품별 매출(약, 십억 달러, WSTS 분류)
+  // 2024년 제품별 매출(약, 십억 달러, WSTS 분류). 근거: SIA 2025 Factbook 9쪽. 마이크로 = MPU 54.2 + MCU 21.8 + DSP 2.7
   IND.PRODUCTS = [
-    { key: "logic",  name: "로직",       en: "Logic",       v: 215, note: "CPU·GPU·AP·ASIC·FPGA 등" },
+    { key: "logic",  name: "로직",       en: "Logic",       v: 216, note: "CPU·GPU·AP·ASIC·FPGA 등" },
     { key: "memory", name: "메모리",     en: "Memory",      v: 165, note: "DRAM·NAND·HBM" },
-    { key: "analog", name: "아날로그",   en: "Analog",      v: 79,  note: "전원 관리·신호 변환·증폭" },
-    { key: "micro",  name: "마이크로",   en: "Micro",       v: 77,  note: "MCU·MPU·DSP" },
-    { key: "opto",   name: "광소자",     en: "Optoelectronics", v: 43, note: "이미지 센서·LED·레이저" },
-    { key: "disc",   name: "개별 소자",  en: "Discretes",   v: 34,  note: "전력 트랜지스터·다이오드" },
+    { key: "analog", name: "아날로그",   en: "Analog",      v: 80,  note: "전원 관리·신호 변환·증폭" },
+    { key: "micro",  name: "마이크로",   en: "Micro",       v: 79,  note: "MCU·MPU·DSP" },
+    { key: "opto",   name: "광소자",     en: "Optoelectronics", v: 41, note: "이미지 센서·LED·레이저" },
+    { key: "disc",   name: "개별 소자",  en: "Discretes",   v: 31,  note: "전력 트랜지스터·다이오드" },
     { key: "sensor", name: "센서",       en: "Sensors",     v: 19,  note: "MEMS·압력·관성 센서" },
   ];
-  // 응용(최종 시장)별 비중(약, 2024)
+  // 응용(최종 시장)별 비중(약, 2024). 근거: SIA 2025 Factbook 8쪽(WSTS) 34.9·33.0·12.7·9.9·8.4·1.0%
   IND.END_MARKETS = [
-    { key: "dc",    name: "데이터센터·PC", en: "Computing", share: 0.36, units: "서버 약 1,300만 대, PC 약 2.6억 대" },
-    { key: "comm",  name: "통신(스마트폰 포함)", en: "Communication", share: 0.30, units: "스마트폰 약 12억 대" },
-    { key: "auto",  name: "자동차",        en: "Automotive", share: 0.12, units: "차량 약 9천만 대" },
-    { key: "ind",   name: "산업",          en: "Industrial", share: 0.11, units: "공장 자동화·전력망·의료" },
+    { key: "dc",    name: "데이터센터·PC", en: "Computing", share: 0.35, units: "서버 약 1,300만 대, PC 약 2.6억 대" },
+    { key: "comm",  name: "통신(스마트폰 포함)", en: "Communication", share: 0.33, units: "스마트폰 약 12억 대" },
+    { key: "auto",  name: "자동차",        en: "Automotive", share: 0.13, units: "차량 약 9천만 대" },
+    { key: "ind",   name: "산업",          en: "Industrial", share: 0.08, units: "공장 자동화·전력망·의료" },
     { key: "cons",  name: "소비자 가전",   en: "Consumer",   share: 0.10, units: "TV·가전·게임기·웨어러블" },
     { key: "gov",   name: "정부·국방",     en: "Government", share: 0.01, units: "" },
   ];
@@ -407,7 +407,8 @@
     { key: "hbm",     name: "HBM",              seg: "mem",   shares: [["SK hynix", 55], ["Samsung", 30], ["Micron", 15]] },
     { key: "nand",    name: "NAND",             seg: "mem",   shares: [["Samsung", 35], ["SK hynix·Solidigm", 20], ["Kioxia", 15], ["Micron", 13], ["Sandisk", 12], ["기타", 5]] },
     { key: "eda",     name: "EDA",              seg: "ip",    shares: [["Synopsys", 32], ["Cadence", 30], ["Siemens", 13], ["기타", 25]] },
-    { key: "osat",    name: "OSAT",             seg: "atp",   shares: [["ASE", 28], ["Amkor", 15], ["JCET", 12], ["TFME", 8], ["기타", 37]] },
+    // OSAT: 상위 10개사 매출(TrendForce 2024)에서 ASE의 EMS를 뺀 약 331억 달러 기준
+    { key: "osat",    name: "OSAT",             seg: "atp",   shares: [["ASE", 31], ["Amkor", 19], ["JCET", 15], ["TFME", 10], ["기타", 25]] },
   ];
 
   /* ------------------------------------------------------------ 모델: 실리콘 사이클 */
