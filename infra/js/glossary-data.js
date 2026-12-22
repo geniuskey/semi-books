@@ -218,7 +218,7 @@ window.BOOK_GLOSSARY = {
     {"ko":"SCADA","en":"Supervisory Control and Data Acquisition","abbr":"SCADA","def":"여러 현장 제어기의 데이터를 모아 감시하고 원격 조작하는 시스템.","chapters":["operation"]},
     {"ko":"경보 홍수","en":"alarm flood","abbr":"","def":"원인 하나에서 파생된 수백 개 알람이 한꺼번에 쏟아지는 것. 운전원당 10분 1건 이하를 목표로 억제·우선순위를 설계한다.","chapters":["operation"]},
     {"ko":"통계적 공정 관리","en":"Statistical Process Control","abbr":"SPC","def":"관리도로 측정값이 우연한 흔들림을 벗어나는지 감시하는 방법. Shewhart ±3σ는 정상에서 평균 약 370점마다 한 번 거짓 경보가 난다.","chapters":["operation"]},
-    {"ko":"EWMA","en":"Exponentially Weighted Moving Average","abbr":"EWMA","def":"z_t = λ·x_t + (1 − λ)·z_(t−1)로 과거를 지수적으로 잊는 이동 평균 관리도. 1σ 이동을 Shewhart(ARL 약 44)보다 빨리(약 10) 잡는다.","chapters":["operation"]},
+    {"ko":"EWMA","en":"Exponentially Weighted Moving Average","abbr":"EWMA","def":"z_t = λ·x_t + (1 − λ)·z_(t−1)로 과거를 지수적으로 잊는 이동 평균 관리도. 1σ 이동을 Shewhart(ARL 약 44)보다 빨리(약 9) 잡는다.","chapters":["operation"]},
     {"ko":"예방 정비","en":"preventive maintenance","abbr":"PM","def":"정해진 주기마다 점검·교체하는 정비. 고장률이 시간에 따라 오르는(Weibull β > 1) 마모 부품에서만 의미가 있다.","chapters":["operation"]},
     {"ko":"예지 정비","en":"predictive maintenance","abbr":"PdM","def":"진동·온도 등 상태를 측정해 고장이 다가올 때 정비하는 방식. P-F 간격 안에서 추세로 잔여 수명을 외삽한다.","chapters":["operation"]},
     {"ko":"잔여 수명","en":"Remaining Useful Life","abbr":"RUL","def":"현재 상태에서 기능을 잃을 때까지 남은 시간의 추정치. 예비품 조달 기간과 비교해 정비 시점을 정한다.","chapters":["operation"]},
