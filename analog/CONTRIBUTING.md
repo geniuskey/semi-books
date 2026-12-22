@@ -105,7 +105,7 @@
 - 표: `<div class="table-wrap"><table>…</table></div>`. 숫자 칸은 `class="num"`.
 - 용어: `<span class="term">상호 컨덕턴스</span><span class="en">(Transconductance)</span>`.
 - 범례: `.legend`, `.pill`, `.ok-t` `.bad-t` `.warn-t`.
-- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 4~5문항, 정답 위치를 섞는다. 계산 문제를 1~2개 넣는다).
+- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 6문항, 정답 위치를 섞는다. 계산 문제를 1~2개 넣는다).
 - 타깃 파일:
 ```html
 <div class="casefile">
