@@ -614,6 +614,8 @@
     const gT = SB.range("rp-T", (v) => v + " ps (" + SB.fmt(1000 / v, 3) + " GHz)", () => recompute());
     const CYC = 8, TSU = 10;
     let R = null;
+    // 첫 에지는 AND 사슬이 시작 값으로 자리 잡은 뒤에 준다(그 전에 치면 X를 붙잡는다)
+    const firstEdge = (n, tg, T) => Math.max(T / 2, n * tg + TSU);
     function build(kind, n, tcq, tg, T, start) {
       const C = new DG.Circuit();
       C.input("clk", 0);
@@ -633,15 +635,15 @@
         }
       }
       C.reset();
-      C.clock("clk", T, T / 2, T / 2 + CYC * T);
-      const tEnd = (CYC + 1) * T;
-      C.run(tEnd);
+      const t0 = firstEdge(n, tg, T);
+      C.clock("clk", T, t0, t0 + (CYC - 0.5) * T);
+      C.run(t0 + (CYC + 0.5) * T + n * (tcq + 1)); // 마지막 에지의 자리올림이 끝까지 번질 때까지
       return C;
     }
-    function analyze(C, n, T, start) {
-      const mask = (1 << n) - 1, tEnd = (CYC + 1) * T;
+    function analyze(C, kind, n, tcq, tg, T, start) {
+      const mask = (1 << n) - 1, t0 = firstEdge(n, tg, T), tEnd = t0 + (CYC + 0.5) * T;
       const dt = Math.max(0.5, tEnd / 700), N = Math.ceil(tEnd / dt);
-      const edges = []; for (let k = 0; k < CYC; k++) edges.push(T / 2 + k * T);
+      const edges = []; for (let k = 0; k < CYC; k++) edges.push(t0 + k * T);
       const bits = [], val = [], wrong = [];
       for (let i = 0; i < n; i++) bits.push(C.sample("q" + i, 0, dt, N));
       const clk = C.sample("clk", 0, dt, N);
@@ -654,22 +656,21 @@
         const nw = (start + k) & mask, old = (start + k - 1 + mask + 1) & mask;
         wrong.push(ok && v !== nw && !(k > 0 && v === old));
       }
-      // 정착 시간
-      let settle = 0;
-      for (let i = 0; i < n; i++) C.trace("q" + i).forEach(([t]) => {
-        let e = -1; for (let k = 0; k < CYC; k++) if (edges[k] <= t) e = edges[k];
-        if (e >= 0 && t > e) settle = Math.max(settle, t - e);
-      });
+      // 정착 시간: 리플은 자리올림이 끝까지 번지는 경우(시작 값이 이 경우를 지난다), 동기는 t_cq 한 번
+      const settle = kind === "ripple" ? n * tcq + (n - 1) : tcq;
+      let last = 0;
+      for (let i = 0; i < n; i++) last |= (C.v("q" + i) === 1 ? 1 : 0) << i;
+      const miscount = last !== ((start + CYC) & mask);
       const runs = []; let a = -1;
       for (let j = 0; j <= N; j++) { const w = j < N && wrong[j]; if (w && a < 0) a = j; if (!w && a >= 0) { runs.push([a, j]); a = -1; } }
-      return { dt, N, edges, bits, val, wrong, runs, settle, clk };
+      return { dt, N, tEnd, edges, bits, val, wrong, runs, settle, miscount, clk };
     }
     function recompute() {
       const n = gN(), tcq = gTcq(), tg = gTg(), T = gT(), m = mode();
       const start = ((1 << (n - 1)) - 3) & ((1 << n) - 1);
       const kinds = m === "both" ? ["ripple", "sync"] : [m];
       const res = {};
-      kinds.forEach((k) => { res[k] = analyze(build(k, n, tcq, tg, T, start), n, T, start); });
+      kinds.forEach((k) => { res[k] = analyze(build(k, n, tcq, tg, T, start), k, n, tcq, tg, T, start); });
       const tminR = n * tcq + (n - 1) + TSU, tminS = tcq + Math.max(1, n - 1) * tg + TSU;
       R = { n, T, m, res, kinds, tminR, tminS };
       const main = res[kinds[0]];
@@ -677,7 +678,9 @@
       SB.stat("rp-wrong", kinds.map((k) => (kinds.length > 1 ? (k === "ripple" ? "리플 " : "동기 ") : "") + res[k].runs.length + "곳").join(" · "));
       SB.stat("rp-tmin", kinds.map((k) => (kinds.length > 1 ? (k === "ripple" ? "리플 " : "동기 ") : "") + (k === "ripple" ? tminR : tminS) + " ps").join(" · "));
       let msg;
-      if (m === "sync") msg = T < tminS ? '<span class="bad-t">타이밍 위반: 세는 값이 틀림</span>' : '<span class="ok-t">모든 비트가 함께 바뀜</span>';
+      if (m !== "both" && main.miscount) msg = '<span class="bad-t">타이밍 위반: 세는 값이 틀림</span>';
+      else if (m !== "both" && T < (m === "sync" ? tminS : tcq + 1 + TSU)) msg = '<span class="bad-t">setup 위반: 값을 보장하지 못함</span>';
+      else if (m === "sync") msg = '<span class="ok-t">모든 비트가 함께 바뀜</span>';
       else if (m === "ripple") msg = main.runs.length ? '<span class="warn-t">중간값 ' + main.runs.length + "곳 노출</span>" : '<span class="ok-t">이번 구간엔 중간값 없음</span>';
       else msg = "리플 " + res.ripple.runs.length + "곳 / 동기 " + res.sync.runs.length + "곳";
       SB.stat("rp-ok", msg);
@@ -701,11 +704,11 @@
       const marks = main.edges.map((e) => ({ c: e / main.dt, color: P.faint, dash: [2, 3] }));
       const W = DG.wave(ctx, box, { cycles: main.N, signals: sig, nameW: narrow ? 40 : 56, gridStep: 1e9, skew: 0, shade, marks });
       // 시간 축
-      const step = R.T * (CYC + 1) > 1200 ? 200 : R.T * (CYC + 1) > 600 ? 100 : 50;
+      const step = main.tEnd > 1200 ? 200 : main.tEnd > 600 ? 100 : 50;
       ctx.save(); ctx.strokeStyle = P.axis; ctx.fillStyle = P.dim; ctx.font = SB.font(10.5, true);
       ctx.textAlign = "center"; ctx.textBaseline = "top";
       const yb = box.y + box.h + 4;
-      for (let t = 0; t <= R.T * (CYC + 1); t += step) {
+      for (let t = 0; t <= main.tEnd; t += step) {
         const x = W.X(t / main.dt); if (x > w - 14) break;
         ctx.beginPath(); ctx.moveTo(x, yb); ctx.lineTo(x, yb + 4); ctx.stroke();
         if (!narrow || (t / step) % 2 === 0) ctx.fillText(String(t), x, yb + 6);
@@ -999,7 +1002,7 @@
   /* ================================================================ FSM 정의(놀이터·인코딩·최소화 공용) */
   const PRESETS = {
     det101: { name: '"101" 검출기 (무어)', type: "moore", inputs: ["0", "1"], inVars: ["x"], states: ["S0", "S1", "S2", "S3"], out: ["0", "0", "0", "1"], outBits: [[0], [0], [0], [1]], outVars: ["y"], next: [[0, 1], [2, 1], [0, 3], [2, 1]],
-      desc: "겹침 허용 \"101\" 검출기(무어). S3에 들어간 다음 주기에 출력 1." },
+      desc: "겹침 허용 \"101\" 검출기(무어). 마지막 1을 받은 다음 주기(S3에 있는 동안)에 출력 1." },
     det101m: { name: '"101" 검출기 (밀리)', type: "mealy", inputs: ["0", "1"], inVars: ["x"], states: ["S0", "S1", "S2"], out: [["0", "0"], ["0", "0"], ["0", "1"]], outBits: [[[0], [0]], [[0], [0]], [[0], [1]]], outVars: ["z"], next: [[0, 1], [2, 1], [0, 1]],
       desc: "같은 검출기를 밀리로. 상태 3개, 화살표에 입력/출력. S2에서 1이 오는 그 주기에 출력 1." },
     vend: { name: "자판기 (150원)", type: "moore", inputs: ["없음", "50", "100"], inVars: ["c1", "c0"], states: ["0원", "50원", "100원", "배출", "배출+50"], out: ["-", "-", "-", "음료", "음료+50"], outBits: [[0, 0], [0, 0], [0, 0], [1, 0], [1, 1]], outVars: ["drop", "chg"],

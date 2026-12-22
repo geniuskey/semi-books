@@ -208,7 +208,7 @@
       <div class="sim-view"><canvas id="cv-rep"></canvas></div>
       <div class="sim-controls">
         <label class="ctrl"><span>배선 길이 <output id="rp-len-out"></output></span><input type="range" id="rp-len" min="0.2" max="5" step="0.1" value="2"></label>
-        <label class="ctrl"><span>배선 구간 수 \(k\) <output id="rp-k-out"></output></span><input type="range" id="rp-k" min="1" max="80" step="1" value="10"></label>
+        <label class="ctrl"><span>배선 구간 수 \(k\) <output id="rp-k-out"></output></span><input type="range" id="rp-k" min="1" max="380" step="1" value="10"></label>
         <label class="ctrl"><span>리피터 크기 \(h\) <output id="rp-h-out"></output></span><input type="range" id="rp-h" min="1" max="100" step="1" value="10"></label>
         <div class="ctrl"><span>금속층</span><div class="seg" id="rp-layer"><button data-value="0">하위 Mx</button><button data-value="1" class="on">중간층</button><button data-value="2">준전역</button></div></div>
         <div class="ctrl"><span>자동 설정</span><div class="ctrl-row"><button class="btn sm primary" id="rp-opt">최적 (지연 최소)</button><button class="btn sm" id="rp-eco">에너지 절약 (지연 +10%)</button></div></div>
@@ -810,8 +810,8 @@
       var series = [];
       series.push({ data: res.V.map(function (r, si) { return [si * res.dt * u, r[0]]; }), color: P.dim, width: 1.2, dash: [4, 3] });
       PROBES.forEach(function (p, pi) {
-        var node = Math.max(1, Math.round(p * N));
-        series.push({ data: res.V.map(function (r, si) { return [si * res.dt * u, r[node]]; }), color: C[pi], width: pi === 3 ? 2.6 : 1.8 });
+        var pos = p * N, n0 = Math.min(N - 1, Math.floor(pos)), fr = pos - n0;
+        series.push({ data: res.V.map(function (r, si) { return [si * res.dt * u, r[n0] + (r[n0 + 1] - r[n0]) * fr]; }), color: C[pi], width: pi === 3 ? 2.6 : 1.8 });
       });
       var vl = [{ x: tc * u, color: P.accent, dash: [2, 2] }];
       if (isFinite(res.t50)) vl.push({ x: res.t50 * u, color: P.accent, label: "t50", dash: [5, 3] });
@@ -862,6 +862,7 @@
 
   /* ================================================ 5b. 리피터 최적화 시뮬레이터 */
   (function () {
+    var KMAX = 380; // 하위층 5 mm의 최적 k(약 300)까지 담는다
     var st = { L: 2000, k: 10, h: 10, ly: 1 };
     var gL = SB.range("rp-len", function (v) { return f1(v) + " mm"; }, function (v) { st.L = v * 1000; upd(); });
     var gK = SB.range("rp-k", function (v) { return v; }, function (v) { st.k = v; upd(); });
@@ -870,13 +871,13 @@
     SB.seg("rp-layer", function (v) { st.ly = +v; upd(); });
     function best() {
       var Y = LAYERS[st.ly], bt = Infinity, bk = 1, bh = 1;
-      for (var k = 1; k <= 80; k++) for (var h = 1; h <= 100; h++) { var t = tRep(st.L, k, h, Y); if (t < bt) { bt = t; bk = k; bh = h; } }
+      for (var k = 1; k <= KMAX; k++) for (var h = 1; h <= 100; h++) { var t = tRep(st.L, k, h, Y); if (t < bt) { bt = t; bk = k; bh = h; } }
       return { t: bt, k: bk, h: bh };
     }
     document.getElementById("rp-opt").addEventListener("click", function () { var b = best(); gK.set(b.k); gH.set(b.h); });
     document.getElementById("rp-eco").addEventListener("click", function () {
       var Y = LAYERS[st.ly], b = best(), be = Infinity, bk = b.k, bh = b.h;
-      for (var k = 1; k <= 80; k++) for (var h = 1; h <= 100; h++) { if (tRep(st.L, k, h, Y) <= 1.1 * b.t) { var e = eRep(st.L, k, h, Y); if (e < be) { be = e; bk = k; bh = h; } } }
+      for (var k = 1; k <= KMAX; k++) for (var h = 1; h <= 100; h++) { if (tRep(st.L, k, h, Y) <= 1.1 * b.t) { var e = eRep(st.L, k, h, Y); if (e < be) { be = e; bk = k; bh = h; } } }
       gK.set(bk); gH.set(bh);
     });
     var cv = SB.canvas("#cv-rep", function (ctx, w, h) {
@@ -896,20 +897,20 @@
       var top = 60;
       var A = narrow ? { x: 54, y: top + 8, w: w - 54 - 14, h: (h - top - 8) / 2 - 50 } : { x: 58, y: top + 8, w: w / 2 - 58 - 20, h: h - top - 8 - 46 };
       var B = narrow ? { x: 54, y: A.y + A.h + 58, w: w - 54 - 14, h: A.h } : { x: w / 2 + 52, y: top + 8, w: w / 2 - 52 - 16, h: A.h };
-      var dc = [], dopt = [], ec = [], ho = hOpt(Y), tmax = 0, emax = 0;
-      for (var k = 1; k <= 80; k++) {
+      var dc = [], dopt = [], ec = [], ho = hOpt(Y), tmax = 0, emax = 0, kopt = kOpt(st.L, Y);
+      var kx = SB.clamp(Math.ceil(Math.max(st.k, kopt * 1.2) / 20) * 20, 80, KMAX);
+      for (var k = 1; k <= kx; k++) {
         var t1 = tRep(st.L, k, st.h, Y), t2 = tRep(st.L, k, ho, Y), e1 = eRep(st.L, k, st.h, Y);
         dc.push([k, t1 * 1e12]); dopt.push([k, t2 * 1e12]); ec.push([k, e1 * 1e15]);
         emax = Math.max(emax, e1 * 1e15);
       }
       tmax = Math.min(Math.max(b.t * 1e12 * 4, tRep(st.L, st.k, st.h, Y) * 1e12 * 1.15), 1e7);
-      var kopt = kOpt(st.L, Y);
       var tc = tRep(st.L, st.k, st.h, Y) * 1e12, ecur = eRep(st.L, st.k, st.h, Y) * 1e15;
-      SB.chart(ctx, A, { x: [1, 80], y: [0, tmax], xLabel: "배선 구간 수 k", series: [{ data: dopt, color: P.faint, width: 1.6, dash: [5, 4] }, { data: dc, color: P.accent, width: 2.4 }],
-        vlines: kopt >= 1 && kopt <= 80 ? [{ x: kopt, color: P.ok, label: "k_opt" }] : [], points: [{ x: st.k, y: Math.min(tmax, tc), color: P.accent, r: 5.5 }] });
+      SB.chart(ctx, A, { x: [1, kx], y: [0, tmax], xLabel: "배선 구간 수 k", series: [{ data: dopt, color: P.faint, width: 1.6, dash: [5, 4] }, { data: dc, color: P.accent, width: 2.4 }],
+        vlines: kopt >= 1 && kopt <= kx ? [{ x: kopt, color: P.ok, label: "k_opt" }] : [], points: [{ x: st.k, y: Math.min(tmax, tc), color: P.accent, r: 5.5 }] });
       T(ctx, "지연 (ps)", A.x + 8, A.y + 8, { size: 11, color: P.dim, weight: 700 });
-      SB.chart(ctx, B, { x: [1, 80], y: [0, emax * 1.1], xLabel: "배선 구간 수 k", series: [{ data: ec, color: P.accent2, width: 2.4 }, { data: [[1, Y.c * st.L * VDD * VDD * 1e15], [80, Y.c * st.L * VDD * VDD * 1e15]], color: P.faint, width: 1.2, dash: [3, 3] }],
-        vlines: kopt >= 1 && kopt <= 80 ? [{ x: kopt, color: P.ok }] : [], points: [{ x: st.k, y: ecur, color: P.accent2, r: 5.5 }] });
+      SB.chart(ctx, B, { x: [1, kx], y: [0, emax * 1.1], xLabel: "배선 구간 수 k", series: [{ data: ec, color: P.accent2, width: 2.4 }, { data: [[1, Y.c * st.L * VDD * VDD * 1e15], [kx, Y.c * st.L * VDD * VDD * 1e15]], color: P.faint, width: 1.2, dash: [3, 3] }],
+        vlines: kopt >= 1 && kopt <= kx ? [{ x: kopt, color: P.ok }] : [], points: [{ x: st.k, y: ecur, color: P.accent2, r: 5.5 }] });
       T(ctx, "에너지 (fJ/주기)", B.x + 8, B.y + 8, { size: 11, color: P.dim, weight: 700 });
       T(ctx, "점선: 배선만", B.x + B.w - 6, B.y + 8, { size: 10.5, color: P.dim, align: "right" });
     }, aopt("#cv-rep", 0.46, 1.35, 600, { minHeight: 320, maxHeight: 560 }));
