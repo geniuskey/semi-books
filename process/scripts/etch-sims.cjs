@@ -139,7 +139,7 @@ let n = 0;
   assert.equal(Math.round(c(1).R), 294); assert.equal(c(1).snr.toFixed(1), "1.0"); has(ld, "속도는 294 nm/min으로 조금 빨라지지만 SNR이 약 1로", "load ②");
   assert.equal(c(1, 2, 0.2).snr.toFixed(1), "4.9"); assert(c(1, 2, 0.2).snr >= 3 && c(1, 2, 0.2).snr < 5); has(ld, "SNR 4.9로 아슬아슬", "load ②");
   assert.equal(Math.round(c(th60).R), 136); assert(c(th60).R < 150); assert.equal(Math.round(k.tc), 48); assert.equal(Math.round(c(th60).tc), 88);
-  has(ld, "속도가 136 nm/min으로 절반 아래가 되어, 막이 걷히는 데 48 s 대신 88 s", "load ③");
+  has(ld, "속도가 250 nm/min에서 136 nm/min으로 절반 가까이 떨어져, 막이 걷히는 데 48 s 대신 88 s", "load ③");
   assert.equal(c(37, 0).R, 300); has(ld, "어느 면적에서나 300 nm/min", "load ④");
   has(html, "열린 면적 10%일 때 SNR 8.3이던 계단이 1%에서는 약 1로", "quiz load");
   n += 14;

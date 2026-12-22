@@ -446,8 +446,18 @@
     const base = rmax;
     const g = this.etchGen({ wet: true, rate: base, time: p.dev || 40, rateFn: (i, mt) => (mt === PR ? rate[i] / base : 0) });
     for (const f of g) yield 0.3 + 0.7 * f;
+    dropLoose(m, PR, W, H);
     this.lastImage = img[Math.floor(img.length / 2)];
   };
+
+  // 아래 막과 이어지지 않고 떠 있는 감광막 조각은 현상액에 씻겨 나간다
+  function dropLoose(m, id, W, H) {
+    const held = new Uint8Array(W * H), st = [];
+    const nb = (i) => { const y = (i / W) | 0, x = i - y * W; return [y > 0 ? i - W : -1, y < H - 1 ? i + W : -1, y * W + (x + 1) % W, y * W + (x + W - 1) % W]; };
+    for (let i = 0; i < m.length; i++) if (m[i] === id && (i >= W * (H - 1) || nb(i).some((j) => j >= 0 && m[j] && m[j] !== id))) { held[i] = 1; st.push(i); }
+    while (st.length) for (const j of nb(st.pop())) if (j >= 0 && m[j] === id && !held[j]) { held[j] = 1; st.push(j); }
+    for (let i = 0; i < m.length; i++) if (m[i] === id && !held[i]) m[i] = 0;
+  }
 
   function blurMasked(a, m, id, W, H, sig) {
     if (sig < 0.3) return;
