@@ -61,7 +61,7 @@
 - 강조 상자: `.callout`, `.callout.tip`, `.callout.warn`, `.callout.deep`(첫 `<strong>`이 제목).
 - 표: `<div class="table-wrap"><table>…</table></div>`.
 - 용어: `<span class="term">전압 대비</span><span class="en">(Voltage contrast)</span>`.
-- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 3~4문항).
+- 퀴즈: `<div class="quiz-q"><p>문제</p><div class="opts"><button class="opt">…</button><button class="opt" data-correct>정답</button></div><div class="quiz-exp">해설</div></div>` (장마다 6문항).
 - 사건 파일(아래 "이어지는 사건" 참조):
 ```html
 <div class="casefile">
