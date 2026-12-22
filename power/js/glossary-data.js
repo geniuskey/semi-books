@@ -461,7 +461,7 @@ window.BOOK_GLOSSARY = {
     {"ko": "최대 전력점 추종", "en": "maximum power point tracking", "abbr": "MPPT", "def": "일사·온도에 따라 바뀌는 태양광 패널의 최대 전력 동작점을 찾아 따라가도록 DC-DC 단의 전압을 조절하는 제어.", "chapters": ["applications#solar"]},
     {"ko": "ESS", "en": "energy storage system", "abbr": "ESS", "def": "배터리와 양방향 전력 변환 장치(PCS)로 전력을 저장했다 내보내는 시스템. 충전과 방전을 모두 거치므로 왕복 효율이 중요하다.", "chapters": ["applications#solar"]},
     {"ko": "왕복 효율", "en": "round-trip efficiency", "abbr": "", "def": "저장 장치에 넣은 에너지 대비 다시 꺼낸 에너지의 비. 변환기 효율이 충전·방전에 두 번 곱해지고 배터리 효율이 더해진다.", "chapters": ["applications#solar"]},
-    {"ko": "80 PLUS", "en": "80 PLUS certification", "abbr": "", "def": "컴퓨터·서버 전원 공급 장치의 효율 인증 제도. 부하율별 최소 효율로 등급을 매기며 가장 높은 Titanium은 50 % 부하에서 약 96 %를 요구한다.", "chapters": ["applications#datacenter"]},
+    {"ko": "80 PLUS", "en": "80 PLUS certification", "abbr": "", "def": "컴퓨터·서버 전원 공급 장치의 효율 인증 제도. 부하율별 최소 효율로 등급을 매기며 Titanium은 50 % 부하에서 약 96 %, 2025년에 더해진 최상위 Ruby는 96.5 %를 요구한다.", "chapters": ["applications#datacenter"]},
     {"ko": "48 V 배전", "en": "48 V power distribution", "abbr": "", "def": "서버 랙 안의 직류 배전 전압을 12 V에서 48 V(약 54 V)로 올린 구조. 같은 전력에서 전류가 1/4, 버스바 손실이 1/16로 준다.", "chapters": ["applications#datacenter"]},
     {"ko": "중간 버스 컨버터", "en": "intermediate bus converter", "abbr": "IBC", "def": "48 V 버스를 12 V 같은 중간 전압으로 내리는 보드 단 DC-DC 컨버터. 고주파 GaN으로 효율과 높이를 함께 줄인다.", "chapters": ["applications#datacenter", "converters"]},
     {"ko": "VRM", "en": "voltage regulator module", "abbr": "VRM", "def": "CPU·GPU 코어 옆에서 12 V(또는 48 V)를 1 V 안팎의 코어 전압으로 내리는 다상 벅 컨버터. 큰 전류와 빠른 부하 과도 응답이 요구된다.", "chapters": ["applications#datacenter"]},
