@@ -112,7 +112,7 @@ window.BOOK_GLOSSARY = {
     {"ko":"결맞는 · 결맞지 않는 결상","en":"Coherent vs incoherent imaging","abbr":"","def":"결맞는 조명은 복소 진폭이 선형(전달 함수 = 동공, 차단 NA/λ), 결맞지 않는 조명은 세기가 선형(OTF = 동공 자기상관, 차단 2NA/λ)이다. 일반 카메라 촬영은 결맞지 않는 결상이다.","chapters":["fourier"]},
     {"ko":"스트렐 비","en":"Strehl ratio","abbr":"S","def":"수차가 있는 PSF 최고값과 회절 한계 PSF 최고값의 비. 마레샬 근사 S ≈ exp(−(2πσ_W/λ)²), σ_W = λ/14이면 약 0.8.","chapters":["fourier"]},
     {"ko":"다색 PSF","en":"Polychromatic PSF","abbr":"","def":"광원 스펙트럼 × 렌즈 투과 × 채널 분광 감도로 가중해 파장별 PSF를 더한 것. 적색 채널 PSF는 청색보다 크다.","chapters":["fourier"]},
-    {"ko":"앙상블 에너지","en":"Encircled / ensquared energy","abbr":"EE","def":"PSF 에너지 중 반지름 r 원(또는 한 변 a 정사각형) 안에 든 비율. 한 픽셀에 들어가는 빛의 비율을 바로 알려 주는 픽셀 관점 지표다.","chapters":["fourier"]},
+    {"ko":"포위 에너지","en":"Encircled / ensquared energy","abbr":"EE","def":"PSF 에너지 중 반지름 r 원(또는 한 변 a 정사각형) 안에 든 비율. 한 픽셀에 들어가는 빛의 비율을 바로 알려 주는 픽셀 관점 지표다.","chapters":["fourier"]},
     {"ko":"광학 전달 함수","en":"Optical transfer function","abbr":"OTF","def":"PSF의 정규화된 푸리에 변환 OTF(ν) = MTF·e^(i·PTF). 결맞지 않는 결상에서 각 공간 주파수의 대비와 위상이 얼마나 전달되는지 나타낸다.","chapters":["mtf"]},
     {"ko":"변조 전달 함수","en":"Modulation transfer function","abbr":"MTF","def":"OTF의 크기. 공간 주파수별 대비 전달률로, 해상도 사양의 표준이다. 시스템 MTF는 렌즈·픽셀·크로스토크 MTF의 곱이다.","chapters":["mtf"]},
     {"ko":"위상 전달 함수","en":"Phase transfer function","abbr":"PTF","def":"OTF의 위상. 비대칭 수차(코마)에서 무늬를 옮기고, 값이 π가 되면 대비가 뒤집힌 가짜 해상(spurious resolution)이 나타난다.","chapters":["mtf"]},
