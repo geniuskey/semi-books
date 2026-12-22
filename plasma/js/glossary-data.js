@@ -249,8 +249,8 @@ window.BOOK_GLOSSARY = {
     {"ko": "플라즈마 부하 임피던스", "en": "plasma load impedance", "abbr": "Z_L", "def": "정합기 출력에서 본 전극·코일·플라즈마의 등가 임피던스 R + jX. PL-300 IC 모듈 코일 1.5 kW에서 약 7.5 + j150 Ω, CP 모듈 60 MHz 1 kW에서 약 0.44 − j15 Ω이다.", "chapters": ["rf#load"]},
     {"ko": "임피던스 정합", "en": "impedance matching", "abbr": "", "def": "부하를 발생기·케이블의 특성 임피던스(50 Ω)로 보이게 바꿔 반사를 없애는 일. 정합기가 가변 커패시터와 인덕터로 수행한다.", "chapters": ["rf#chain", "rf#lmatch"]},
     {"ko": "L형 정합 회로", "en": "L-network", "abbr": "", "def": "발생기 쪽 션트 커패시터(부하 C)와 부하 쪽 직렬 리액턴스(L + 튜닝 C)로 이루어진 정합 회로. Q = √(Z₀/R_L − 1), C_load = Q/(ωZ₀).", "chapters": ["rf#lmatch"]},
-    {"ko": "부하 커패시터", "en": "load capacitor", "abbr": "C_load", "def": "L형 정합기 입력 쪽의 션트 진공 가변 커패시터. IC 모듈 1.5 kW 부하에서 약 850 pF.", "chapters": ["rf#lmatch"]},
-    {"ko": "튜닝 커패시터", "en": "tune capacitor", "abbr": "C_tune", "def": "L형 정합기의 직렬 진공 가변 커패시터. 부하 리액턴스를 상쇄해 직렬 리액턴스 합을 Q·R_L로 맞춘다. IC 모듈 코일에서 약 130 pF.", "chapters": ["rf#lmatch"]},
+    {"ko": "부하 커패시터", "en": "load capacitor", "abbr": "C_load", "def": "L형 정합기 입력 쪽의 션트 진공 가변 커패시터. IC 모듈 1.5 kW 부하(7.5 + j150 Ω)에서 약 560 pF.", "chapters": ["rf#lmatch"]},
+    {"ko": "튜닝 커패시터", "en": "tune capacitor", "abbr": "C_tune", "def": "L형 정합기의 직렬 진공 가변 커패시터. 부하 리액턴스를 상쇄해 직렬 리액턴스 합을 Q·R_L로 맞춘다. IC 모듈 코일에서 약 89 pF(132 Ω 상쇄).", "chapters": ["rf#lmatch"]},
     {"ko": "회로 Q", "en": "network Q", "abbr": "Q", "def": "정합 회로가 임피던스를 바꾸는 비율로 정해지는 품질 계수. 부하 저항이 작을수록 커져 대역폭이 좁고 순환 전류·손실이 커진다.", "chapters": ["rf#lmatch", "rf#efficiency"]},
     {"ko": "자동 정합기", "en": "automatic matching network", "abbr": "", "def": "센서(위상·크기 또는 V-I)로 오차를 재고 모터로 진공 커패시터를 돌려 스스로 정합하는 장치. PL-300에서 약 0.5–1 s 걸린다.", "chapters": ["rf#automatch"]},
     {"ko": "주파수 튜닝", "en": "frequency tuning", "abbr": "", "def": "발생기가 주파수를 ±5 % 안에서 바꿔 반사를 줄이는 전자식 정합. 수 ms로 빠르지만 자유도가 하나라 커패시터 프리셋이 맞아야 한다.", "chapters": ["rf#automatch", "pulsed#matching"]},
@@ -333,7 +333,7 @@ window.BOOK_GLOSSARY = {
     {"ko": "이온 포화 전류", "en": "ion saturation current", "abbr": "I_is", "def": "탐침이 부유 전위보다 충분히 음일 때 모이는 이온 전류. 평판이면 0.61 e n u_B A_p로, PL-300 기준 플라즈마에서 약 0.30 mA다.", "chapters": ["diagnostics#probe", "diagnostics#theory"]},
     {"ko": "전자 포화 전류", "en": "electron saturation current", "abbr": "I_es", "def": "탐침 전압이 플라즈마 전위보다 높을 때의 전자 전류. 평판이면 ¼ e n v̄ₑ A_p(기준 플라즈마에서 약 54 mA)이고, 가는 원통은 시스가 커지며 계속 는다.", "chapters": ["diagnostics#probe"]},
     {"ko": "전자 지연 영역", "en": "electron retardation region", "abbr": "", "def": "V_f와 V_p 사이 구간. 시스가 전자를 되튕겨 에너지가 큰 전자만 들어오므로 맥스웰 분포면 전자 전류가 지수 함수가 되고 반로그 기울기가 1/Tₑ다.", "chapters": ["diagnostics#probe"]},
-    {"ko": "ABR 이론", "en": "Allen–Boyd–Reynolds theory", "abbr": "ABR", "def": "이온이 지름 방향으로만 떨어진다고 보고 포아송 방정식을 수치로 풀어 탐침 이온 전류를 주는 이론. r_p/λ_D가 수 이상일 때 OML과 함께 밀도의 괄호를 준다.", "chapters": ["diagnostics#theory"]},
+    {"ko": "ABR 이론", "en": "Allen–Boyd–Reynolds theory", "abbr": "ABR", "def": "이온이 지름 방향으로만 떨어진다고 보고 포아송 방정식을 수치로 풀어 탐침 이온 전류를 주는 이론. 궤도 운동을 무시해 밀도를 낮게 읽으므로, 높게 읽는 BRL 이론과 함께 밀도의 괄호를 준다.", "chapters": ["diagnostics#theory"]},
     {"ko": "시스 팽창", "en": "sheath expansion", "abbr": "", "def": "탐침 전압을 더 음으로 걸수록 시스 두께가 커져 수집 면적이 넓어지는 현상. 이온 전류가 포화하지 않아 평판 보옴 식이 밀도를 과대평가하게 만든다.", "chapters": ["diagnostics#theory"]},
     {"ko": "드루이베스테인법", "en": "Druyvesteyn method", "abbr": "", "def": "탐침 I-V의 2차 미분이 전자 에너지 분포에 비례한다는 관계 f(ε) ∝ √U d²I/dV²로 EEDF를 얻는 방법. 평활화와 잡음, RF 잔류 진폭의 맞바꿈이 정확도를 정한다.", "chapters": ["diagnostics#druyvesteyn"]},
     {"ko": "RF 보상 탐침", "en": "RF-compensated probe", "abbr": "", "def": "보상 전극과 RF·2차 고조파 공진 초크로 탐침 끝이 플라즈마 전위의 RF 진동을 따라가게 만든 탐침. 시스에 남는 RF 진폭을 Tₑ/2 이하로 줄이는 것이 목표다.", "chapters": ["diagnostics#rfcomp"]},
@@ -396,7 +396,7 @@ window.BOOK_GLOSSARY = {
     {"ko": "포커스 링", "en": "focus ring", "abbr": "", "def": "웨이퍼 둘레를 감싸 가장자리 시스를 평평하게 유지하는 Si·SiC 링. 이온 충격으로 닳으면 가장자리 이온 입사각이 기울어지며, 수명은 약 300–1000 RF h다.", "chapters": ["applications#cost"]},
     {"ko": "런투런 제어", "en": "run-to-run control", "abbr": "R2R", "def": "앞 웨이퍼의 측정값으로 다음 웨이퍼의 레시피(예: 식각 시간)를 고치는 제어. EWMA 추정 r̂ ← λ(y/t) + (1−λ)r̂가 가장 단순한 형태다.", "chapters": ["applications#outlook"]},
     {"ko": "가상 계측", "en": "virtual metrology", "abbr": "VM", "def": "OES·V-I 같은 장비 신호로 계측하지 않은 웨이퍼의 결과(식각 속도·두께)를 예측하는 모델. 예측 오차가 작아야 런투런 제어에 도움이 된다.", "chapters": ["applications#outlook"]},
-    {"ko": "극저온 식각", "en": "cryogenic etching", "abbr": "", "def": "웨이퍼를 약 −60 ~ −100 °C로 식혀 옆벽 보호막이 저온에서만 안정하게 남도록 하는 식각. 3D 낸드 채널 홀처럼 종횡비가 큰 구조를 빠르게 판다.", "chapters": ["applications#outlook"]},
+    {"ko": "극저온 식각", "en": "cryogenic etching", "abbr": "", "def": "웨이퍼를 약 −60 ~ −100 °C로 식혀 HF 같은 식각종이 표면에 물리 흡착하게 하고 옆벽의 자발 반응은 늦추는 식각. 3D 낸드 채널 홀처럼 종횡비가 큰 구조를 빠르게 판다.", "chapters": ["applications#outlook"]},
     {"ko": "대기압 플라즈마", "en": "atmospheric-pressure plasma", "abbr": "APP", "def": "진공 없이 760 Torr에서 유전체 장벽 방전(DBD)이나 플라즈마 제트로 만드는 비평형 플라즈마. 표면 활성화와 세정에 쓰인다.", "chapters": ["applications#outlook"]}
   ]
 };
