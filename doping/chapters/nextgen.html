@@ -10,7 +10,9 @@
 <meta name="description" content="빔이 닿지 않는 곳을 도핑하는 법. FinFET 핀 옆면의 등각 도핑과 그림자, 플라스마 도핑, 인시추 도핑 에피와 확산으로 만드는 익스텐션, 저온·고온 주입과 분자 이온을 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -84,7 +86,7 @@
         <div class="stat"><span class="k">게이트 아래로 들어간 길이 (10¹⁹ 기준)</span><span class="v" id="epi-o-o">—</span></div>
         <div class="stat"><span class="k">열 예산 √(2Dt)</span><span class="v" id="epi-o-l">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 1000 °C, 거리 6 nm. 붕소가 게이트 가장자리에 10¹⁹대로 닿는다. ② 거리를 12 nm로 넓힌다(두꺼운 스페이서). 게이트 가장자리 농도가 크게 떨어져 저항이 커진다. ③ 온도를 1075 °C로 올린다. 가장자리 농도는 오르지만 게이트 아래로 깊이 들어가 채널을 짧게 만든다. ④ 에피 농도를 올리면 같은 열 예산에서도 앞쪽이 가파르게 더 멀리 간다(농도 의존 확산).</div>
+      <div class="sim-note">위 그림은 나노시트 트랜지스터의 소스 쪽 단면이고 가로 눈금은 아래 그래프와 같다. 시트의 붉은색이 어닐 뒤 붕소 농도이며, 굵은 세로선이 10¹⁹ cm⁻³ 자리다. 이 선이 게이트 아래로 얼마나 들어갔는지가 노란 화살표의 겹침 길이다. 해볼 것: ① 1000 °C, 거리 6 nm. 붕소가 게이트 가장자리에 10¹⁹대로 닿는다. ② 거리를 12 nm로 넓힌다(두꺼운 스페이서). 게이트 가장자리 농도가 크게 떨어져 저항이 커진다. ③ 온도를 1075 °C로 올린다. 가장자리 농도는 오르지만 게이트 아래로 깊이 들어가 채널을 짧게 만든다. ④ 에피 농도를 올리면 같은 열 예산에서도 앞쪽이 가파르게 더 멀리 간다(농도 의존 확산).</div>
       <div class="sim-note model">에피 영역(왼쪽 30 nm)의 일정한 붕소가 오른쪽 채널로 옆 방향 1차원 확산한다고 놓았다(11~12장의 확산 모델, 실리콘 확산 계수). 실제로는 SiGe 안에서 붕소가 더 느리게 확산하고, 계면·응력·결정 방향 효과가 있다. 2차원 형상은 넣지 않았다.</div>
     </div>
     <p>GAA 나노시트에서는 이 방식이 더 중요해진다. 소스·드레인 에피는 시트들의 옆면에서 자라 나오고, 시트 사이의 안쪽 스페이서가 게이트와 에피 사이를 가른다. 시트마다 같은 길이로 도펀트가 들어가야 하므로 확산 거리의 균일도가 문제다.</p>
@@ -227,33 +229,74 @@
 
   /* ---------------------------------------------------------- 2. 에피 옆 확산 */
   (function () {
+    const S = SimKit;
     const sT = DB.range("epi-t", (v) => v + " °C", later);
     const sS = DB.range("epi-s", (v) => v.toFixed(1) + " nm", later);
     const sC = DB.range("epi-c", (v) => DP.sci(Math.pow(10, v)) + " cm⁻³", later);
     function later() { draw(); }
     const xs = DP.grid(90, 721); // 0~30: 에피, 30~: 채널 방향
-    const cv = DB.canvas("#epi-cv", (ctx, w, h) => {
-      const P = DB.palette();
-      const C = Math.pow(10, sC()), sp = sS(), T = sT();
+    let sim = null; const memo = {};
+    function solve() {
+      const C = Math.pow(10, sC()), sp = sS(), T = sT(), key = C + "|" + T;
       const c0 = new Float64Array(xs.length); for (let i = 0; i < xs.length; i++) c0[i] = xs[i] <= 30 ? C : 0;
-      const H = DP.history("spike", { peak: T });
-      const r = DP.anneal(c0, H, { xs, dop: "B", background: 1e17 });
-      const edge = 30 + sp;
-      const bx = { x: 62, y: 30, w: w - 62 - 14, h: h - 30 - 46 };
-      const c = DB.chart(ctx, bx, { x: [10, 70], y: [1e17, 1e22], logY: true, xLabel: "옆 방향 위치 (nm)", yLabel: "붕소 (cm⁻³)", yTicks: [1e17, 1e19, 1e21], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))),
-        bands: [{ x0: 10, x1: 30, color: DB.isDark() ? "rgba(255,123,114,0.10)" : "rgba(224,68,62,0.07)" }, { x0: 30, x1: edge, color: DB.isDark() ? "rgba(226,176,90,0.14)" : "rgba(226,176,90,0.16)" }],
-        series: [{ data: Array.from(xs, (x, i) => [x, Math.max(c0[i], 1.01e17)]), color: P.faint, width: 1.4, dash: [4, 4] }, { data: Array.from(xs, (x, i) => [x, Math.max(r.c[i], 1.01e17)]), color: DB.color("p-type"), width: 2.6 }],
-        hlines: [{ y: 1e19, color: P.dim, label: "10¹⁹" }], vlines: [{ x: edge, color: P.accent, label: "게이트 가장자리" }] });
-      txt(ctx, "SiGe:B 에피", c.X(20), bx.y - 10, DB.color("p-type"), "center", "middle", 12, false, 700);
-      txt(ctx, "스페이서", c.X((30 + edge) / 2), bx.y - 10, P.warn, "center", "middle", 11);
-      txt(ctx, "게이트 아래 채널 →", c.X(Math.min(68, edge + 14)), bx.y - 10, P.dim, "center", "middle", 11);
-      const at = (x) => { for (let i = 1; i < xs.length; i++) if (xs[i] >= x) return r.c[i]; return 0; };
+      const r = memo.key === key ? memo.r : DP.anneal(c0, DP.history("spike", { peak: T }), { xs, dop: "B", background: 1e17 });
+      memo.key = key; memo.r = r;
+      const edge = 30 + sp, at = (x) => { for (let i = 1; i < xs.length; i++) if (xs[i] >= x) return r.c[i]; return 0; };
       let ov = 0; for (let i = 0; i < xs.length; i++) if (xs[i] >= edge && r.c[i] >= 1e19) ov = xs[i] - edge;
-      DB.stat("epi-o-e", DP.sci(at(edge)) + "<small>cm⁻³</small>");
-      DB.stat("epi-o-o", (at(edge) < 1e19 ? '<span class="bad-t">닿지 못함</span>' : nm(ov) + "<small>nm</small>"));
-      DB.stat("epi-o-l", nm(Math.sqrt(2 * r.Dt) * 1e7) + "<small>nm</small>");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    function draw() { cv.redraw(); }
+      sim = { C, sp, T, c0, r, edge, at: at(edge), ov, L: Math.sqrt(2 * r.Dt) * 1e7 };
+    }
+    // 나노시트 단면: 왼쪽 에피 소스, 안쪽 스페이서, 게이트. 가로 10~70 nm는 아래 그래프와 눈금이 같고 시트 색은 계산한 붕소 농도다.
+    function device(ctx, bx, y0, h, P) {
+      const X = (v) => bx.x + (v - 10) / 60 * bx.w, x0 = X(10), x1 = X(70), xe = X(30), xg = X(sim.edge), dark = DB.isDark(), col = DB.color("p-type"), cap = 26, n = 3, sub = 20, H = h - cap - sub, ph = H / n, sh = ph * 0.46, ox = 3;
+      const heat = (x, y, w, hh) => { for (let i = 0; i < w; i += 2) { const d = 10 + (x + i - bx.x) / bx.w * 60, c = sim.r.c[Math.min(720, Math.round(d / 90 * 720))], a = S.clamp((Math.log10(Math.max(1e10, c)) - 17) / 4.4, 0, 1); if (a > 0.01) { ctx.fillStyle = S.alpha(col, a * 0.88); ctx.fillRect(x + i, y, Math.min(2, w - i) + 0.3, hh); } } };
+      ctx.save(); S.rrect(ctx, x0, y0, x1 - x0, h, 8); ctx.clip();
+      S.stage(ctx, x0, y0, x1 - x0, h);
+      S.block(ctx, x0, y0 + h - sub, x1 - x0, sub, "si", { edge: false });
+      // 게이트 금속이 시트를 감싼다
+      S.block(ctx, xg, y0, x1 - xg + 4, h - sub, "w", { edge: false });
+      S.block(ctx, xe, y0, xg - xe, h - sub, "nitride");
+      // 에피
+      S.block(ctx, x0, y0 + 10, xe - x0, h - sub - 10, "sic", { edge: false }); heat(x0, y0 + 10, xe - x0, h - sub - 10);
+      ctx.strokeStyle = S.mix(col, "#000000", 0.2); ctx.lineWidth = 1.4; ctx.strokeRect(x0 - 2, y0 + 10, xe - x0 + 2, h - sub - 10);
+      for (let k = 0; k < n; k++) {
+        const y = y0 + cap + k * ph + (ph - sh) / 2;
+        S.block(ctx, xg, y - ox, x1 - xg + 4, sh + 2 * ox, "oxide", { edge: false });
+        S.block(ctx, xe - 1, y, x1 - xe + 5, sh, "si", { edge: false }); heat(xe, y, x1 - xe, sh);
+        ctx.strokeStyle = S.mat("si")[2]; ctx.lineWidth = 1; ctx.strokeRect(xe, y, x1 - xe + 4, sh);
+        // 10^19 등농도선: 여기까지가 저항이 낮은 익스텐션
+        const xi = X(30 + S.clamp(sim.i19 - 30, 0, 40)); ctx.strokeStyle = dark ? "#fff" : "#111827"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xi, y); ctx.lineTo(xi, y + sh); ctx.stroke();
+      }
+      // 붕소 원자: 에피와 시트에 농도 비율대로 뿌린다
+      const q = DB.rng(7), m = Math.round(70 + 170 * (sC() - 20)); ctx.fillStyle = dark ? "#ffe3df" : "#7d1712";
+      for (let i = 0; i < m * 3; i++) { const d = 10 + 60 * q(), u = q(), p = q(), c = sim.r.c[Math.round(d / 90 * 720)] / sim.C; if (p > c * 0.75) continue; let y; if (d < 30) y = y0 + 14 + u * (h - sub - 18); else { const k = Math.min(n - 1, Math.floor(u * n)); y = y0 + cap + k * ph + (ph - sh) / 2 + 2 + (u * n - k) * (sh - 4); } ctx.beginPath(); ctx.arc(X(d), y, 1.7, 0, 7); ctx.fill(); }
+      ctx.restore();
+      const o = { size: 11.5, weight: 700, baseline: "middle", align: "center" }, fit = xg - xe > 50;
+      S.text(ctx, "SiGe:B 에피", (x0 + xe) / 2, y0 + 24, Object.assign({ color: "#fff", halo: "rgba(90,14,10,.75)" }, o));
+      S.text(ctx, "게이트", Math.min((xg + x1) / 2 + 20, x1 - 28), y0 + 13, Object.assign({ color: "#f3f6fb" }, o));
+      S.text(ctx, "나노시트 채널", x1 - 10, y0 + cap + ph / 2, Object.assign({ color: dark ? "#f3f6fb" : "#1a2233" }, o, { align: "right" }));
+      if (fit) S.text(ctx, "스페이서", (xe + xg) / 2, y0 + 13, Object.assign({ color: dark ? "#e9fff5" : "#123527" }, o)); else S.text(ctx, "스페이서", (xe + xg) / 2, y0 - 8, Object.assign({ color: P.ok }, o));
+      if (sim.ov > 0) { const yo = y0 + cap + ph; S.arrow(ctx, xg, yo, X(sim.edge + sim.ov), yo, { color: "#ffd34d", width: 2, both: X(sim.edge + sim.ov) - xg > 16, head: 7 }); S.text(ctx, "겹침 " + nm(sim.ov) + " nm", Math.max(xg + 6, X(sim.edge + sim.ov) + 7), yo + 0.5, Object.assign({ color: "#ffd34d" }, o, { align: "left" })); }
+      else S.text(ctx, "게이트 아래에 닿지 못함", xg + 8, y0 + cap + ph, Object.assign({ color: "#ffb3aa" }, o, { align: "left" }));
+    }
+    const cv = DB.canvas("#epi-cv", (ctx, w, h) => {
+      if (!sim) solve();
+      const P = DB.palette(), bx = { x: 56, w: w - 56 - 18 }, y0 = 24, dh = w < 460 ? 208 : 250;
+      let i19 = 30; for (let i = 0; i < xs.length; i++) if (sim.r.c[i] >= 1e19) i19 = xs[i]; sim.i19 = i19;
+      S.caption(ctx, "소스 쪽 단면", bx.x, 5);
+      device(ctx, bx, y0, dh, P);
+      bx.y = y0 + dh + 10; bx.h = h - bx.y - 46;
+      const X = (v) => bx.x + (v - 10) / 60 * bx.w, C2 = (a) => Array.from(xs, (x, i) => [x, Math.max(a[i], 1.01e17)]);
+      DB.chart(ctx, bx, { x: [10, 70], y: [1e17, 1e22], logY: true, xLabel: "옆 방향 위치 (nm)", yLabel: "붕소 (cm^{−3})", yTicks: [1e17, 1e19, 1e21],
+        bands: [{ x0: 10, x1: 30, color: S.alpha(DB.color("p-type"), 0.09) }, { x0: 30, x1: sim.edge, color: S.alpha(S.mat("nitride")[1], 0.3) }],
+        series: [{ data: C2(sim.c0), color: P.dim, width: 1.6, dash: [4, 4], label: "어닐 전" }, { data: C2(sim.r.c), color: DB.color("p-type"), width: 2.8, label: "어닐 뒤" }], legend: { pos: "tr" },
+        hlines: [{ y: 1e19, color: P.dim, label: "10^{19}" }], points: [{ x: sim.edge, y: Math.max(1.01e17, sim.at), color: P.accent, r: 5.5 }] });
+      ctx.strokeStyle = P.accent; ctx.lineWidth = 1.8; ctx.setLineDash([5, 3]); ctx.beginPath(); ctx.moveTo(X(sim.edge), y0 + dh); ctx.lineTo(X(sim.edge), bx.y + bx.h); ctx.stroke(); ctx.setLineDash([]);
+      S.text(ctx, "게이트 가장자리", X(sim.edge) + 6, bx.y + bx.h - 10, { size: 11.5, weight: 650, color: P.accent, align: "left", baseline: "middle", halo: true });
+      DB.stat("epi-o-e", DP.sci(sim.at) + "<small>cm⁻³</small>");
+      DB.stat("epi-o-o", (sim.at < 1e19 ? '<span class="bad-t">닿지 못함</span>' : nm(sim.ov) + "<small>nm</small>"));
+      DB.stat("epi-o-l", nm(sim.L) + "<small>nm</small>");
+    }, { height: (w) => (w < 460 ? 460 : 500) });
+    function draw() { solve(); cv.redraw(); }
   })();
 })();
 </script>

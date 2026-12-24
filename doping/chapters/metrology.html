@@ -10,7 +10,9 @@
 <meta name="description" content="원자를 세고 캐리어를 센다. 4점 탐침과 면저항이 농도 분포에서 나오는 과정, SIMS 깊이 분해능이 얕은 접합을 어떻게 흐리는지, SRP와 써멀 웨이브가 각각 무엇을 보는지 시뮬레이터로 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -89,7 +91,7 @@
         <div class="stat"><span class="k">SIMS로 읽은 x<sub>j</sub></span><span class="v" id="sims-o-m">—</span></div>
         <div class="stat"><span class="k">꼬리 기울기 (분해능 함수)</span><span class="v" id="sims-o-d">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 1 keV. 측정 곡선이 실제보다 깊은 쪽으로 늘어져 x<sub>j</sub>를 몇 nm 깊게 읽는다. ② 0.25 keV로 낮춘다. 꼬리가 짧아져 실제에 가까워진다. 대신 실제 장비에서는 깎는 속도가 느려 측정 시간이 길어진다. ③ 5 keV로 올린다. 약 14 nm 접합이 35 nm 넘게 보인다. ④ 검출 바닥을 10¹⁷ 위로 올리면 10¹⁸ 근처의 꼬리가 바닥과 잡음에 가까워져, 읽은 x<sub>j</sub>가 조금 더 깊어지고 잡음에 따라 흔들린다.</div>
+      <div class="sim-note">왼쪽 장면은 1차 이온으로 시료를 깎아 내려가며 튀어나온 원자를 질량 분석기로 보내는 SIMS다. 노란 층은 1차 이온이 원자를 뒤섞은 깊이이고, 붕소가 이 층을 따라 아래로 밀려 내려가 깊은 쪽 꼬리가 된다. 깊이 눈금은 그래프와 같은 값을 쓰고, 튀어나오는 붕소의 수는 측정 농도의 로그에 맞췄다. 해볼 것: ① 1 keV. 측정 곡선이 실제보다 깊은 쪽으로 늘어져 x<sub>j</sub>를 몇 nm 깊게 읽는다. ② 0.25 keV로 낮춘다. 노란 층과 꼬리가 짧아져 실제에 가까워진다. 대신 실제 장비에서는 깎는 속도가 느려 측정 시간이 길어진다(재생 속도에는 넣지 않았다). ③ 5 keV로 올린다. 약 14 nm 접합이 35 nm 넘게 보인다. ④ 검출 바닥을 10¹⁷ 위로 올리면 10¹⁸ 근처의 꼬리가 바닥과 잡음에 가까워져, 읽은 x<sub>j</sub>가 조금 더 깊어지고 잡음에 따라 흔들린다.</div>
       <div class="sim-note model">실제 분포(DB-20 플래시)에 깊이 분해능 함수(앞쪽 가우시안 σ + 깊은 쪽 지수 꼬리 λ, 둘 다 1차 이온 에너지에 비례해 커지도록 놓은 교육용 근사)를 겹쳐 그렸다. 표면 과도 구간, 깊이 눈금 오차, 매트릭스 효과는 넣지 않았다. 실제 분해능은 1차 이온 종·입사각·원소에 따라 다르다.</div>
     </div>
   </section>
@@ -217,9 +219,11 @@
 
   /* ---------------------------------------------------------- 2. SIMS */
   (function () {
+    const S = SimKit;
     const sE = DB.range("sims-e", (v) => (v < 1 ? (v * 1000).toFixed(0) + " eV" : v.toFixed(2) + " keV"), draw);
     const sF = DB.range("sims-f", (v) => DP.sci(Math.pow(10, v)) + " cm⁻³", draw);
     $("sims-n").addEventListener("change", draw);
+    const ZM = 45, TC = 7;   // 그리는 깊이(nm), 다 파는 데 걸리는 재생 시간(초)
     function measure(true_, E) {
       const sg = 0.35 + 0.35 * E, lam = 0.25 + 0.75 * E; // nm
       const dx = xs[1] - xs[0], n = xs.length, out = new Float64Array(n);
@@ -229,23 +233,68 @@
       for (let i = 0; i < n; i++) { const c = true_[i]; if (c <= 0) continue; for (const [k, v] of ker) { const j = i + k; if (j >= 0 && j < n) out[j] += (c * v) / ks; } }
       return { out, sg, lam };
     }
+    let sim = null, z = 12, parts = [], due = 0, rnd = DB.rng(4);
+    const seed = DB.rng(12), DOT = [];
+    function solve() {
+      const r = db20("flash"), E = sE(), floor = Math.pow(10, sF()), m = measure(r.c, E), rq = DP.rng(11);
+      const meas = Array.from(m.out, (v) => { let y = v + floor; if ($("sims-n").checked) { const cnt = y / floor * 4; y *= 1 + (rq() - 0.5) * 2 / Math.sqrt(Math.max(1, cnt)); } return y; });
+      sim = { r, E, floor, m, meas, xjT: DP.junction(xs, r.c, 1e18), xjM: DP.junction(xs, Float64Array.from(meas), 1e18) };
+      if (!DOT.length) { let t = 0; r.c.forEach((v) => (t += v)); let s = 0, k = 0; const N = 620; for (let i = 0; i < xs.length && k < N; i++) { s += r.c[i]; while (k < N && s >= t * (k + 0.5) / N) { DOT.push([xs[i], seed()]); k++; } } }
+    }
+    const at = (a, d) => a[Math.max(0, Math.min(xs.length - 1, Math.round(d / (xs[1] - xs[0]))))];
+    // 검출기에 붕소가 들어올 확률은 그 깊이의 측정 농도(로그)에서 정한다
+    const share = (d) => S.clamp((Math.log10(at(sim.meas, d)) - 15) / 7, 0, 1);
+    function step(dt) {
+      z += dt * ZM / TC; if (z > ZM + 4) { z = 0; parts = []; }
+      due += dt * 46; while (due > 1) { due--; if (z < ZM) parts.push({ x: rnd() * 0.76 + 0.12, z, t: 0, a: (rnd() - 0.5) * 1.1, b: rnd() < share(z) * 0.62 }); }
+      parts = parts.filter((p) => (p.t += dt * 0.9) < 1);
+    }
+    function scene(ctx, x0, y0, w, h, P) {
+      const vac = Math.round(h * 0.36), sy = y0 + vac, k = (h - vac) / ZM, dep = Math.min(z, ZM), yb = sy + dep * k, col = DB.color("p-type"), dark = DB.isDark(), xa = x0 + w * 0.16, xb = x0 + w * 0.84, lt = "#c5d1ea";
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      S.block(ctx, x0, sy, w, h - vac, "si", { edge: false });
+      for (let i = 0; i < h - vac; i += 2) { const a = S.clamp((Math.log10(Math.max(1, at(sim.r.c, i / k))) - 16) / 5.5, 0, 1); if (a > 0) { ctx.fillStyle = S.alpha(col, a * 0.62); ctx.fillRect(x0, sy + i, w, 2); } }
+      ctx.fillStyle = S.mix(col, dark ? "#ffffff" : "#000000", 0.12); DOT.forEach(([d, u]) => { ctx.beginPath(); ctx.arc(x0 + u * w, sy + d * k, 1.9, 0, 7); ctx.fill(); });
+      // 판 자리와 그 밑에서 뒤섞인 층(분해능 함수의 꼬리 길이)
+      const g = ctx.createLinearGradient(0, y0, 0, y0 + h); g.addColorStop(0, "#0d1424"); g.addColorStop(1, "#070b16");
+      const sl = 7; ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(xa - sl, sy - 2.5); ctx.lineTo(xa, yb); ctx.lineTo(xb, yb); ctx.lineTo(xb + sl, sy - 2.5); ctx.closePath(); ctx.fill();
+      const mixH = (sim.m.sg + sim.m.lam * Math.LN10) * k, mg = ctx.createLinearGradient(0, yb, 0, yb + mixH); mg.addColorStop(0, S.alpha("#ffc83d", 0.85)); mg.addColorStop(1, S.alpha("#ffc83d", 0));
+      ctx.fillStyle = mg; ctx.fillRect(xa, yb, xb - xa, mixH);
+      const q = DB.rng(3); for (let i = 0; i < 26; i++) { const d = -sim.m.lam * Math.log(1 - q() * 0.97), xx = xa + 5 + q() * (xb - xa - 10); if (dep > 0.5 && q() < share(dep)) S.ball(ctx, xx, yb + d * k, 2.4, col); }
+      // 1차 이온 빔: 판 바닥을 훑는다
+      if (z < ZM) { const bx = S.lerp(xa + 8, xb - 8, 0.5 + 0.5 * Math.sin(z * 4.2)); S.beam(ctx, x0 + w * 0.02, y0 + 4, bx, yb, "#7fb2ff", { width: 2.2, alpha: 0.9 }); S.glow(ctx, bx, yb, 20, "#bfe0ff", 0.8); }
+      parts.forEach((p) => { const e = p.t, px = S.lerp(x0 + p.x * w + p.a * 30 * e, x0 + w * 0.88, e * e * 0.8), py = S.lerp(sy + p.z * k, y0 + 22, 1 - (1 - e) * (1 - e)); S.ball(ctx, px, py, p.b ? 3 : 1.9, p.b ? "#ff7a6b" : "#9aa8c4", p.b ? { glow: 0.4 } : {}); });
+      // 질량 분석기 입구
+      S.block(ctx, x0 + w * 0.79, y0 + 4, w * 0.18, 17, "metal", { r: 3 });
+      ctx.restore();
+      const o = { size: 11, weight: 650, baseline: "middle" };
+      S.text(ctx, "질량 분석기", x0 + w * 0.79 - 6, y0 + 13, Object.assign({ color: lt, align: "right" }, o));
+      S.text(ctx, "1차 이온", x0 + 12, y0 + vac - 12, Object.assign({ color: "#a9ccff", align: "left" }, o));
+      const lb = yb + 15 < y0 + h - 12 ? yb + 15 : y0 + h - 14;
+      if (dep < ZM - 9) S.text(ctx, "섞인 층", (xa + xb) / 2, Math.max(sy + 14, lb), Object.assign({ color: dark ? "#fff" : "#1a1f2c", align: "center", halo: dark ? "rgba(10,14,26,.7)" : "rgba(255,255,255,.7)", haloWidth: 3 }, o));
+      S.badge(ctx, dep.toFixed(0) + " nm", x0 + w - 3, yb, { align: "right", bg: "#ffc83d", fg: "#2a1c00", border: "#ffc83d", size: 11, pad: 4 });
+      S.badge(ctx, "x_j " + nm(sim.xjT), x0 + 4, sy + sim.xjT * k, { align: "left", bg: P.bg, fg: P.text, size: 11, pad: 4 });
+    }
     const cv = DB.canvas("#sims-cv", (ctx, w, h) => {
-      const P = DB.palette();
-      const r = db20("flash"), E = sE(), floor = Math.pow(10, sF());
-      const m = measure(r.c, E);
-      const rnd = DP.rng(11);
-      const meas = Array.from(m.out, (v, i) => { let y = v + floor; if ($("sims-n").checked) { const cnt = y / floor * 4; y *= 1 + (rnd() - 0.5) * 2 / Math.sqrt(Math.max(1, cnt)); } return y; });
-      const xjT = DP.junction(xs, r.c, 1e18), xjM = DP.junction(xs, Float64Array.from(meas), 1e18);
-      const bx = { x: 62, y: 16, w: w - 62 - 14, h: h - 16 - 46 };
-      DB.chart(ctx, bx, { x: [0, 45], y: [1e15, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 (cm⁻³)", yTicks: [1e15, 1e17, 1e19, 1e21], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))),
-        series: [{ data: Array.from(xs, (x, i) => [x, r.c[i]]), color: P.dim, width: 1.8, dash: [6, 4] }, { data: Array.from(xs, (x, i) => [x, meas[i]]), color: DB.color("p-type"), width: 2.2 }],
-        hlines: [{ y: 1e18, color: P.faint, label: "10¹⁸" }, { y: floor, color: P.warn, label: "검출 바닥" }], vlines: [{ x: xjT, color: P.dim }, { x: xjM, color: P.accent, label: "SIMS x_j" }] });
-      txt(ctx, "점선: 실제 분포 (모델)", bx.x + bx.w - 4, bx.y + 12, P.dim, "right", "middle", 11);
-      DB.stat("sims-o-t", nm(xjT) + "<small>nm</small>");
-      DB.stat("sims-o-m", nm(xjM) + "<small>nm (" + (xjM - xjT >= 0 ? "+" : "") + (xjM - xjT).toFixed(1) + ")</small>");
-      DB.stat("sims-o-d", (m.lam * Math.log(10)).toFixed(1) + "<small>nm/decade</small>");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    function draw() { cv.redraw(); }
+      if (!sim) solve();
+      const P = DB.palette(), nar = w < 460, sw = nar ? w - 16 : Math.round(w * 0.42), sh = nar ? 250 : h - 16;
+      scene(ctx, 8, 8, sw, sh, P);
+      const bx = nar ? { x: 54, y: sh + 46, w: w - 54 - 16, h: h - sh - 46 - 46 } : { x: sw + 62, y: 48, w: w - sw - 62 - 16, h: h - 48 - 46 }, col = DB.color("p-type"), all = Array.from(xs, (x, i) => [x, sim.meas[i]]), i1 = Math.round(Math.min(z, ZM) / (xs[1] - xs[0]));
+      DB.chart(ctx, bx, { x: [0, ZM], y: [1e15, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 (cm^{−3})", yTicks: [1e16, 1e18, 1e20, 1e22],
+        series: [{ data: Array.from(xs, (x, i) => [x, sim.r.c[i]]), color: P.dim, width: 1.8, dash: [6, 4], label: "실제" }, { data: all, color: S.alpha(col, 0.3), width: 2, legend: false, label: "SIMS" }, { data: all.slice(0, i1 + 1), color: col, width: 2.8, hover: false, label: "SIMS가 읽은 값" }], legend: { pos: "above" },
+        hlines: [{ y: 1e18, color: P.dim, label: "10^{18}" }, { y: sim.floor, color: P.warn, label: "검출 바닥" }], vlines: [{ x: sim.xjT, color: P.dim }, { x: sim.xjM, color: P.accent }],
+        points: z <= ZM ? [{ x: z, y: at(sim.meas, z), color: "#e0a100", r: 5.5 }] : [] });
+      const X = (v) => bx.x + v / ZM * bx.w, gap = X(sim.xjM) - X(sim.xjT);
+      if (gap > 12) S.arrow(ctx, X(sim.xjT), bx.y + 12, X(sim.xjM), bx.y + 12, { color: P.accent, width: 1.8 });
+      const lft = X(sim.xjM) + 96 > bx.x + bx.w; S.text(ctx, "SIMS x_j " + nm(sim.xjM), X(sim.xjM) + (lft ? -5 : 5), bx.y + (lft ? 28 : 12), { size: 11.5, weight: 650, color: P.accent, align: lft ? "right" : "left", baseline: "middle", halo: true });
+      DB.stat("sims-o-t", nm(sim.xjT) + "<small>nm</small>");
+      DB.stat("sims-o-m", nm(sim.xjM) + "<small>nm (" + (sim.xjM - sim.xjT >= 0 ? "+" : "") + (sim.xjM - sim.xjT).toFixed(1) + ")</small>");
+      DB.stat("sims-o-d", (sim.m.lam * Math.log(10)).toFixed(1) + "<small>nm/decade</small>");
+    }, { height: (w) => (w < 460 ? 540 : 440) });
+    function draw() { solve(); parts = []; z = 5; for (let i = 0; i < 40; i++) step(0.025); cv.redraw(); }
+    draw();
+    S.animate(cv, step);
   })();
 })();
 </script>

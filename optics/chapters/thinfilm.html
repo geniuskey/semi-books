@@ -9,7 +9,9 @@
 <title>박막 광학과 TMM: 반사 방지막·브래그 미러·IR 컷 필터 · OpticsBook</title>
 <meta name="description" content="1/4 파장 반사 방지막, 특성 행렬과 어드미턴스 궤적, 다층 전달 행렬법(TMM), 브래그 미러의 저지 대역, 30~40층 IR 컷 필터와 각도 청색 이동, BSI 실리콘 위 반사 방지 스택 최적화, 실리콘 안 깊이별 흡수, 비결맞음 두꺼운 층, 공정 두께 공차, 박막 컬러 필터를 시뮬레이터로 배운다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="SB"></script>
 <script src="../js/optics.js"></script>
 <style>
   .fig-lg svg .t, .fig-lg svg .t-acc { font-size: 16px; }
@@ -594,7 +596,7 @@
         <div class="stat"><span class="k">리플 폭(최대−최소) 단색 → 평균</span><span class="v" id="o-ch-avg">—</span></div>
         <div class="stat"><span class="k">비결맞음 공식 R</span><span class="v" id="o-ch-inc">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① d = 1 µm 근처에서는 리플 주기가 100 nm 안팎이라 대역폭 1 nm 광원으로도 리플이 그대로 보인다(결맞음). ② d를 100 µm, 1 mm로 키우면 리플이 화면을 메운다. 1 mm에서는 대역폭을 0.1 nm만 넣어도(100 µm에서는 약 1 nm) 굵은 곡선(대역 평균)이 비결맞음 직선에 붙는다. ③ 대역폭을 0으로 두면 1 mm 유리도 '레이저처럼' 간섭한다 — 단일 모드 레이저로 센서를 측정할 때 커버 글라스 무늬(Fringe)가 영상에 찍히는 이유다. ④ AR 코팅을 켜면 \(R_1\)이 작아져 리플 진폭 자체가 줄어든다. 가로축 범위는 리플 주기에 맞춰 자동으로 바뀐다.</div>
+      <div class="sim-note">위: 길이가 정해진 파동 열이 유리판에 부딪혀 앞면(파랑)과 뒷면(주황)에서 되돌아온다. 왼쪽에서 두 파가 겹치면 합(흰색)이 간섭하고, 떨어져 있으면 세기만 더해진다. 가로는 광학 거리이며 물결 간격은 보이도록 늘렸다. 가운데 띠는 아래 그래프를 분광기 사진으로 본 것이다. 해볼 것: ① d = 1 µm에서는 리플 주기가 100 nm라 대역폭 1 nm 광원으로도 무늬가 그대로 남는다(결맞음). ② d를 100 µm로 키우면 왕복 경로차 303.7 µm가 결맞음 길이 302.5 µm와 비슷해지고, 리플 폭은 15.61 → 0.43%p로 지워진다. 1 mm에서는 대역폭 0.1 nm만으로도 굵은 곡선이 비결맞음 직선에 붙는다. ③ 대역폭을 0으로 두면 1 mm 유리도 ‘레이저처럼’ 간섭한다. 단일 모드 레이저로 센서를 측정할 때 커버 글라스 무늬(Fringe)가 영상에 찍히는 이유다. ④ d = 32 µm, 1 nm에서 AR 코팅을 켜면 두 반사가 모두 작아져 단색 리플 폭이 15.6 → 5.1%p로 준다. 가로축 범위는 리플 주기에 맞춰 자동으로 바뀐다.</div>
     </div>
   </section>
 
@@ -1317,36 +1319,110 @@
       const R2 = OPT.tmm([{ m: "BK7" }, ...mg.slice().reverse(), { m: "air" }], lc).R;
       const Rinc = R1 + ((1 - R1) * (1 - R1) * R2) / (1 - R1 * R2);
       const cohAvg = coh.reduce((s, q) => s + q[1], 0) / coh.length;
-      data = { coh, avg, Rinc, per, span, lc, fw, opd: 2 * ng * dnm, avgR: nAvg ? sumAvg / nAvg : cohAvg, sampled: per / step };
+      data = { coh, avg, Rinc, per, span, lc, fw, opd: 2 * ng * dnm, avgR: nAvg ? sumAvg / nAvg : cohAvg, sampled: per / step, a, step, R1, R2, dnm, useAR, top: coh.reduce((s, q) => Math.max(s, q[1]), 0) };
+      stats();
       cv.redraw();
     }
     const sched = scheduler(compute);
+    const S = window.SimKit, DRIFT = 0.27;     // 파동 열은 1초에 장면 폭의 27%를 간다
+    let clock = 0, first = true;
+    const fmtL = (nm) => (nm >= 1e6 ? (nm / 1e6).toFixed(2) + " mm" : nm >= 1000 ? (nm / 1000).toFixed(1) + " µm" : nm.toFixed(0) + " nm");
+    const pp = (arr) => { let a = 1, b = 0; arr.forEach((q) => { a = Math.min(a, q[1]); b = Math.max(b, q[1]); }); return b - a; };
+    /** 장면의 치수. 가로는 광학 거리(유리 안은 n배)라 파동 열이 어디서나 같은 길이로 보인다 */
+    function geo(w) {
+      const d = data, x0 = 8, W = w - 16, xa = x0 + W * 0.6, G = W * 0.17, xb = xa + G;
+      const lcp = d.fw > 0 ? (2 * G * (d.lc * d.lc) / d.fw) / d.opd : Infinity, cw = lcp > 3.2 * W;   // 결맞음 길이(px). 화면보다 훨씬 길면 이어진 파동
+      const k = cw ? 0 : 2.668 / Math.max(24, lcp);                                                 // 진폭 포락선 exp(−(kx)²): 스펙트럼이 가우시안(FWHM Δλ)일 때
+      const N = d.opd / d.lc, fr = N - Math.floor(N), n1 = Math.min(Math.floor(N), Math.floor(2 * G / 8)), lam = 2 * G / Math.max(0.5, n1 + fr);   // 물결 수는 줄이되 두 파의 위상차는 실제와 같게
+      const pad = cw ? 0 : Math.min(2.1 / k, 1.6 * W);
+      return { x0, W, xa, xb, G, lcp, cw, k, lam, pad, p0: xa - pad * 0.4, p1: 2 * xb - x0 + pad, start: x0 - pad };
+    }
+    function wave(ctx, y, x1, x2, amp, f, col, lw, fill) {
+      if (x2 - x1 < 2) return;
+      ctx.beginPath();
+      for (let x = x1; x <= x2; x += 0.8) { const v = y - amp * f(x); x === x1 ? ctx.moveTo(x, v) : ctx.lineTo(x, v); }
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke();
+      if (fill) { ctx.lineTo(x2, y); ctx.lineTo(x1, y); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+    }
+    function scene(ctx, w, sh, P, narrow) {
+      const d = data, g = geo(w), span = g.p1 - g.start;
+      if (first) { clock = g.cw ? 0 : g.x0 + 0.62 * g.W - g.start; first = false; }
+      const p = g.start + (((clock % span) + span) % span), ph = 2 * Math.PI * clock / g.lam, q = 2 * Math.PI / g.lam;
+      const top = 8, yI = top + 62, yR = top + (narrow ? 142 : 148), aI = 20, a1 = Math.sqrt(d.R1), a2 = (1 - d.R1) * Math.sqrt(d.R2), mag = Math.max(1, Math.round(26 / (aI * (a1 + a2))));
+      const aR = aI * mag;
+      const B1 = "#6fb6ff", B2 = "#ffb066", WH = "#ffffff";
+      S.stage(ctx, g.x0, top, g.W, sh, "vacuum");
+      // 유리판과 코팅
+      const gl = ctx.createLinearGradient(g.xa, 0, g.xb, 0); gl.addColorStop(0, "rgba(150,205,225,.34)"); gl.addColorStop(0.5, "rgba(150,205,225,.2)"); gl.addColorStop(1, "rgba(150,205,225,.34)");
+      ctx.fillStyle = gl; ctx.fillRect(g.xa, top + 26, g.G, yR + 34 - top - 26); ctx.strokeStyle = "rgba(200,232,245,.75)"; ctx.lineWidth = 1.2; ctx.strokeRect(g.xa, top + 26, g.G, yR + 34 - top - 26);
+      if (d.useAR) { ctx.fillStyle = "#b98cf0"; ctx.fillRect(g.xa - 5, top + 26, 5, yR + 8 - top); ctx.fillRect(g.xb, top + 26, 5, yR + 8 - top); }
+      const env = (u) => (g.cw ? 1 : Math.exp(-Math.pow(g.k * u, 2)));
+      const c0 = g.cw ? null : p;                      // 들어온 파동 열의 중심이 지나온 광학 거리
+      const F = (s) => (g.cw ? Math.sin(q * s - ph) : env(s - c0) * Math.sin(q * (s - c0) + 0.6));   // 경로 길이 s에서의 장
+      const right = g.x0 + g.W - 8, left = g.x0 + 8, sg = d.useAR ? 1 : -1;
+      // 위: 오른쪽으로 가는 빛
+      ctx.strokeStyle = "rgba(255,255,255,.14)"; ctx.lineWidth = 1; [yI, yR].forEach((y) => { ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(y === yI ? right : g.xb, y); ctx.stroke(); });
+      wave(ctx, yI, left, right, aI, F, "#ffe08a", 1.6, "rgba(255,224,138,.1)");
+      // 아래: 되돌아오는 두 빛과 그 합(왼쪽 공기 안)
+      const f1 = (x) => sg * a1 * F(2 * g.xa - x), f2 = (x) => a2 * F(2 * g.xb - x);
+      wave(ctx, yR, left, g.xa, aR, (x) => f1(x) + f2(x), WH, 1, "rgba(255,255,255,.22)");
+      wave(ctx, yR, left, g.xa, aR, f1, B1, 1.7); wave(ctx, yR, left, g.xb, aR, f2, B2, 1.7);
+      const T = (s, x, y, o) => S.text(ctx, s, x, y, Object.assign({ size: 11, weight: 650, color: "#c5d1ea", align: "left", baseline: "middle", halo: "rgba(8,13,26,.85)" }, o));
+      T("들어오는 빛 →", left + 4, top + 15, { color: "#ffe08a" });
+      T("유리 " + (d.dnm >= 1e6 ? (d.dnm / 1e6).toFixed(2) + " mm" : d.dnm >= 1e4 ? (d.dnm / 1000).toFixed(0) + " µm" : (d.dnm / 1000).toFixed(2) + " µm"), (g.xa + g.xb) / 2, top + 15, { align: "center", color: "#e6f4fa", weight: 700 });
+      T("투과 →", right - 2, top + 15, { align: "right", color: "#ffe08a" });
+      T(narrow ? "← 반사 ×" + mag.toFixed(0) : "← 반사(진폭 ×" + mag.toFixed(0) + ")", left + 4, yR - 41);
+      T("앞면 " + (100 * d.R1).toFixed(1) + "%", left + 4 + (narrow ? 66 : 112), yR - 41, { color: B1 }); T("뒷면", left + 4 + (narrow ? 124 : 176), yR - 41, { color: B2 });
+      if (d.useAR) T(narrow ? "AR" : "MgF₂", g.xb + 9, yR + 24, { color: "#d3b5ff" });
+      // 자: 두 반사광의 간격 2nd와 파동 열의 길이 ℓc (같은 축척)
+      const yr = yR + 50, x1 = left + (narrow ? 4 : 96), mxw = g.x0 + g.W - 14 - x1;
+      const ruler = (y, len, col, name, val) => {
+        const L0 = Math.max(3, Math.min(mxw, len)), over = len > mxw;
+        ctx.fillStyle = S.alpha(col, 0.85); S.rrect(ctx, x1, y - 4, L0, 8, 3); ctx.fill();
+        if (over) { ctx.fillStyle = "#0b1222"; [14, 20].forEach((e) => { ctx.beginPath(); ctx.moveTo(x1 + L0 - e, y - 6); ctx.lineTo(x1 + L0 - e + 3, y - 6); ctx.lineTo(x1 + L0 - e - 1, y + 6); ctx.lineTo(x1 + L0 - e - 4, y + 6); ctx.fill(); }); }
+        if (narrow) T(name + " " + val, x1, y - 12, { color: "#eef3ff" });
+        else { T(name, x1 - 6, y, { align: "right", color: "#eef3ff" }); const tw = S.textWidth(ctx, val, { size: 11, weight: 700 }); if (x1 + L0 + 8 + tw < x1 + mxw) T(val, x1 + L0 + 7, y, { color: "#eef3ff", weight: 700 }); else S.badge(ctx, val, x1 + L0 / 2, y, { bg: "rgba(8,13,26,.9)", fg: "#eef3ff", border: false, size: 11 }); }
+      };
+      ruler(yr + (narrow ? 12 : 0), 2 * g.G, B2, "왕복 경로차", fmtL(d.opd)); ruler(yr + (narrow ? 42 : 20), g.lcp, "#ffe08a", "파동 열 길이", d.fw > 0 ? fmtL((d.lc * d.lc) / d.fw) : "∞ (단색)");
+    }
     function draw(ctx, w, h) {
       if (!data) return;
-      const P = SB.palette();
-      const d = data;
-      let ymax = 0; d.coh.forEach((q) => (ymax = Math.max(ymax, q[1])));
-      ymax = Math.max(0.02, Math.ceil(ymax * 50 + 0.5) / 50);
-      const box = { x: 58, y: 14, w: w - 74, h: h - 62 };
-      const series = [{ data: d.coh, color: P.accent, width: d.sampled < 30 && d.coh.length > 400 ? 0.8 : 1.4 }];
-      if (d.avg.length) series.push({ data: d.avg, color: P.warn, width: 3 });
+      const P = SB.palette(), d = data, narrow = w < 460, sh = narrow ? 254 : 238;
+      scene(ctx, w, sh, P, narrow);
+      const ymax = Math.max(0.02, Math.ceil(d.top * 50 + 0.5) / 50), vis = d.avg.length ? pp(d.avg) / pp(d.coh) : 1;
+      const by = sh + (narrow ? 88 : 84), box = { x: 58, y: by, w: w - 76, h: h - by - 46 };
+      // 분광기가 찍은 무늬: 그래프와 같은 파장축
+      const strip = (arr, y, name) => {
+        const c = document.createElement("canvas"), n = arr.length, x = (c.width = n, c.height = 1, c.getContext("2d")), im = x.createImageData(n, 1), col = SB.wl2rgbArr(Math.min(d.lc, 690));
+        arr.forEach((q, i) => { const u = SB.clamp(q[1] / ymax, 0, 1); for (let m = 0; m < 3; m++) im.data[4 * i + m] = (col[m] * 0.85 + 38) * u; im.data[4 * i + 3] = 255; });
+        x.putImageData(im, 0, 0); ctx.drawImage(c, box.x, y, box.w, 15); ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.strokeRect(box.x + 0.5, y + 0.5, box.w - 1, 14);
+        S.text(ctx, name, box.x - 6, y + 8, { size: 11, weight: 650, color: P.dim, align: "right", baseline: "middle" });
+      };
+      S.text(ctx, narrow ? "반사 무늬" : "분광기에 찍힌 반사 무늬 (밝기 = R)", box.x, sh + 14, { size: 11.5, weight: 650, color: P.dim, align: "left", baseline: "top" });
+      S.text(ctx, "무늬가 남은 비율 " + (100 * vis).toFixed(0) + "%", box.x + box.w, sh + 14, { size: 11.5, weight: 700, color: vis > 0.5 ? P.accent : P.warn, align: "right", baseline: "top" });
+      strip(d.coh, sh + 32, "단색"); strip(d.avg.length ? d.avg : d.coh, sh + 50, "평균");
+      const real = (arr) => arr.map((q) => [d.a + Math.round((q[0] - d.a) / d.step) * d.step, q[1]]);   // 값을 계산한 바로 그 파장에 점을 찍는다
+      const series = [{ data: real(d.coh), color: P.accent, width: d.sampled < 30 && d.coh.length > 400 ? 0.8 : 1.4 }];
+      if (d.avg.length) series.push({ data: real(d.avg), color: P.warn, width: 3 });
       SB.chart(ctx, box, {
         x: [d.lc - d.span / 2, d.lc + d.span / 2], y: [0, ymax], xLabel: "파장 λ (nm)", yLabel: "반사율 R", series,
-        hlines: [{ y: d.Rinc, color: P.text, label: "비결맞음 공식" }],
+        hlines: [{ y: d.Rinc, color: P.text, label: "비결맞음 공식" }], xTicks: narrow ? 3 : 6,
+        yFmt: (v) => (100 * v).toFixed(0) + "%",
         xFmt: (v) => (d.span < 4 ? v.toFixed(2) : d.span < 40 ? v.toFixed(1) : v.toFixed(0)),
       });
-      ctx.font = font(12); ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.fillStyle = P.accent; ctx.fillText("결맞음 TMM (단색)", box.x + 6, box.y + 4);
-      if (d.avg.length) { ctx.fillStyle = P.warn; ctx.fillText("광원 대역폭 평균", box.x + 6, box.y + 20); }
-      const fmtL = (nm) => (nm >= 1e6 ? (nm / 1e6).toFixed(2) + " mm" : nm >= 1000 ? (nm / 1000).toFixed(1) + " µm" : nm.toFixed(0) + " nm");
+      const key = (s, col, x) => { ctx.fillStyle = col; ctx.fillRect(x, box.y + 9, 12, 3); return x + 17 + S.text(ctx, s, x + 16, box.y + 11, { size: 11.5, weight: 650, color: col, align: "left", baseline: "middle", halo: true }) + 10; };
+      const nx = key("단색", P.accent, box.x + 7); if (d.avg.length) key("광원 대역폭 평균", P.warn, nx);
+    }
+    function stats() {
+      const d = data;
       SB.stat("o-ch-p", d.per >= 1 ? d.per.toFixed(1) + "<small> nm</small>" : (d.per * 1000).toFixed(0) + "<small> pm</small>");
       SB.stat("o-ch-lc", (d.fw > 0 ? fmtL((d.lc * d.lc) / d.fw) : "∞") + " vs " + fmtL(d.opd));
-      const pp = (arr) => { let a = 1, b = 0; arr.forEach((q) => { a = Math.min(a, q[1]); b = Math.max(b, q[1]); }); return b - a; };
       SB.stat("o-ch-avg", (100 * pp(d.coh)).toFixed(2) + " → " + (d.avg.length ? (100 * pp(d.avg)).toFixed(2) : (100 * pp(d.coh)).toFixed(2)) + "<small>%p</small>");
       SB.stat("o-ch-inc", pct(d.Rinc, 2));
     }
-    cv = SB.canvas($("cv-coh"), draw, { aspect: 0.58, minHeight: 300, maxHeight: 400 });
+    cv = SB.canvas($("cv-coh"), draw, { height: (w) => (w < 460 ? 590 : 536) });
     compute();
+    S.animate(cv, (dt) => { clock += DRIFT * cv.w * dt; });
   })();
 
   /* =================================================== Sim 9: Monte Carlo tolerance */

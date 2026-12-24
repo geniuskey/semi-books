@@ -9,7 +9,9 @@
 <title>OLED 픽셀 회로와 보상: 2T1C·7T1C·번인·LTPO · DisplayBook</title>
 <meta name="description" content="전류 구동 OLED의 2T1C 픽셀, 문턱전압 산포와 무라, 7T1C 내부 보상과 외부 보상, IR 드롭, 번인과 열화 보상, PWM·DC 디밍, LTPO 저주사율을 시뮬레이터로 익힌다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <style>
   svg .lbl { fill: var(--text); font-family: var(--font); font-size: 14px; }
   svg .lbl-dim { fill: var(--text-dim); font-family: var(--font); font-size: 13px; }
@@ -441,7 +443,7 @@
         <div class="stat"><span class="k">추정 오차</span><span class="v" id="se-o-err">—</span></div>
         <div class="stat"><span class="k">2160행 전체 센싱</span><span class="v" id="se-o-tot">—</span></div>
       </div>
-      <div class="sim-note">회색 점선은 공칭 픽셀(Vth=1.0 V, 이동도 1.0), 강조색 곡선은 선택한 픽셀이다. 센싱 시간이 짧으면 이동도가 낮은 픽셀일수록 덜 수렴해 Vth를 크게 잘못 읽는다. 해볼 것: 오차 5 mV 이하가 되는 시간을 찾고, 2160행을 한 줄씩 재는 데 걸리는 시간을 보라. 그래서 Vth 전체 센싱은 TV 전원을 끈 뒤(대기 전력 상태) 수행하고, 사용 중에는 블랭킹 구간에 짧게 이동도만 갱신한다. (산화물 n형, k = 0.7 µA/V², C<sub>line</sub> = 30 pF, 기준 2 V)</div>
+      <div class="sim-note">구동 TFT가 센싱 라인(30 pF)을 채우는 모습이다. 라인 전압이 V<sub>ref</sub> − V<sub>th</sub>에 다가갈수록 채널(파란 층)이 얇아지고 전류가 준다. 샘플 시각이 되면 ADC가 전압을 가장 가까운 눈금으로 읽는다. 그래프의 회색 점선은 공칭 픽셀(Vth=1.0 V, 이동도 1.0), 강조색 곡선은 선택한 픽셀이다. 해볼 것: ① 센싱 시간을 178 µs로 줄이면 라인이 덜 차서 Vth를 0.3 V 넘게 높게 읽는다. 이동도가 낮을수록 더 크게 틀린다. ② 오차가 5 mV 아래로 내려가는 시간을 찾는다. 25 ms쯤이고, 2160행을 한 줄씩 재면 54 s가 걸린다. 그래서 Vth 전체 센싱은 TV 전원을 끈 뒤(대기 전력 상태) 수행하고, 사용 중에는 블랭킹 구간에 짧게 이동도만 갱신한다. (산화물 n형, k = 0.7 µA/V², 기준 2 V. 채널 두께와 전하 간격은 눈으로 보기 위한 크기다)</div>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>비교</th><th>내부 보상 (7T1C 등)</th><th>외부 보상 (3T1C + 센싱)</th></tr></thead>
@@ -1023,34 +1025,90 @@
 
   /* =========================================================== 5. 외부 센싱 */
   (function () {
-    const VREF = 2.0, VTH0 = 1.0, K0 = 0.7e-6, CL = 30e-12;
+    const S = window.SimKit, VREF = 2.0, VTH0 = 1.0, K0 = 0.7e-6, CL = 30e-12;
     const tOf = (v) => 1e-5 * Math.pow(10, (v / 100) * 5);
     const fmtT = (t) => (t < 1e-3 ? (t * 1e6).toFixed(0) + " µs" : t < 1 ? (t * 1e3).toFixed(t < 1e-2 ? 2 : 1) + " ms" : t.toFixed(2) + " s");
-    const ts = DB.range("se-t", (v) => fmtT(tOf(v)), () => cv.redraw());
-    const dv = DB.range("se-dv", (v) => (v >= 0 ? "+" : "") + (v * 1000).toFixed(0) + " mV", () => cv.redraw());
-    const mu = DB.range("se-mu", (v) => "×" + v.toFixed(2), () => cv.redraw());
-    const bits = DB.range("se-b", (v) => v + " bit", () => cv.redraw());
+    const ts = DB.range("se-t", (v) => fmtT(tOf(v)), draw);
+    const dv = DB.range("se-dv", (v) => (v >= 0 ? "+" : "") + (v * 1000).toFixed(0) + " mV", draw);
+    const mu = DB.range("se-mu", (v) => "×" + v.toFixed(2), draw);
+    const bits = DB.range("se-b", (v) => v + " bit", draw);
     const vs = (t, vth, kr) => { const x0 = VREF - vth; return VREF - vth - x0 / (1 + (kr * K0 * x0 * t) / (2 * CL)); };
-    function draw(ctx, w, h) {
-      const P = DB.palette(), vth = VTH0 + dv(), kr = mu(), t = tOf(ts());
+    let st = null, prog = 0.88, hold = 0, flow = [0, 0];   // prog: 충전 시작(1 µs) → 샘플 시각, 로그 시간
+    function calc() {
+      const vth = VTH0 + dv(), kr = mu(), t = tOf(ts()), lsb = 3 / Math.pow(2, bits()), key = [vth, kr, t, lsb].join(); if (st && st.key === key) return;
       const T = []; for (let i = 0; i <= 200; i++) T.push(1e-5 * Math.pow(1e5, i / 200));
-      const lsb = 3 / Math.pow(2, bits());
-      const vm = Math.round(vs(t, vth, kr) / lsb) * lsb, est = VREF - vm;
-      DB.chart(ctx, null, {
-        x: [1e-5, 1], y: [0, 1.6], logX: true, xLabel: "센싱 시간 (s)", yLabel: "센싱 라인 V_S (V)",
-        xFmt: (v) => (v >= 1e-3 ? (v >= 1 ? "1 s" : v * 1000 + " ms") : v * 1e6 + " µs"),
-        series: [{ data: T.map((x) => [x, vs(x, VTH0, 1)]), color: P.faint, dash: [5, 4], width: 1.6 }, { data: T.map((x) => [x, vs(x, vth, kr)]), color: P.accent, width: 2.6 }],
-        hlines: [{ y: VREF - vth, color: P.ok, label: "V_ref − Vth (참값)" }],
-        vlines: [{ x: t, color: P.text, dash: [3, 3], label: "샘플" }],
-        points: [{ x: t, y: vm, color: P.bad, r: 5 }],
-      });
+      const vm = Math.round(vs(t, vth, kr) / lsb) * lsb, est = VREF - vm, err = est - vth;
+      st = { key, vth, kr, t, lsb, vm, est, err, a: T.map((x) => [x, vs(x, VTH0, 1)]), b: T.map((x) => [x, vs(x, vth, kr)]) };
       DB.stat("se-o-true", vth.toFixed(3) + " V");
       DB.stat("se-o-est", est.toFixed(3) + " V");
-      const err = est - vth;
       DB.stat("se-o-err", (err >= 0 ? "+" : "") + (err * 1000).toFixed(1) + " mV");
       DB.stat("se-o-tot", fmtT(2160 * t));
     }
-    const cv = DB.canvas("#cv-sense", draw, { aspect: 0.6, minHeight: 300, maxHeight: 420 });
+    const now = () => 1e-6 * Math.pow(st.t / 1e-6, prog);
+    // 전류 = ½·k·(V_ref − V_th − V_S)²: 라인이 차오를수록 채널이 얇아지고 전류가 준다
+    const cur = (vth, kr, t) => { const x = VREF - vth - vs(t, vth, kr); return 0.5 * kr * K0 * x * x; };
+    function step(dt) {
+      if (prog >= 1) { hold += dt; if (hold > 2.2) { prog = 0; hold = 0; } } else prog = Math.min(1, prog + dt / 5.5);
+      [[VTH0, 1], [st.vth, st.kr]].forEach((p, i) => { flow[i] += dt * (4 + 110 * Math.sqrt(cur(p[0], p[1], now()) / (0.5 * K0))); });
+    }
+    function pixel(ctx, x, y, w, h, i, P, nar) {
+      const vth = i ? st.vth : VTH0, kr = i ? st.kr : 1, t = now(), v = vs(t, vth, kr), od = VREF - vth - v, col = i ? P.accent : P.dim, I = cur(vth, kr, t), E = S.isDark() ? "#7fb2ff" : "#2f6fe0";
+      S.stage(ctx, x, y, w, h);
+      S.caption(ctx, i ? (nar ? "선택 픽셀" : "선택 픽셀 (이동도 ×" + kr.toFixed(2) + ")") : "공칭 픽셀", x + 10, y + 8, { color: col, weight: 750 });
+      S.text(ctx, "I " + (I >= 1e-9 ? (I * 1e9).toFixed(I > 1e-8 ? 0 : 1) + " nA" : (I * 1e12).toFixed(I > 1e-11 ? 0 : 1) + " pA"), x + w - 10, y + 8, { size: 11, color: P.dim, align: "right", baseline: "top" });
+      // 구동 TFT 단면
+      const tw = Math.min(w - 48, 150), tx = x + 14, ty = y + 48, cw = 26, ch = 1.5 + 11 * od;
+      S.block(ctx, tx + cw, ty, tw - 2 * cw, 11, "metal", { r: 2 });
+      S.block(ctx, tx + cw - 4, ty + 11, tw - 2 * cw + 8, 6, "oxide");
+      ctx.fillStyle = S.alpha(P.text, 0.12); ctx.fillRect(tx, ty + 17, tw, 17); ctx.strokeStyle = S.alpha(P.text, 0.3); ctx.lineWidth = 1; ctx.strokeRect(tx, ty + 17, tw, 17);
+      ctx.fillStyle = S.alpha(E, 0.75); ctx.fillRect(tx + cw - 6, ty + 17.5, tw - 2 * cw + 12, ch);   // 채널 두께 ∝ V_GS − V_th
+      S.block(ctx, tx, ty + 7, cw - 6, 10, "cu", { r: 2 }); S.block(ctx, tx + tw - cw + 6, ty + 7, cw - 6, 10, "cu", { r: 2 });
+      S.text(ctx, "게이트 V_{ref} 2 V", tx + tw / 2, ty - 4, { size: 11, weight: 600, color: P.text, align: "center", baseline: "bottom" });
+      S.text(ctx, "V_{GS}−V_{th} " + od.toFixed(3) + " V", tx, ty + 43, { size: 11, weight: 600, color: E, align: "left", baseline: "middle" });
+      // 소스 → 센싱 라인(탱크)
+      const sx = tx + tw - cw / 2 + 3, ky = ty + 60, kh = y + h - 14 - ky, kw = Math.min(nar ? 52 : 74, w * 0.36), kx = sx - kw / 2, Y = (u) => ky + kh - u / 1.6 * kh;
+      ctx.strokeStyle = S.mat("cu")[1]; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(sx, ty + 17); ctx.lineTo(sx, ky - 1); ctx.stroke();
+      ctx.save(); S.rrect(ctx, kx, ky, kw, kh, 6); ctx.fillStyle = S.alpha(P.text, 0.06); ctx.fill(); ctx.clip();
+      const g = ctx.createLinearGradient(0, Y(v), 0, ky + kh); g.addColorStop(0, S.alpha(E, 0.55)); g.addColorStop(1, S.alpha(E, 0.9)); ctx.fillStyle = g; ctx.fillRect(kx, Y(v), kw, ky + kh - Y(v));
+      ctx.restore(); S.rrect(ctx, kx, ky, kw, kh, 6); ctx.strokeStyle = S.alpha(P.text, 0.45); ctx.lineWidth = 1.6; ctx.stroke();
+      // 흐르는 전하: 채널을 지나 라인으로. 간격은 전류에 반비례
+      const path = [[tx + 10, ty + 20], [sx, ty + 20], [sx, Math.max(ty + 26, Y(v) - 2)]], L1 = path[1][0] - path[0][0], L2 = path[2][1] - path[1][1], gap = DB.clamp(11 / Math.sqrt(Math.max(1e-6, I / (0.5 * K0))), 10, 400);
+      for (let s = flow[i] % gap; s < L1 + L2; s += gap) S.ball(ctx, s < L1 ? path[0][0] + s : sx, s < L1 ? ty + 20 : ty + 20 + s - L1, 2.5, "#ffc861");
+      const yt = Y(VREF - vth); ctx.strokeStyle = P.ok; ctx.lineWidth = 1.8; ctx.setLineDash([5, 3]); ctx.beginPath(); ctx.moveTo(kx - 8, yt); ctx.lineTo(kx + kw + 3, yt); ctx.stroke(); ctx.setLineDash([]);
+      const lx = kx - 12; S.text(ctx, "V_{ref}−V_{th}", lx, yt - 1, { size: 11, weight: 600, color: P.ok, align: "right", baseline: "bottom" }); S.text(ctx, (VREF - vth).toFixed(2) + " V", lx, yt + 2, { size: 11, weight: 600, color: P.ok, align: "right", baseline: "top" });
+      S.badge(ctx, v.toFixed(nar ? 2 : 3) + " V", sx, DB.clamp(Y(v) + 14, ky + 12, ky + kh - 12), { size: 11, weight: 700 });
+      if (yt + 34 < ky + kh) S.text(ctx, "센싱 라인", lx, ky + kh - 2, { size: 11, color: P.dim, align: "right", baseline: "bottom" });
+      return { x: kx + kw, y: ky + kh - 20 };
+    }
+    function adc(ctx, x, y, w, h, P, nar) {   // 샘플 순간: 라인 전압이 어느 눈금 칸에 드는가(확대)
+      const done = prog >= 1, v = vs(st.t, st.vth, st.kr), n0 = Math.round(st.vm / st.lsb);
+      S.stage(ctx, x, y, w, h, "vacuum");
+      S.caption(ctx, "ADC " + bits() + "비트", x + 10, y + 8, { color: "#c5d1ea" });
+      const gx = x + (nar ? 12 : 14), gw = nar ? 84 : w - 28, gy = y + 30, gh = nar ? h - 40 : h - 118, c = gh / 5, Y = (u) => gy + gh / 2 - (u - st.vm) / st.lsb * c;
+      for (let k = -2; k <= 2; k++) { const yy = gy + gh / 2 - k * c; if (!k) { ctx.fillStyle = done ? "rgba(95,220,170,.32)" : "rgba(255,255,255,.09)"; ctx.fillRect(gx, yy - c / 2, gw, c); } ctx.strokeStyle = "rgba(200,215,240,.28)"; ctx.lineWidth = 1; ctx.strokeRect(gx, yy - c / 2, gw, c); if (n0 + k >= 0) S.text(ctx, String(n0 + k), gx + 5, yy, { size: 11, mono: true, color: k ? "#8b99b8" : "#fff", align: "left", baseline: "middle" }); }
+      const vy = done ? Y(v) : NaN; if (done) { ctx.strokeStyle = "#ffc861"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(gx + 34, vy); ctx.lineTo(gx + gw, vy); ctx.stroke(); }
+      const L = done ? [["읽은 V_S", st.vm.toFixed(3) + " V", "#ffc861"], ["추정 V_{th}", st.est.toFixed(3) + " V", "#fff"], ["오차", (st.err >= 0 ? "+" : "") + (st.err * 1000).toFixed(1) + " mV", Math.abs(st.err) <= 0.005 ? "#6fe3b0" : "#ff8a96"]] : [["충전 중", fmtT(now()), "#c5d1ea"], ["샘플 시각", fmtT(st.t), "#c5d1ea"]];
+      L.forEach((r, i) => { const yy = nar ? y + 26 + i * 19 : gy + gh + 20 + i * 21, x0 = nar ? gx + gw + 14 : gx; S.text(ctx, r[0], x0, yy, { size: 11.5, color: "#a9b6d2", align: "left", baseline: "middle" }); S.text(ctx, r[1], nar ? x + w - 12 : gx + gw, yy, { size: 11.5, weight: 700, color: r[2], align: "right", baseline: "middle" }); });
+    }
+    const cv = DB.canvas("#cv-sense", (ctx, w, h) => {
+      calc();
+      const P = DB.palette(), nar = w < 460, sh = 252, gap = nar ? 6 : 10, aw = nar ? 0 : Math.min(150, w * 0.26), pw = (w - 16 - gap - (nar ? 0 : aw + gap)) / 2;
+      pixel(ctx, 8, 8, pw, sh, 0, P, nar); pixel(ctx, 8 + pw + gap, 8, pw, sh, 1, P, nar);
+      if (nar) adc(ctx, 8, 8 + sh + 6, w - 16, 104, P, true); else adc(ctx, 8 + 2 * (pw + gap), 8, aw, sh, P, false);
+      const by = 8 + sh + (nar ? 110 : 0) + 18, t = now(), tp = Math.max(1e-5, t);
+      DB.chart(ctx, { x: 48, y: by, w: w - 66, h: h - by - 46 }, {
+        x: [1e-5, 1], y: [0, 1.6], logX: true, yTicks: 4, xLabel: "센싱 시간 (s)", yLabel: "라인 V_S (V)",
+        xFmt: (v) => (v >= 1e-3 ? (v >= 1 ? "1 s" : v * 1000 + " ms") : Math.round(v * 1e6) + " µs"),
+        series: [{ data: st.a, color: P.faint, dash: [5, 4], width: 1.8 }, { data: st.b, color: P.accent, width: 2.6 }],
+        hlines: [{ y: VREF - st.vth, color: P.ok, label: "V_{ref} − V_{th} (참값)", align: "left" }],
+        vlines: [{ x: st.t, color: P.text, dash: [3, 3] }],
+        after: (c, m) => { const X = m.X(st.t), r = X > m.box.x + m.box.w * 0.82; S.text(c, "샘플", X + (r ? -5 : 5), m.box.y + m.box.h - 6, { size: 11.5, weight: 650, color: P.text, align: r ? "right" : "left", baseline: "bottom", halo: true }); },
+        points: [{ x: tp, y: vs(tp, VTH0, 1), color: P.dim, r: 4 }, { x: tp, y: vs(tp, st.vth, st.kr), color: P.accent, r: 5 }].concat(prog >= 1 ? [{ x: st.t, y: st.vm, color: P.bad, r: 5 }] : []),
+      });
+    }, { height: (w) => (w < 460 ? 590 : 500) });
+    function draw() { calc(); if (!cv) return; prog = 1; hold = 0; cv.redraw(); }   // 손잡이를 돌리면 샘플한 결과부터 보인다
+    if (S.still) prog = 1;
+    S.animate(cv, step);
   })();
 
   /* =========================================================== 6. IR 드롭 */

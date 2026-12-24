@@ -10,7 +10,9 @@ Text, illustrations, questions and explanations: CC-BY-4.0 (see ../../LICENSE.md
 <meta name="description" content="FOUP 하루 이동량 추정부터 OHT·스토커·OHB 구성, 레일 교통 혼잡과 차량 수, M/M/c 대기열과 리틀의 법칙, 반송 시간이 사이클 타임·WIP에 주는 영향, 디스패칭 규칙까지 3D 모델과 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="IB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -646,7 +648,7 @@ svg .warn-l { stroke: var(--warn); fill: none; stroke-width: 2; }
 <div class="stat"><span class="k">목표 만족 최소 K</span><span class="v" id="o-bf-kmin">—</span></div>
 <div class="stat"><span class="k">우회로 늘어난 반송</span><span class="v" id="o-bf-x">—</span></div>
 </div>
-<div class="sim-note">그래프는 칸 수 \(K\)에 따른 넘침 확률(로그 축)이고, 점선이 목표다. 해볼 것: ① 기본값(시간당 30개, 20분 체류, \(a = 10\))에서 넘침 1 %를 맞추려면 몇 칸이 필요한가? 평균 점유의 약 1.8배다. ② 유입을 10배(시간당 300개, \(a = 100\))로 키우면 필요한 칸은 평균의 약 1.2배로 줄어든다. 큰 버퍼일수록 칸을 알뜰하게 쓴다(풀링 효과). ③ 체류 시간이 늘면(장비 다운으로 대기 증가) 같은 버퍼가 갑자기 넘친다.</div>
+<div class="sim-note">장면은 OHT가 도착한 FOUP을 빈칸에 내려놓고, 빈칸이 없으면 스토커로 돌리는 모습을 확률대로 흘려 본 것이다. 넘친 FOUP은 붉은색이다. 표본이라 넘침 비율은 이론값 근처에서 흔들린다. 그래프는 칸 수 \(K\)에 따른 넘침 확률(로그 축)이고, 점선이 목표다. 해볼 것: ① 기본값(시간당 30개, 20분 체류, \(a = 10\))에서 넘침 1 %를 맞추려면 몇 칸이 필요한가? 평균 점유의 약 1.8배다. ② 유입을 10배(시간당 300개, \(a = 100\))로 키우면 필요한 칸은 평균의 약 1.2배로 줄어든다. 큰 버퍼일수록 칸을 알뜰하게 쓴다(풀링 효과). ③ 체류 시간이 늘면(장비 다운으로 대기 증가) 같은 버퍼가 갑자기 넘친다. 기본값에서 체류 시간을 30분으로 늘리고 붉은 FOUP이 쌓이는 속도를 본다.</div>
 </div>
 <div class="callout tip"><strong>스토커의 다른 역할: 질소 퍼지</strong><p>오래 기다리는 FOUP는 내부 습도·산소 때문에 자연 산화막이 자라거나 금속 배선이 부식될 수 있다. 그래서 큐 타임에 민감한 FOUP는 선반에서 FOUP 바닥 포트로 질소를 불어 넣는 <span class="term">퍼지 스토커</span>나 퍼지 OHB에 보관한다(<a href="amc.html">4장</a>). 이 경우 선반 하나하나가 질소 배관과 유량 제어기를 가진 작은 가스 사용처가 되어, AMHS가 가스 공급(<a href="gas.html">6장</a>)과 이어진다.</p></div>
 </section>
@@ -1647,36 +1649,107 @@ run();
 (function () {
 var cvEl = document.getElementById("cv-buf");
 if (!cvEl) return;
-function redraw() { cv.redraw(); }
-var gLam = IB.range("bf-lam", function (v) { return v + " FOUP/h"; }, redraw);
-var gT = IB.range("bf-t", function (v) { return v + " 분"; }, redraw);
-var gK = IB.range("bf-k", function (v) { return v + " 칸"; }, redraw);
-var gTg = IB.range("bf-tg", function (v) { return (Math.pow(10, v) * 100).toPrecision(2) + " %"; }, redraw);
-var gEx = IB.range("bf-ex", function (v) { return v.toFixed(1) + " 분"; }, redraw);
-function draw(ctx, w, h) {
-var P = IB.palette();
-var lam = gLam(), a = (lam * gT()) / 60, K = gK(), tg = Math.pow(10, gTg());
-var B = erlangB(K, a), kmin = 0;
+var S = window.SimKit, cv = null, m = null, rnd = S.rng(17), slots = [], fly = [], tNext = 0, nArr = 0, nOver = 0, blink = 0;
+var gLam = IB.range("bf-lam", function (v) { return v + " FOUP/h"; }, upd);
+var gT = IB.range("bf-t", function (v) { return v + " 분"; }, upd);
+var gK = IB.range("bf-k", function (v) { return v + " 칸"; }, upd);
+var gTg = IB.range("bf-tg", function (v) { return (Math.pow(10, v) * 100).toPrecision(2) + " %"; }, upd);
+var gEx = IB.range("bf-ex", function (v) { return v.toFixed(1) + " 분"; }, upd);
+function ex(mean) { return -Math.log(1 - rnd()) * mean; }
+// 도착 하나: 빈칸이 있으면 들어가 지수 분포 시간만큼 머물고, 없으면 스토커로 넘친다. 단위는 분
+function arrive(show) {
+var free = [], i; for (i = 0; i < m.K; i++) if (slots[i] <= 0) free.push(i);
+nArr++;
+var k = free.length ? free[Math.floor(rnd() * free.length)] : -1;
+if (k < 0) nOver++; else slots[k] = ex(m.T);
+if (show && fly.length < 24) fly.push({ k: k, t: Math.min(0, fly.length ? fly[fly.length - 1].t - 0.42 : 0) });   // 앞차와 간격을 둔다
+}
+function pass(dt, show) {   // dt분을 보낸다. 다음 도착까지 끊어서 점유를 줄인다
+while (dt > 0) {
+var d = Math.min(dt, tNext), i; for (i = 0; i < m.K; i++) slots[i] -= d;
+tNext -= d; dt -= d;
+if (tNext <= 1e-9) { arrive(show); tNext = ex(60 / m.lam); }
+}
+}
+function upd() {
+var lam = gLam(), T = gT(), a = (lam * T) / 60, K = gK(), tg = Math.pow(10, gTg()), B = erlangB(K, a), kmin = 0, k;
 while (kmin < 2000 && erlangB(kmin, a) > tg) kmin++;
-var xmax = Math.min(400, Math.max(20, Math.ceil(Math.max(K, kmin, a) * 1.4 + 5)));
-var d = [];
-for (var k = 0; k <= xmax; k++) d.push([k, Math.max(1e-7, erlangB(k, a))]);
-IB.chart(ctx, null, {
-x: [0, xmax], y: [1e-6, 1], logY: true, xLabel: "버퍼 칸 수 K", yLabel: "넘침 확률 B",
-yFmt: function (v) { return v >= 0.01 ? Math.round(v * 100) + "%" : v.toExponential(0).replace("e", "e"); },
-series: [{ data: d, color: P.accent, width: 2.6 }],
-hlines: [{ y: tg, color: P.bad, label: "목표" }],
-vlines: [{ x: a, color: P.faint, label: "평균 점유 a" }],
-points: [{ x: K, y: Math.max(1e-6, B), color: P.bad, r: 5, label: "K = " + K }]
-});
+var xmax = Math.min(400, Math.max(20, Math.ceil(Math.max(K, kmin, a) * 1.4 + 5))), d = [];
+for (k = 0; k <= xmax; k++) d.push([k, Math.max(1e-7, erlangB(k, a))]);
+var fresh = !m || m.lam !== lam || m.T !== T || m.K !== K;
+m = { lam: lam, T: T, a: a, K: K, tg: tg, B: B, kmin: kmin, xmax: xmax, d: d, rate: Math.min(12, 60 / lam * 2.2) };   // rate: 화면 1초에 흐르는 분(도착이 초당 2.2개쯤 되게)
+if (fresh) { rnd = S.rng(17); slots = []; for (k = 0; k < K; k++) slots.push(-1); fly = []; tNext = ex(60 / lam); pass(4 * T, false); nArr = nOver = 0; pass(Math.max(4 * T, 400 / lam * 60), false); }
 IB.stat("o-bf-a", a.toFixed(1) + "<small>칸</small>");
 IB.stat("o-bf-b", B >= 0.001 ? (B * 100).toFixed(2) + "<small>%</small>" : B.toExponential(1));
 IB.stat("o-bf-ov", (lam * B).toFixed(2) + "<small>FOUP/h</small>");
 IB.stat("o-bf-u", ((a * (1 - B)) / K * 100).toFixed(0) + "<small>%</small>");
 IB.stat("o-bf-kmin", kmin + "<small>칸 (" + (a > 0 ? (kmin / a).toFixed(2) : "—") + "×a)</small>");
 IB.stat("o-bf-x", ((lam * B * gEx()) / 60).toFixed(2) + "<small>대 상시 점유</small>");
+cv && cv.redraw();
 }
-var cv = IB.canvas(cvEl, draw, { aspect: 0.56, minHeight: 300, maxHeight: 400 });
+function foup(ctx, x, y, s, col) {   // 앞에서 본 FOUP: 통, 손잡이, 웨이퍼 줄
+var w = s, h = s * 0.86;
+ctx.fillStyle = S.mix(col, "#000000", 0.25); ctx.fillRect(x + w * 0.36, y - h * 0.12, w * 0.28, h * 0.14);
+var g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, S.mix(col, "#ffffff", 0.3)); g.addColorStop(1, col);
+S.rrect(ctx, x, y, w, h, Math.min(3, w * 0.15)); ctx.fillStyle = g; ctx.fill();
+if (s > 11) { ctx.fillStyle = "rgba(255,255,255,.55)"; for (var i = 0; i < 4; i++) ctx.fillRect(x + w * 0.2, y + h * (0.24 + 0.17 * i), w * 0.6, Math.max(0.8, h * 0.055)); }
+}
+function scene(ctx, x, y, w, h, P) {
+var nar = w < 420, sw = nar ? 66 : 104, bw = w - sw - 30, i, dark = IB.isDark();
+S.stage(ctx, x, y, w, h);
+S.caption(ctx, "OHB " + m.K + "칸", x + 12, y + 8);
+var landing = {}; fly.forEach(function (f) { if (f.k >= 0 && f.t < 1) landing[f.k] = 1; });
+var used = 0; for (i = 0; i < m.K; i++) if (slots[i] > 0 && !landing[i]) used++;
+S.text(ctx, "찬 칸 " + used + (nar ? "" : " · 평균 " + (m.a * (1 - m.B)).toFixed(1)), x + 12 + bw, y + 8, { size: 11.5, weight: 700, color: used >= m.K ? P.bad : P.text, align: "right", baseline: "top" });
+// 천장 레일
+var ry = y + 36; ctx.fillStyle = S.mat("metal")[1]; ctx.fillRect(x + 8, ry, w - 16, 5); ctx.fillStyle = S.mat("metal")[2]; ctx.fillRect(x + 8, ry + 5, w - 16, 1.5);
+for (i = 0; i < w - 20; i += 46) { ctx.fillStyle = S.alpha(P.text, 0.25); ctx.fillRect(x + 14 + i, ry - 7, 2, 7); }
+// 선반: 칸이 다 들어가는 가장 큰 배열
+var gx = x + 12, gy = ry + 34, gh = h - (gy - y) - 12, best = { s: 0 }, r, c;
+for (r = 1; r <= 12; r++) { c = Math.ceil(m.K / r); var s0 = Math.min(bw / c, gh / r / 1.12, 46); if (s0 > best.s) best = { s: s0, c: c, r: r }; }
+var st = best.s, sv = st * 1.12, box = st * 0.8, ox = gx + (bw - best.c * st) / 2, oy = gy + (gh - best.r * sv) / 2;
+var at = function (k) { return [ox + (k % best.c) * st + (st - box) / 2, oy + Math.floor(k / best.c) * sv + (sv - box) / 2]; };
+for (i = 0; i < m.K; i++) {
+var q = at(i); ctx.strokeStyle = S.alpha(P.text, 0.3); ctx.lineWidth = 1; ctx.strokeRect(q[0] - 1.5, q[1] - 1.5, box + 3, box + 1);
+ctx.fillStyle = S.alpha(P.text, 0.06); ctx.fillRect(q[0] - 1.5, q[1] - 1.5, box + 3, box + 1);
+if (slots[i] > 0 && !landing[i]) foup(ctx, q[0], q[1] + box * 0.12, box, P.accent);
+}
+// 스토커: 넘친 FOUP이 가는 곳
+var tx = x + w - sw - 8, ty = ry + 28, th = h - (ty - y) - 12, hot = S.clamp(blink, 0, 1);
+S.block(ctx, tx, ty, sw, th, "metal", { r: 5 }); if (hot > 0) { ctx.strokeStyle = S.alpha(P.bad, hot); ctx.lineWidth = 3; S.rrect(ctx, tx, ty, sw, th, 5); ctx.stroke(); }
+S.text(ctx, "스토커", tx + sw / 2, ty + 14, { size: 11.5, weight: 700, color: dark ? "#fff" : "#1a2233", align: "center", baseline: "middle" });
+S.text(ctx, "우회 +" + gEx().toFixed(1) + "분", tx + sw / 2, ty + 30, { size: 11, weight: 600, color: dark ? "#e3e9f4" : "#2c3850", align: "center", baseline: "middle" });
+var nc = nar ? 4 : 6, ns = (sw - 14) / nc, nr = Math.floor((th - 72) / ns), show = Math.min(nc * nr, nOver);
+for (i = 0; i < show; i++) foup(ctx, tx + 7 + (i % nc) * ns + 1, ty + th - 34 - (Math.floor(i / nc) + 1) * ns, ns - 3, P.bad);
+S.text(ctx, "넘침 " + nOver, tx + sw / 2, ty + th - 22, { size: 11.5, weight: 700, color: dark ? "#ffc3c3" : "#8f1d1d", align: "center", baseline: "middle" });
+S.text(ctx, "/ 도착 " + nArr, tx + sw / 2, ty + th - 8, { size: 11, weight: 600, color: dark ? "#e3e9f4" : "#2c3850", align: "center", baseline: "middle" });
+// 레일을 달려와 칸에 내려놓는 OHT
+fly.forEach(function (f) {
+if (f.t < 0) return;
+var to = f.k >= 0 ? at(f.k) : [tx + sw / 2 - box / 2, ty + 4], a = S.clamp(f.t / 0.55, 0, 1), b = S.clamp((f.t - 0.55) / 0.45, 0, 1), px = S.lerp(x + 10, to[0], S.ease(a)), py = S.lerp(ry + 13, to[1] + box * 0.12, S.ease(b)), vb = Math.min(26, Math.max(14, box));
+S.rrect(ctx, px + box / 2 - vb / 2, ry + 4, vb, 8, 2); ctx.fillStyle = f.k < 0 ? P.bad : P.accent2; ctx.fill();
+if (b > 0) { ctx.strokeStyle = S.alpha(P.text, 0.4); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px + box / 2, ry + 12); ctx.lineTo(px + box / 2, py); ctx.stroke(); }
+foup(ctx, px, py, Math.min(box, 30), f.k < 0 ? P.bad : P.accent);
+});
+}
+upd();
+cv = IB.canvas(cvEl, function (ctx, w, h) {
+var P = IB.palette(), nar = w < 460, sh = nar ? 280 : 262;
+scene(ctx, 8, 6, w - 16, sh, P);
+IB.chart(ctx, { x: 60, y: sh + 22, w: w - 78, h: h - sh - 22 - 44 }, {
+x: [0, m.xmax], y: [1e-6, 1], logY: true, xLabel: "버퍼 칸 수 K", yLabel: "넘침 확률 B", yTicks: [1e-6, 1e-4, 1e-2, 1],
+yFmt: function (v) { return v >= 0.01 ? Math.round(v * 100) + "%" : v.toExponential(0); },
+series: [{ data: m.d, color: P.accent, width: 2.6, fill: true }],
+hlines: [{ y: m.tg, color: P.bad, label: "목표" }],
+vlines: [{ x: m.a, color: P.faint }, { x: m.kmin, color: P.ok, label: Math.abs(m.kmin - m.K) > m.xmax * 0.06 ? "최소 " + m.kmin : "" }],
+points: [{ x: m.K, y: Math.max(1e-6, m.B), color: P.bad, r: 5.5, label: "K = " + m.K }],
+after: function (c, q) { S.text(c, "평균 점유 a", q.X(m.a) - 5, q.Y(2.5e-6), { size: 11, weight: 600, color: P.dim, align: q.X(m.a) > 140 ? "right" : "left", baseline: "bottom", halo: true }); }
+});
+}, { height: function (w) { return w < 460 ? 540 : 500; } });
+S.animate(cv, function (dt) {
+pass(dt * m.rate, true); blink = Math.max(0, blink - dt * 1.6);
+fly = fly.filter(function (f) { f.t += dt / 0.9; if (f.k < 0 && f.t >= 1) blink = 1; return f.t < 1; });
+});
 })();
 
 /* ================================================================ 9. S자 주행 프로파일 */

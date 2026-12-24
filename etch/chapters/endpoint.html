@@ -10,7 +10,9 @@
 <meta name="description" content="언제 멈출 것인가. EB-20이 질화막 정지막에 닿는 순간 CO 발광이 꺼지는 모습을 단면과 함께 보고, 열린 면적과 잡음, 레이저 간섭계, 웨이퍼 가운데와 가장자리의 차이, 과식각 예산, 챔버 시즈닝과 APC를 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="EB"></script>
 <script src="../js/etch.js"></script>
 <style>
   .legend i.sq { width: 11px; height: 11px; border-radius: 2px; }
@@ -163,7 +165,7 @@
         <div class="stat"><span class="k">실제와의 차</span><span class="v" id="sn-o-err">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v s" id="sn-o-st">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 열린 면적 10%에서는 종말점이 또렷하다. ② 열린 면적을 2%로 내린다. 변화가 잡음에 묻혀 대부분 아예 못 잡고 가끔 잘못된 곳에서 판정한다(새 잡음을 여러 번 눌러 본다). ③ 그 상태에서 평균 창을 41로 키운다. 판정은 대부분 다시 되지만 2~3초 늦어진다(평균 곡선도 실제보다 뒤처진다). 그 늦음은 그대로 과식각이 된다. 열린 면적이 1%면 창을 61까지 키워도 절반 넘게 놓치거나 엉뚱한 곳에서 판정한다. ④ 문턱을 낮추면 일찍 잡지만 잡음에 속기 쉽다. (모델: 신호 = 배경 1 + 열린 면적 × 로지스틱 감소(폭 6) + 가우시안 잡음 σ = 0.01. 판정: 지나간 값만 쓰는 이동 평균에서 창 하나 앞의 평균을 뺀 변화량이, 앞부분에서 잰 변화량 잡음의 k배 넘게 떨어진 첫 시각. 시간 1 = 0.15초.)</div>
+      <div class="sim-note">식각하는 동안의 챔버를 처음부터 끝까지 되풀이해 돌린다. 드러난 산화막이 깎이며 내는 CO의 빛(하늘색)은 열린 면적만큼만 나오고, 보라색 배경 빛에 섞여 옆 창으로 분광기에 들어간다. 그래프의 두 색 띠는 지금 견주고 있는 두 평균 창이고, 둘의 차가 아래 변화량이다. 이 값이 붉은 문턱 아래로 내려가면 판정한다. 해볼 것: ① 열린 면적 10%에서는 종말점이 또렷하다. ② 열린 면적을 2%로 내린다. 변화가 잡음에 묻혀 대부분 아예 못 잡고 가끔 잘못된 곳에서 판정한다(새 잡음을 여러 번 눌러 본다). ③ 그 상태에서 평균 창을 41로 키운다. 판정은 대부분 다시 되지만 2~3초 늦어진다(평균 곡선도 실제보다 뒤처진다). 그 늦음은 그대로 과식각이 된다. 열린 면적이 1%면 창을 61까지 키워도 절반 넘게 놓치거나 엉뚱한 곳에서 판정한다. ④ 문턱을 낮추면 일찍 잡지만 잡음에 속기 쉽다. (모델: 신호 = 배경 1 + 열린 면적 × 로지스틱 감소(폭 6) + 가우시안 잡음 σ = 0.01. 판정: 지나간 값만 쓰는 이동 평균에서 창 하나 앞의 평균을 뺀 변화량이, 앞부분에서 잰 변화량 잡음의 k배 넘게 떨어진 첫 시각. 시간 1 = 0.15초.)</div>
     </div>
 
     <p>판정이 늦는 만큼 정지막은 더 깎인다. 반대로 너무 일찍 판정하면 덜 열린 곳이 남는다. 그래서 OES로 판정한 뒤에 고정된 비율(예: 주 식각 시간의 20~40%)의 과식각을 붙이는 것이 보통이다. 그 비율을 정하는 것이 뒤의 균일도다.</p>
@@ -502,14 +504,16 @@
 
   /* ---------------------------------------------------------- 2. 열린 면적과 잡음 */
   (function () {
-    const N = 440, TEP = 300;
-    let seed = 3;
-    const A = EB.range("sn-a", (v) => EB.fmt(Math.pow(10, v), 2) + " %", () => cv.redraw());
-    const Wd = EB.range("sn-w", (v) => v + " (" + (v * SEC).toFixed(1) + " s)", () => cv.redraw());
-    const K = EB.range("sn-k", (v) => v.toFixed(1), () => cv.redraw());
-    $("sn-new").addEventListener("click", () => { seed++; cv.redraw(); });
-    const cv = EB.canvas("#sn-cv", (ctx, w, h) => {
-      const P = EB.palette();
+    const N = 440, TEP = 300, S = window.SimKit, rnd = S.rng(37), CO = "#7fe3ff";
+    let seed = 3, cv = null, cur = null, clock = 0.6;
+    const A = EB.range("sn-a", (v) => EB.fmt(Math.pow(10, v), 2) + " %", solve);
+    const Wd = EB.range("sn-w", (v) => v + " (" + (v * SEC).toFixed(1) + " s)", solve);
+    const K = EB.range("sn-k", (v) => v.toFixed(1), solve);
+    $("sn-new").addEventListener("click", () => { seed++; solve(); });
+    // 플라스마의 빛알: 배경 120개에 CO는 열린 면적 a만큼(120a개) 섞인다
+    const BG = Array.from({ length: 120 }, () => ({ x: rnd(), y: rnd(), p: rnd() * 6.3, s: 1 + 2 * rnd() })), SG = Array.from({ length: 64 }, () => ({ x: rnd(), y: rnd(), s: 0.5 + 0.7 * rnd() }));
+    const left = (t, a) => (a * (1 - 0.0006 * t)) / (1 + Math.exp((t - TEP) / 6));
+    function solve() {
       const a = Math.pow(10, A()) / 100, wd = Wd(), k = K();
       const r = EB.rng(seed), sig = 0.01;
       const raw = [];
@@ -526,20 +530,67 @@
       const b0 = 2 * wd, b1 = b0 + 100;
       let mu = 0, s2 = 0; for (let i = b0; i < b1; i++) mu += d[i]; mu /= 100; for (let i = b0; i < b1; i++) s2 += (d[i] - mu) * (d[i] - mu); const sd = Math.sqrt(s2 / 99) || 1e-9;
       let ep = null; for (let i = b1 + 10; i < N; i++) if (d[i] < mu - k * sd) { ep = i; break; }
-      const lo = Math.min(...raw), hi = Math.max(...raw), pad = (hi - lo) * 0.1 + 0.002;
-      const chart = EB.chart(ctx, { x: 58, y: 14, w: w - 76, h: h - 62 }, {
-        x: [0, N], y: [lo - pad, hi + pad], xLabel: "시간 (상대 단위)", yLabel: "CO 세기",
-        yFmt: (v) => v.toFixed(3),
-        series: [{ data: raw.map((y, i) => [i, y]), color: P.faint, width: 1 }, { data: sm.map((y, i) => [i, y]), color: P.accent, width: 2 }],
-        vlines: [{ x: TEP, color: P.dim, label: "실제" }].concat(ep != null ? [{ x: ep, color: P.warn, dash: [], label: "판정" }] : []),
-      });
-      void chart;
+      const lo = Math.min(...raw), hi = Math.max(...raw), pad = (hi - lo) * 0.1 + 0.002, th = mu - k * sd, dl = Math.min(...d, th), dh = Math.max(...d);
+      cur = { a, wd, ep, th, b1, raw: raw.map((y, i) => [i, y]), sm: sm.map((y, i) => [i, y]), d: d.map((y, i) => [i, y]).slice(b0), y: [lo - pad, hi + pad], yd: [dl - (dh - dl) * 0.12, dh + (dh - dl) * 0.12] };
       const snr = a / sig;
       EB.stat("sn-o-snr", snr.toFixed(1));
       EB.stat("sn-o-ep", ep != null ? ep + "<small>(" + (ep * SEC).toFixed(1) + " s)</small>" : "—");
       EB.stat("sn-o-err", ep != null ? (ep - TEP >= 0 ? "+" : "") + (ep - TEP) + "<small>(" + ((ep - TEP) * SEC).toFixed(1) + " s)</small>" : "—");
       EB.stat("sn-o-st", ep == null ? sp("못 잡았다", "bad-t") : Math.abs(ep - TEP) > 30 ? sp("엉뚱한 곳에서 판정", "bad-t") : ep - TEP > 10 ? sp("늦다", "warn-t") : sp("잘 잡았다", "ok-t"));
-    }, { aspect: 0.55, minHeight: 250, maxHeight: 360 });
+      if (cv) cv.redraw();
+    }
+    const now = () => Math.min(N - 1, Math.round(Math.min(1, clock) * (N - 1)));
+    function chamber(ctx, x, y, w, h, t) {
+      const c = cur, tm = clock * 11, pr = x + w - 78, wx = x + 22, ww = pr - x - 42, wy = y + h - 40, px = x + 12, pw = pr - x - 22, py = y + 40, ph = wy - 26 - py;
+      S.stage(ctx, x, y, w, h, "vacuum"); ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip();
+      S.block(ctx, px, y + 25, pw, 9, "al", { r: 2 }); for (let i = 0; i < pw / 12 - 1; i++) { ctx.fillStyle = "#0b1222"; ctx.fillRect(px + 8 + i * 12, y + 30, 3, 4); }
+      S.plasma(ctx, px - 10, py - 4, pw + 20, ph + 16, "#8f6bff", 0.62, tm * 0.4);
+      BG.forEach((q) => { const f = 0.35 + 0.35 * Math.sin(q.p + tm * q.s * 2); ctx.fillStyle = `rgba(190,170,255,${f.toFixed(2)})`; ctx.beginPath(); ctx.arc(px + q.x * pw, py + q.y * ph, 1.7, 0, 7); ctx.fill(); });
+      const n = 120 * left(t, c.a); SG.forEach((q, i) => { const al = EB.clamp(n - i, 0, 1); if (al < 0.03) return; const yy = ((q.y - tm * q.s * 0.35) % 1 + 1) % 1; ctx.globalAlpha = al; S.ball(ctx, px + q.x * pw, py + yy * (ph + 18), 2.7, CO, { glow: 0.55 }); ctx.globalAlpha = 1; });
+      // 웨이퍼: 마스크 사이로 드러난 산화막의 폭 합이 열린 면적이다
+      const no = c.a > 0.2 ? 4 : c.a > 0.04 ? 3 : 2, ow = (ww * c.a) / no, fh = 20, rem = Math.max(0, 1 - t / TEP);
+      S.block(ctx, wx, wy, ww, 12, "si", { edge: false }); S.block(ctx, wx, wy - 5, ww, 5, "nitride", { edge: false }); S.block(ctx, wx, wy - 5 - fh, ww, fh, "oxide", { edge: false }); S.block(ctx, wx, wy - 12 - fh, ww, 7, "resist", { edge: false });
+      for (let i = 0; i < no; i++) { const o = wx + ((i + 0.5) / no) * ww - ow / 2, dg = fh * (1 - rem); ctx.fillStyle = "#0e1730"; ctx.fillRect(o, wy - 13 - fh, Math.max(1, ow), 8 + dg); if (rem > 0) S.glow(ctx, o + ow / 2, wy - 5 - fh + dg, 5 + ow / 3, CO, 0.6); }
+      S.block(ctx, wx - 6, wy + 12, ww + 12, 40, "metal", { edge: false });
+      // 창과 광섬유, 검출기: 밝기는 지금 세기
+      ctx.fillStyle = "#2a3a5c"; ctx.fillRect(pr, y + 22, 7, h - 22); ctx.fillStyle = "#bfeaff"; S.rrect(ctx, pr - 1, py + ph * 0.3, 9, ph * 0.42, 2); ctx.fill();
+      const my = py + ph * 0.51; S.beam(ctx, px + pw * 0.45, my, pr + 26, my, "#b9a2ff", { width: 3, alpha: 0.28 }); S.beam(ctx, px + pw * 0.45, my, pr + 26, my, CO, { width: 3, alpha: EB.clamp(left(t, c.a) * 3, 0, 0.9) });
+      S.block(ctx, pr + 24, my - 27, 44, 54, "metal", { r: 5 }); ctx.fillStyle = "#0b1222"; ctx.fillRect(pr + 30, my - 20, 32, 28);
+      [["#8f7bff", 0.5], [CO, EB.clamp(Math.sqrt(Math.max(0, left(t, c.a))) * 1.25, 0.02, 1)], ["#8f7bff", 0.32]].forEach(([q, v], i) => { ctx.fillStyle = q; ctx.fillRect(pr + 33 + i * 10, my + 6 - 24 * v, 6, 24 * v); });
+      S.text(ctx, "분광기", pr + 46, my + 18, { size: 11, weight: 700, color: S.isDark() ? "#fff" : "#1a2233", align: "center", baseline: "middle" });
+      S.text(ctx, "t " + t + " · " + (t * SEC).toFixed(1) + " s", x + 12, y + 13, { size: 11.5, weight: 700, color: "#eaf1fc", align: "left", baseline: "middle", mono: true });
+      const hit = c.ep != null && t >= c.ep; S.text(ctx, hit ? "판정: 멈춘다" : t >= TEP ? "다 깎였다" : "산화막 식각 중", x + w - 10, y + 13, { size: 11.5, weight: 700, color: hit ? "#ffc24a" : t >= TEP ? "#ff8f8f" : "#a9b8d6", align: "right", baseline: "middle" });
+      ctx.restore();
+    }
+    function wafer(ctx, x, y, w, h, P) {
+      const r = Math.min(w / 2 - 10, h / 2 - 28), cx = x + w / 2, cy = y + (h - 38) / 2 + 2, q = Math.sqrt(cur.a), dw = r / 3.1;
+      S.stage(ctx, x, y, w, h); S.wafer(ctx, cx, cy, r, { die: [dw, dw], fill: () => S.mat("resist")[1] });
+      // 다이마다 열린 창: 한 변이 √a라 넓이 비가 곧 열린 면적이다
+      ctx.fillStyle = S.isDark() ? "#8fd8f6" : "#e6f7ff"; ctx.strokeStyle = "#1b6c93"; ctx.lineWidth = 0.7;
+      for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const X = cx + (i - 0.5) * dw, Y = cy + (j - 0.5) * dw; if ([[0, 0], [dw, 0], [0, dw], [dw, dw]].some(([a, b]) => Math.hypot(X + a - cx, Y + b - cy) > r * 0.97)) continue; const s = dw * q; ctx.fillRect(X + (dw - s) / 2, Y + (dw - s) / 2, s, s); if (s > 4) ctx.strokeRect(X + (dw - s) / 2, Y + (dw - s) / 2, s, s); }
+      S.text(ctx, "열린 면적", cx, y + h - 27, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+      S.text(ctx, EB.fmt(cur.a * 100, 2) + " %", cx, y + h - 11, { size: 12.5, weight: 700, color: P.text, align: "center", baseline: "middle" });
+    }
+    solve();
+    cv = EB.canvas("#sn-cv", (ctx, w, h) => {
+      const P = EB.palette(), c = cur, nar = w < 460, sh = nar ? 206 : 222, mw = nar ? 100 : 150, t = now();
+      chamber(ctx, 8, 8, w - 24 - mw, sh, t); wafer(ctx, w - 8 - mw, 8, mw, sh, P);
+      const bx = 58, bw = w - bx - 16, y1 = sh + 36, h2 = 74, h1 = h - y1 - h2 - 76, y2 = y1 + h1 + 30;
+      const marks = [{ x: TEP, color: P.dim, label: "실제" }].concat(c.ep != null ? [{ x: c.ep, color: P.warn, dash: [], width: 2 }] : []);
+      const win = [{ x0: Math.max(0, t - 2 * c.wd), x1: Math.max(0, t - c.wd), color: S.alpha(P.accent2, 0.16) }, { x0: Math.max(0, t - c.wd), x1: t, color: S.alpha(P.accent, 0.2) }];
+      EB.chart(ctx, { x: bx, y: y1, w: bw, h: h1 }, {
+        x: [0, N], y: c.y, yLabel: "CO 세기", yFmt: (v) => v.toFixed(2), yTicks: 3, xFmt: () => "", bands: win, legend: { pos: "above" },
+        series: [{ data: c.raw, color: P.faint, width: 1, label: "측정값" }, { data: c.sm, color: P.accent, width: 2.2, label: "이동 평균" }],
+        vlines: marks, points: [{ x: t, y: c.sm[t][1], color: P.accent, r: 4.5 }],
+      });
+      EB.chart(ctx, { x: bx, y: y2, w: bw, h: h2 }, {
+        x: [0, N], y: c.yd, xLabel: "시간 (상대 단위)", yLabel: "변화량", yTicks: 2, yFmt: (v) => v.toFixed(2),
+        series: [{ data: c.d, color: P.accent2, width: 1.8, fill: false }], hlines: [{ y: c.th, color: P.bad, dash: [5, 3] }],
+        vlines: marks.map((m) => ({ x: m.x, color: m.color, dash: m.dash, width: m.width })), points: (t >= 2 * c.wd ? [{ x: t, y: c.d[t - 2 * c.wd][1], color: P.accent2, r: 4 }] : []).concat(c.ep != null ? [{ x: c.ep, y: c.d[c.ep - 2 * c.wd][1], color: P.warn, r: 5 }] : []),
+        after(k, g) { S.text(k, "문턱", g.box.x + 5, g.Y(c.th) - 3, { size: 11, weight: 650, color: P.bad, align: "left", baseline: "bottom", halo: true }); if (c.ep != null) S.text(k, "판정", g.X(c.ep) - 6, g.box.y + g.box.h - 4, { size: 11.5, weight: 700, color: P.warn, align: "right", baseline: "bottom", halo: true }); },
+      });
+    }, { height: (w) => (w < 460 ? 560 : 540) });
+    S.animate(cv, (dt) => { clock += dt / 11; if (clock > 1.12) clock = 0; });
   })();
 
   /* ---------------------------------------------------------- 3. 간섭계 */

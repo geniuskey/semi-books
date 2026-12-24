@@ -10,7 +10,9 @@
 <meta name="description" content="박막 두께 균일도 지표(1σ, 범위/2평균, 49점 측정과 가장자리 제외), 웨이퍼 안 균일도를 만드는 온도·유동·플라즈마, 배치 퍼니스의 웨이퍼 간 균일도와 다구역 자동 보정, 웨이퍼 틈 확산(틸레 계수), 회전 평균, 미시·거시 로딩과 가장자리 효과를 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TF"></script>
 <style>
   svg .lbl { fill: var(--text); font-family: var(--font); font-size: 14px; }
   svg .lbl-b { fill: var(--text); font-family: var(--font); font-size: 14px; font-weight: 700; }
@@ -477,7 +479,7 @@
         <div class="stat"><span class="k">L<sub>D</sub> (밀집 위)</span><span class="v" id="ld-ld">—</span></div>
         <div class="stat"><span class="k">거시 로딩: 평균 속도</span><span class="v" id="ld-mac">—</span></div>
       </div>
-      <div class="sim-note">20 mm 구간 가운데 8 mm 폭의 밀집 블록. 위 식을 유한 차분으로 풀었다(양 끝은 \(C = C_{\text{far}}\)). 실선: 윗면 두께(고립 영역 = 1), 점선: 패턴 밀도. 거시 로딩은 웨이퍼 전체 표면적이 \(M\)배일 때 \(G/G_0 = (1+\mathrm{Da})/(1+\mathrm{Da}\,M)\)(경계층 보충 일정 가정). 해볼 것: ① Da = 0.001(LPCVD)에서는 \(A_f\) = 8이어도 차이가 0.5 % 아래다(Da = 10⁻⁴이면 \(A_f\) = 40에서도 약 0.2 %). ② Da = 1(래디컬 증착)이면 밀집 블록이 수십 % 얇다. ③ 확산 길이를 키우면 차이가 넓게 퍼지며 얕아진다 — 다이 크기보다 길면 거시 로딩이 된다.</div>
+      <div class="sim-note">20 mm 구간 가운데 8 mm 폭의 밀집 블록과 그 위 경계층이다. 바탕색은 반응물 농도(짙을수록 진함), 노란 점은 표면으로 내려가는 반응물이고, 표면적이 큰 밀집 블록이 더 많이 먹어 그 위 농도가 옅어진다. 위 식을 유한 차분으로 풀었다(양 끝은 \(C = C_{\text{far}}\)). 곡선은 윗면 두께(고립 영역 = 1), 웨이퍼 그림은 거시 로딩이다. 웨이퍼 전체 표면적이 \(M\)배일 때 \(G/G_0 = (1+\mathrm{Da})/(1+\mathrm{Da}\,M)\)(경계층 보충 일정 가정). 해볼 것: ① Da = 0.001(LPCVD)에서는 \(A_f\) = 8이어도 차이가 0.5 % 아래다(Da = 10⁻⁴이면 \(A_f\) = 40에서도 약 0.2 %). ② Da = 1(래디컬 증착)이면 밀집 블록이 62 % 얇다. ③ Da = 0.1에서 확산 길이를 0.8 mm에서 5 mm로 키우면 차이가 25 %에서 16 %로 얕아지며 넓게 퍼진다. 다이 크기보다 길면 거시 로딩이 된다.</div>
     </div>
   </section>
 
@@ -984,16 +986,14 @@
       const C = new Float64Array(N + 1); C[N] = d[N] / b[N]; for (let i = N - 1; i >= 0; i--) C[i] = (d[i] - c[i] * C[i + 1]) / b[i];
       return { C, N, dx, rho, Cfar, Da, Af, L0 };
     }
-    const cv = TF.canvas($("ld-cv"), (ctx, w, h) => {
-      const Pl = TF.palette(), s = solve();
-      const data = []; for (let i = 0; i <= s.N; i++) data.push([i * s.dx, s.C[i] / s.Cfar]);
-      const ys = data.map((d) => d[1]), lo = Math.min(0.9, ...ys) - 0.02;
-      const box = { x: 62, y: 14, w: w - 80, h: h - 60 };
-      // pattern blocks
-      const ch = TF.chart(ctx, box, { x: [0, 20], y: [Math.max(0, lo), 1.03], xLabel: "다이 안 위치 (mm)", yLabel: "윗면 두께 (고립 = 1)", series: [{ data, color: Pl.accent, width: 2.6 }, { data: data.map(([x]) => [x, Math.max(0, lo) + (1.03 - Math.max(0, lo)) * 0.25 * s.rho(x)]), color: Pl.dim, width: 1.2, dash: [4, 4] }], yFmt: (v) => v.toFixed(2) });
-      ctx.fillStyle = Pl.si; ctx.globalAlpha = 0.2; ctx.fillRect(ch.X(6), box.y, ch.X(14) - ch.X(6), box.h); ctx.globalAlpha = 1;
-      ctx.fillStyle = Pl.dim; ctx.font = font(11); ctx.textAlign = "center"; ctx.fillText("밀집 블록", ch.X(10), box.y + 14);
-      const mid = s.C[s.N / 2] / s.Cfar;
+    // 장면: 웨이퍼 위 경계층의 농도 C(x, z)와 반응물 흐름. 표면 농도 C(x)는 위 식의 해, 그 위로는 주 기류(C = 1)까지 직선이다.
+    const S = window.SimKit, rnd = S.rng(9); let st = null, key = "", parts = [], due = 0;
+    const at = (x) => { const u = TF.clamp(x / st.dx, 0, st.N), i = Math.min(st.N - 1, Math.floor(u)); return st.C[i] + (st.C[i + 1] - st.C[i]) * (u - i); };
+    function calc() {
+      const k = [gda(), gaf(), grho(), gL(), gM()].join(); if (k === key) return; key = k;
+      const s = st = solve(), mid = s.C[s.N / 2] / s.Cfar;
+      let acc = 0; s.cdf = new Float64Array(s.N + 1); for (let i = 0; i <= s.N; i++) { acc += 1 - s.C[i]; s.cdf[i] = acc; } s.tot = acc / (s.N + 1);
+      parts = [];
       TF.stat("ld-dl", ((mid - 1) * 100).toFixed(2) + " %"); setCls("ld-dl", Math.abs(mid - 1) < 0.01 ? "ok" : Math.abs(mid - 1) < 0.05 ? "warn" : "bad");
       // transition width 10-90 % on left edge
       const v0 = 1, v1 = mid, t10 = v0 + (v1 - v0) * 0.1, t90 = v0 + (v1 - v0) * 0.9; let x10 = NaN, x90 = NaN;
@@ -1001,10 +1001,72 @@
       TF.stat("ld-w", Math.abs(mid - 1) < 1e-4 || !isFinite(x90 - x10) ? "—" : (x90 - x10).toFixed(2) + " mm");
       const LD = s.L0 / Math.sqrt(1 + s.Da * (1 + (s.Af - 1) * grho()));
       TF.stat("ld-ld", LD.toFixed(2) + " mm");
-      const M = gM(), mac = (1 + s.Da) / (1 + s.Da * M);
+      const M = gM(), mac = (1 + s.Da) / (1 + s.Da * M); s.M = M; s.mac = mac;
       TF.stat("ld-mac", (mac * 100).toFixed(1) + " % of G₀"); setCls("ld-mac", mac > 0.97 ? "ok" : mac > 0.8 ? "warn" : "bad");
-    }, { aspect: 0.5, minHeight: 250, maxHeight: 370 });
-    function draw() { cv.redraw(); }
+    }
+    function step(dt) {
+      // 분자: 확산 플럭스 −D∇C를 따라간다. 표면에서 먹는 양 1 − C에 비례해 많아지고, 옆 기울기만큼 비껴 간다.
+      due = Math.min(3, due + dt * (5 + 95 * Math.sqrt(st.tot)));
+      while (due > 1) { due -= 1; const r = rnd() * st.cdf[st.N]; let i = 0; while (i < st.N && st.cdf[i] < r) i++; if (parts.length < 170) parts.push({ x: i * st.dx + (rnd() - 0.5) * 0.3, z: 1, tail: [] }); }
+      parts = parts.filter((q) => {
+        q.tail.push([q.x, q.z]); if (q.tail.length > 9) q.tail.shift();
+        const c = at(q.x), gx = (at(q.x + 0.1) - at(q.x - 0.1)) / 0.2, dz = dt * 0.55;
+        q.x += TF.clamp(-st.L0 * gx * (1 - q.z) / Math.max(1e-4, 1 - c), -3, 3) * dz * 2; q.z -= dz;
+        return q.z > 0 && q.x > 0 && q.x < 20;
+      });
+    }
+    const cv = TF.canvas($("ld-cv"), (ctx, w, h) => {
+      calc();
+      const Pl = TF.palette(), s = st, nar = w < 460, rw = nar ? 0 : 142, bx = nar ? 50 : 56, bw = w - bx - rw - 16, X = (x) => bx + x / 20 * bw;
+      const y0 = 28, gh = nar ? 118 : 124, yS = y0 + gh + 16, dMax = nar ? 50 : 56;
+      // 기체
+      ctx.save(); S.rrect(ctx, bx, y0, bw, gh + 16 + dMax + 16, 8); ctx.clip();
+      S.heat(ctx, { x: bx, y: y0, w: bw, h: gh + 16 }, (u, v) => { const c = at(u * 20), z = TF.clamp(1 - v * (gh + 16) / gh, 0, 1); return c + (1 - c) * z; }, { map: "ice", nx: 130, ny: 40 });
+      parts.forEach((q) => {
+        const px = X(q.x), py = y0 + (1 - q.z) * gh; ctx.strokeStyle = "rgba(255,209,102,.5)"; ctx.lineWidth = 1.2; ctx.beginPath();
+        q.tail.forEach((t, i) => ctx[i ? "lineTo" : "moveTo"](X(t[0]), y0 + (1 - t[1]) * gh)); ctx.lineTo(px, py); ctx.stroke(); S.ball(ctx, px, py, 2.3, "#ffd166");
+      });
+      // 기판·트렌치·막: 패턴 칸의 비율 = 밀도, 트렌치 깊이 ∝ 표면적 배수 − 1
+      S.block(ctx, bx - 2, yS, bw + 4, dMax + 20, "si", { edge: false });
+      const nc = Math.round(bw / 11), cw = bw / nc, dep = 3 + (s.Af - 1) / 39 * (dMax - 6), film = S.isDark() ? "#e8a765" : "#d9772b", gasC = "rgb(" + S.cmap("ice", 0.8 * s.C[s.N / 2]) + ")";
+      const tk = (x) => 13 * at(x) / s.Cfar;
+      ctx.fillStyle = film; ctx.beginPath(); ctx.moveTo(bx, yS);
+      for (let i = 0; i <= 100; i++) ctx.lineTo(bx + i / 100 * bw, yS - tk(i / 5)); ctx.lineTo(bx + bw, yS); ctx.closePath(); ctx.fill();
+      for (let i = 0; i < nc; i++) {
+        const xm = (i + 0.5) / nc * 20, on = ((i * 0.618034 + 0.31) % 1) < s.rho(xm); if (!on || s.Af < 1.01) continue;
+        const px = bx + i * cw + cw * 0.2, tw = cw * 0.6, t = tk(xm), sw = Math.min(tw * 0.3, t * 0.14);
+        ctx.fillStyle = film; ctx.fillRect(px, yS - 1, tw, dep + 1); ctx.fillStyle = gasC; ctx.fillRect(px + sw, yS - t - 1, tw - 2 * sw, dep + t + 1 - sw * 1.4);
+      }
+      ctx.restore();
+      S.rrect(ctx, bx, y0, bw, gh + 16 + dMax + 16, 8); ctx.strokeStyle = Pl.border; ctx.lineWidth = 1; ctx.stroke();
+      [6, 14].forEach((x) => { ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.beginPath(); ctx.moveTo(X(x), y0); ctx.lineTo(X(x), yS - 14); ctx.stroke(); ctx.setLineDash([]); });
+      const lab = { size: 11, bg: "rgba(8,12,24,.72)", fg: "#fff", border: false };
+      S.badge(ctx, "밀집 블록 (밀도 " + (grho() * 100).toFixed(0) + " %, 표면적 ×" + s.Af.toFixed(s.Af % 1 ? 1 : 0) + ")", X(10), y0 + 14, lab);
+      S.text(ctx, "반응물 농도와 흐름", bx, 8, { size: 11.5, weight: 650, color: Pl.dim, align: "left", baseline: "top" });
+      S.badge(ctx, "막 두께·트렌치는 과장", bx + 6, yS + dMax + 2, Object.assign({ align: "left", weight: 500 }, lab));
+      // 두께 곡선: 장면과 같은 가로축
+      const cy = yS + dMax + 16 + 22, chH = h - cy - 46 - (nar ? 106 : 0), data = []; for (let i = 0; i <= s.N; i++) data.push([i * s.dx, s.C[i] / s.Cfar]);
+      const lo = Math.max(0, Math.min(0.9, ...data.map((d) => d[1])) - 0.02), mid = data[s.N / 2][1];
+      TF.chart(ctx, { x: bx, y: cy, w: bw, h: chH }, { x: [0, 20], y: [lo, 1.03], xLabel: "다이 안 위치 (mm)", yLabel: "두께 (고립 = 1)", yTicks: 4, series: [{ data, color: Pl.accent, width: 2.8 }],
+        bands: [{ x0: 6, x1: 14, color: S.alpha(Pl.accent2, 0.1) }], hlines: [{ y: 1, color: Pl.faint }], yFmt: (v) => v.toFixed(2),
+        points: [{ x: 10, y: mid, color: Pl.accent, r: 5 }],
+        after: (c, m) => S.text(c, (mid >= 1 ? "+" : "−") + Math.abs((mid - 1) * 100).toFixed(1) + " %", m.X(10), m.Y(mid) + (m.Y(mid) - m.box.y < 34 ? 13 : -13), { size: 11.5, weight: 650, color: Pl.text, align: "center", baseline: m.Y(mid) - m.box.y < 34 ? "top" : "bottom", halo: true }) });
+      // 거시 로딩: 웨이퍼 전체가 한 색으로 어두워진다
+      const c = "rgb(" + S.cmap("ice", s.mac) + ")", R = nar ? 44 : 54, wx = nar ? 66 : w - 8 - rw / 2 + 4, wy = nar ? h - 52 : cy + chH / 2 - 4;
+      if (!nar) {
+        S.colorbar(ctx, w - rw + 14, y0 + 20, 12, gh - 8, "ice", ["0", "1 (주 기류)"], "");
+        S.text(ctx, "농도 C/C₀", w - rw + 14, y0 + 4, { size: 11, weight: 600, color: Pl.dim, align: "left", baseline: "middle" });
+        S.text(ctx, "표면 C " + s.Cfar.toFixed(2) + " → " + s.C[s.N / 2].toFixed(2), w - rw + 14, y0 + gh + 30, { size: 11, color: Pl.dim, align: "left", baseline: "middle" });
+      }
+      S.wafer(ctx, wx, wy, R, { die: [R / 5.2, R / 5.2], fill: () => c });
+      const tx = nar ? wx + R + 14 : wx, al = nar ? "left" : "center";
+      S.text(ctx, "거시 로딩: 표면적 ×" + s.M, tx, nar ? wy - 14 : wy - R - 24, { size: 11.5, weight: 650, color: Pl.text, align: al, baseline: "middle" });
+      S.text(ctx, "평균 속도 " + (s.mac * 100).toFixed(1) + " % G₀", tx, nar ? wy + 6 : wy - R - 9, { size: 11.5, color: Pl.dim, align: al, baseline: "middle" });
+    }, { height: (w) => (w < 460 ? 600 : 500) });
+    function draw() { calc(); warm(); cv.redraw(); }
+    function warm() { if (!parts.length) for (let i = 0; i < 80; i++) step(0.025); }
+    draw();
+    S.animate(cv, step);
   })();
 })();
 </script>

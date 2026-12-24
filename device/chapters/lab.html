@@ -10,7 +10,9 @@
 <meta name="description" content="1차원 포아송·드리프트–확산 솔버로 pn·p⁺n·pin·저항·경사 접합 구조를 직접 설계하고, 바이어스·빛·온도·수명을 바꿔 밴드 다이어그램, 캐리어, 전기장, 전류, I–V 특성을 실시간으로 보는 TCAD형 샌드박스.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="../js/semi.js"></script>
 <style>
   .preset-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin: 18px 0; }
@@ -290,7 +292,7 @@
         <div class="stat"><span class="k">중심 차분 최댓값</span><span class="v" id="sg-o-cd">—</span></div>
         <div class="stat"><span class="k">SG 격자점 최대 오차</span><span class="v" id="sg-o-sg">—</span></div>
       </div>
-      <div class="sim-note">일정한 전기장 속 전자 농도 \(n(0)=1\), \(n(1)=0\) 문제다. Δψ/V<sub>t</sub>가 2를 넘으면 이 경계조건의 중심 차분 해는 비단조로 출렁이며 상한 1을 넘는다(비물리). 다른 경계조건·전기장 방향에서는 음의 농도도 생길 수 있다. SG는 전기장이 일정하면 격자점에서 정확한 해와 일치한다(오차는 반올림 수준).</div>
+      <div class="sim-note">일정한 전기장 속 전자 농도 \(n(0)=1\), \(n(1)=0\) 문제다. 위 장면은 그래프에서 색칠한 격자 구간 하나를 확대한 것이다. 노란 비탈은 구간에 걸린 전위차, 두 기둥은 격자점의 농도, 아래 두 관은 오른쪽·왼쪽 흐름에 곱하는 가중치다(굵기는 제곱근 눈금). 중심 차분의 가중치는 \(1 \pm \Delta\psi/2V_t\), SG는 베르누이 함수 \(B(\mp\Delta\psi/V_t)\)다. 해볼 것: ① Δψ/V<sub>t</sub>를 2보다 크게 하면 중심 차분의 왼쪽 가중치가 음수가 된다. 이 경계조건에서 해는 비단조로 출렁이며 상한 1을 넘는다(6에서 최댓값 1.5). 다른 경계조건·전기장 방향에서는 음의 농도도 생길 수 있다. ② 같은 조건에서 SG의 가중치는 늘 양수다. 구간 안의 농도를 지수 곡선으로 풀기 때문이며, 전기장이 일정하면 격자점에서 정확한 해와 일치한다(오차는 반올림 수준).</div>
     </div>
 
     <h3>거멜 반복과 뉴턴법</h3>
@@ -1805,7 +1807,40 @@
      ================================================================ */
   var gPe = PB.range("sg-pe", function (v) { return v.toFixed(1); }, function () { cvSG.redraw(); });
   var gNc = PB.range("sg-nc", function (v) { return v + "개"; }, function () { cvSG.redraw(); });
-  var cvSG = PB.canvas($("sg-cv"), function (ctx) {
+  // 격자 구간 하나를 확대한 그림: 전위 비탈, 두 격자점의 농도, 구간 안에서 가정한 모양, 양방향 흐름의 가중치 c₀·c₁
+  var sgPh = 0.3;
+  function sgCell(ctx, x, y, w, h, name, col, c0, c1, n0, n1, Pe, sg, hi, narrow) {
+    var S = window.SimKit, xa = x + 53, xb = x + w - 53, top = y + 34, base = y + (narrow ? 88 : 118), H = base - top, dy = 3 + 17 * Pe / 12, i, u, n;
+    var T = function (t, px, py, c, al, z, wt) { PB.text(ctx, t, px, py, { size: z || 11.5, weight: wt || 650, color: c, align: al || "center", baseline: "middle", halo: true }); };
+    var yN = function (v) { return base - H * PB.clamp(v / hi, 0, 1); };
+    S.stage(ctx, x, y, w, h);
+    T(name, x + 12, y + 15, col, "left", 13, 750); T(sg ? "구간 안: 지수 곡선" : "구간 안: 직선", x + w - 12, y + 15, P.dim, "right");
+    // 농도: 구간 안의 모양과 격자점 기둥
+    ctx.beginPath(); ctx.moveTo(xa, base);
+    for (i = 0; i <= 40; i++) { u = i / 40; n = sg && Pe > 1e-6 ? n0 + (n1 - n0) * Math.exp(Pe * (u - 1)) * Math.expm1(-Pe * u) / Math.expm1(-Pe) : n0 + (n1 - n0) * u; ctx.lineTo(xa + (xb - xa) * u, yN(n)); }
+    ctx.lineTo(xb, base); ctx.closePath(); ctx.fillStyle = PB.alpha(P.e, 0.2); ctx.fill(); ctx.strokeStyle = P.e; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = PB.alpha(P.bad, 0.7); ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(xa - 14, yN(1)); ctx.lineTo(xb + 14, yN(1)); ctx.stroke(); ctx.setLineDash([]);
+    [[xa, n0, "n_k"], [xb, n1, "n_{k+1}"]].forEach(function (q) {
+      var bad = q[1] > 1 + 1e-9 || q[1] < 0, c = bad ? P.bad : P.e;
+      PB.rrect(ctx, q[0] - 7, yN(q[1]), 14, Math.max(2, base - yN(q[1])), 3); ctx.fillStyle = PB.alpha(c, 0.85); ctx.fill();
+      T(q[2], q[0], base + 11 + (q[0] === xa ? 0 : dy), P.dim); T(PB.fmt(q[1], 3), q[0] + (q[0] === xa ? -9 : 9), Math.min(base - 8, yN(q[1]) + 7), bad ? P.bad : P.text, q[0] === xa ? "right" : "left", 11.5, 700);
+    });
+    // 전위 비탈: 전자가 굴러 내려가는 쪽이 오른쪽
+    ctx.strokeStyle = P.warn; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(xa + 14, base + 6); ctx.lineTo(xb - 14, base + 6 + dy); ctx.stroke(); ctx.lineCap = "butt";
+    for (i = 0; i < 3; i++) { u = (sgPh * (0.12 + 0.05 * Pe) + i / 3) % 1; SC.dot(ctx, xa + 16 + (xb - xa - 32) * u, base + 1.5 + dy * u, "e", 3); }
+    T("Δψ = " + Pe.toFixed(1) + " V_t", (xa + xb) / 2, base + 19 + dy * 0.6, P.warn);
+    // 두 방향의 흐름: 관의 굵기 ∝ √|가중치|
+    var y1 = y + h - (narrow ? 46 : 64), y2 = y + h - (narrow ? 17 : 24);
+    [[c0, y1, 1, "→ n_k ×", n0], [c1, y2, -1, "← n_{k+1} ×", n1]].forEach(function (q) {
+      var c = q[0], neg = c < 0, th = 3 + 14 * Math.sqrt(Math.min(1, Math.abs(c) / 12)), cc = neg ? P.bad : P.e, m = Math.round(Math.min(16, 5 * Math.sqrt(Math.abs(c)))), L = w - 184, xs = x + 12, j;
+      PB.rrect(ctx, xs, q[1] - th / 2, L, th, th / 2); ctx.fillStyle = PB.alpha(cc, neg ? 0.2 : 0.16); ctx.fill(); ctx.strokeStyle = cc; ctx.lineWidth = 1.2; ctx.setLineDash(neg ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+      ctx.save(); ctx.beginPath(); ctx.rect(xs, q[1] - 12, L, 24); ctx.clip();
+      for (j = 0; j < m; j++) { u = (sgPh * 0.22 + j / m) % 1; if (q[2] < 0) u = 1 - u; if (neg) T("−", xs + L * u, q[1], P.bad, "center", 13, 800); else SC.dot(ctx, xs + L * u, q[1], "e", Math.min(3, th / 2 + 0.6)); }
+      ctx.restore();
+      T(c !== 0 && Math.abs(c) < 1e-3 ? q[3].replace(" ×", "") + ": 거의 0" : q[3] + " " + (c < 0 ? "−" : "") + S.num(Math.abs(c), 2) + " = " + S.num(c * q[4], 3), xs + L + 9, q[1], neg ? P.bad : P.text, "left", 12, 700);
+    });
+  }
+  var cvSG = PB.canvas($("sg-cv"), function (ctx, w, h) {
     P = PB.palette();
     var Pe = gPe(), Nc = gNc(), a = Pe * Nc, B = SC.bernoulli;
     var exact = function (x) {
@@ -1827,7 +1862,12 @@
     var cdV = cdS.map(function (d) { return d[1]; }), cdMin = Math.min.apply(null, cdV), cdMax = Math.max.apply(null, cdV);
     var lo = Math.max(-3, Math.min(-0.15, cdMin - 0.1)), hi = Math.min(4, Math.max(1.25, cdMax + 0.12));
     var f3 = function (v) { return v.toFixed(3); };
-    PB.chart(ctx, null, { x: [0, 1], y: [lo, hi], xLabel: "위치 x / L", yLabel: "농도 n / n(0)",
+    var narrow = w < 460, pw = narrow ? w - 12 : (w - 18) / 2, ph = narrow ? 186 : 230, k0 = Nc - 2;
+    sgCell(ctx, 6, 6, pw, ph, "중심 차분", P.bad, 1 + Pe / 2, 1 - Pe / 2, cdS[k0][1], cdS[k0 + 1][1], Pe, false, hi, narrow);
+    sgCell(ctx, narrow ? 6 : pw + 12, narrow ? ph + 12 : 6, pw, ph, "샤페터–거멜", P.accent2, B(-Pe), B(Pe), sgS[k0][1], sgS[k0 + 1][1], Pe, true, hi, narrow);
+    var cy = narrow ? 2 * ph + 28 : ph + 22;
+    PB.chart(ctx, { x: 58, y: cy, w: w - 74, h: h - cy - 46 }, { x: [0, 1], y: [lo, hi], xLabel: "위치 x / L", yLabel: "농도 n / n(0)",
+      bands: [{ x0: k0 / Nc, x1: (k0 + 1) / Nc, color: PB.alpha(P.accent, 0.16) }],
       series: [{ data: ex, color: P.dim, width: 2.4, label: "정확한 해", fmt: f3 },
         { data: cdS, color: P.bad, width: 1.6, dots: 2.8, label: "중심 차분", fmt: f3 },
         { data: sgS, color: P.accent2, width: 1.8, dash: [5, 3], dots: 3.4, label: "샤페터–거멜", fmt: f3 }],
@@ -1837,7 +1877,8 @@
     sgS.forEach(function (d) { err = Math.max(err, Math.abs(d[1] - exact(d[0]))); });
     $("sg-o-cd").innerHTML = cdMax > 1 + 1e-9 ? '<span class="bad-t">' + PB.fmt(cdMax, 3) + " &gt; 1 (비물리)</span>" : PB.fmt(cdMax, 3) + " (≤ 1, 단조)";
     $("sg-o-sg").innerHTML = err < 1e-12 ? "&lt; 10<sup>−12</sup>" : PB.fmt(err, 2);
-  }, { aspect: 0.55, minHeight: 240, maxHeight: 360, hover: true });
+  }, { height: function (w) { return w < 460 ? 640 : 480; }, hover: true });
+  window.SimKit.animate(cvSG, function (dt) { sgPh += dt; });
 
   /* ================================================================
      거멜 vs 뉴턴

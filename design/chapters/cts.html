@@ -10,7 +10,9 @@
 <meta name="description" content="수십만 개 플립플롭에 같은 순간 클럭을 보내는 클럭 트리 합성. 지연·스큐·지터, H-트리와 영 스큐 병합, 버퍼 삽입, 클럭 게이팅, CDC와 메타안정성, OCV·CPPR을 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <style>
   .topo-row { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
   .topo-row > div { background: var(--canvas-bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; }
@@ -134,7 +136,7 @@
         <div class="stat"><span class="k">최소 주기 (현재 x)</span><span class="v" id="us-o-x">—</span></div>
         <div class="stat"><span class="k">홀드 슬랙 (나쁜 쪽)</span><span class="v" id="us-o-h">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① FF₁ → (d₁) → FF₂ → (d₂) → FF₃ 파이프라인에서 FF₁·FF₃의 클럭은 0, FF₂만 x만큼 늦춘다. 두 단의 셋업 조건이 만드는 두 직선의 최댓값이 최소 주기다. ② ‘최적 스큐’를 누르면 x* = (d₁ − d₂)/2에서 두 단이 같은 여유를 나눠 가져 주기가 \((d_1+d_2)/2 + t_{cq} + t_{su}\)로 준다. ③ 최소 지연 비를 0.05로 낮추면 붉은 홀드 위반 영역이 넓어져 x를 마음껏 옮길 수 없다. (t<sub>cq</sub> = 45 ps, t<sub>su</sub> = 25 ps, t<sub>h</sub> = 10 ps, 지터 무시)</div>
+      <div class="sim-note">맨 위는 플롭 셋 사이로 데이터(노란 공)가 지나가는 파이프라인이고, 클럭 가지의 초록 버퍼가 스큐를 만든다. 가운데는 같은 순간을 시간 축에 편 것이다. 보내는 엣지부터 회색 t<sub>cq</sub>, 논리 지연, 남는 여유, 노란 t<sub>su</sub>를 지나 받는 엣지에 닿는다. 그 아래 화살표는 가장 빠른 데이터의 홀드 여유다. 해볼 것: ① FF₁ → (d₁) → FF₂ → (d₂) → FF₃ 파이프라인에서 FF₁·FF₃의 클럭은 0, FF₂만 x만큼 늦춘다. 두 단의 셋업 조건이 만드는 두 직선의 최댓값이 최소 주기다. ② ‘최적 스큐’를 누르면 x* = (d₁ − d₂)/2에서 두 단이 같은 여유를 나눠 가져 주기가 \((d_1+d_2)/2 + t_{cq} + t_{su}\)로 준다. ③ 최소 지연 비를 0.05로 낮추면 붉은 홀드 위반 영역이 넓어져 x를 마음껏 옮길 수 없다. (t<sub>cq</sub> = 45 ps, t<sub>su</sub> = 25 ps, t<sub>h</sub> = 10 ps, 지터 무시)</div>
     </div>
   </section>
 
@@ -432,7 +434,7 @@
 
   /* ---------------- 유용한 스큐 */
   (function () {
-    var cv, rr = function () { cv && cv.redraw(); };
+    var K = window.SimKit, cv, tt = 0.42, rr = function () { cv && cv.redraw(); };
     var TCQ = 45, TSU = 25, TH = 10;
     var g1 = PB.range("us-d1", function (v) { return v + " ps"; }, rr);
     var g2 = PB.range("us-d2", function (v) { return v + " ps"; }, rr);
@@ -443,30 +445,84 @@
       // 5 ps 눈금으로 맞추되 홀드 경계 바깥으로는 반올림하지 않는다
       gx.set(PB.clamp(Math.round(xo / 5) * 5, Math.ceil(Math.max(lo, -250) / 5) * 5, Math.floor(Math.min(hi, 250) / 5) * 5));
     });
+    // 버퍼(삼각형) 하나
+    function buf(ctx, x, y, s, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(x - s, y - s * 0.85); ctx.lineTo(x + s, y); ctx.lineTo(x - s, y + s * 0.85); ctx.closePath(); ctx.fill(); }
+    function pipeline(ctx, w, P, d1, d2, x, T, t) {
+      var nar = w < 460, fw = nar ? 40 : 50, fh = 58, y = 30, m = 12, X = [m, (w - fw) / 2, w - m - fw], my = y + fh / 2, cy = y + fh + 38;
+      var edge = [0, x, 0], col = [P.accent, P.accent2];
+      [d1, d2].forEach(function (d, i) {
+        var a = X[i] + fw, b = X[i + 1], g = (b - a) - 20, n = Math.max(1, Math.round(d / (nar ? 160 : 80))), t0 = i ? x : 0;
+        ctx.strokeStyle = P.dim; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(a, my); ctx.lineTo(b, my); ctx.stroke();
+        K.rrect(ctx, a + 10, y + 6, g, fh - 12, 10); ctx.fillStyle = K.mix(P.surface, col[i], 0.13); ctx.fill(); ctx.strokeStyle = K.alpha(col[i], 0.6); ctx.lineWidth = 1.2; ctx.stroke();
+        for (var k = 0; k < n; k++) buf(ctx, a + 10 + g * (k + 0.5) / n, my, Math.min(8, g / n * 0.34), K.alpha(col[i], 0.55));
+        K.text(ctx, (nar ? "" : (i + 1) + "단 논리 ") + "d_" + (i + 1) + " " + d + " ps", a + 10 + g / 2, y - 7, { size: 12, weight: 700, color: col[i], align: "center", baseline: "middle" });
+        // 데이터: 클럭 엣지 뒤 t_cq에 나와 논리를 d 동안 지나고, 다음 플롭 앞에서 기다린다
+        var ph = ((t - t0) % T + T) % T, u = PB.clamp((ph - TCQ) / d, 0, 1), px = ph < TCQ ? X[i] + fw - 6 : a + 6 + u * (b - a - 12);
+        if (u > 0 && u < 1) { ctx.strokeStyle = K.alpha(P.warn, 0.8); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(Math.max(a, px - 34), my); ctx.lineTo(px, my); ctx.stroke(); }
+        K.ball(ctx, px, my, 6.5, P.warn, { glow: true });
+      });
+      // 클럭: 뿌리에서 세 플롭으로. 늦추는 쪽 가지에 지연 버퍼를 넣는다
+      var root = X[1] + fw / 2 - (nar ? 34 : 52), nb = Math.min(4, Math.ceil(Math.abs(x) / 65));
+      ctx.strokeStyle = P.ok; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X[0] + fw / 2, cy); ctx.lineTo(X[2] + fw / 2, cy); X.forEach(function (q) { ctx.moveTo(q + fw / 2, cy); ctx.lineTo(q + fw / 2, y + fh); }); ctx.stroke();
+      X.forEach(function (q, i) {
+        var late = i === 1 ? x > 0 : x < 0;
+        if (late) { ctx.save(); ctx.translate(q + fw / 2, 0); for (var k = 0; k < nb; k++) { ctx.save(); ctx.translate(0, cy - 7 - k * 7.5); ctx.rotate(-Math.PI / 2); buf(ctx, 0, 0, 4.6, P.ok); ctx.restore(); } ctx.restore(); }
+        var ph = ((t - edge[i]) % T + T) % T, fl = Math.max(0, 1 - ph / 70);
+        if (fl > 0) K.glow(ctx, q + fw / 2, my, 46, P.ok, 0.55 * fl);
+        K.rrect(ctx, q, y, fw, fh, 6); ctx.fillStyle = K.mix(P.surface, P.ok, 0.08 + 0.5 * fl); ctx.fill(); ctx.strokeStyle = P.text; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(q + fw / 2 - 7, y + fh); ctx.lineTo(q + fw / 2, y + fh - 9); ctx.lineTo(q + fw / 2 + 7, y + fh); ctx.stroke();
+        K.text(ctx, "FF_" + (i + 1), q + fw / 2, y + 17, { size: 13, weight: 750, color: P.text, align: "center", baseline: "middle" });
+      });
+      K.badge(ctx, "클럭", root, cy, { size: 11, color: P.ok });
+      K.text(ctx, x === 0 ? "x = 0" : x > 0 ? "FF_2를 " + x + " ps 늦춤" : (nar ? "FF_1·FF_3 " : "FF_1·FF_3을 ") + -x + " ps 늦춤", X[1] + fw / 2 + 12, cy + 14, { size: 11.5, weight: 650, color: P.ok, baseline: "middle", halo: true });
+      return cy + 24;
+    }
+    function timing(ctx, w, y0, P, d1, d2, m, x, T, t) {
+      var nar = w < 460, L = nar ? 44 : 62, t0 = Math.min(0, x) - 30, t1 = Math.max(T, T + x) + 40, X = function (q) { return L + (q - t0) / (t1 - t0) * (w - L - 14); }, rh = 52;
+      [[0, x, d1, P.accent], [x, 0, d2, P.accent2]].forEach(function (r, i) {
+        var y = y0 + 16 + i * (rh + 8), la = r[0], cap = T + r[1], arr = la + TCQ + r[2], slack = cap - TSU - arr, fast = la + TCQ + m * r[2], hold = fast - (r[1] + TH), by = y + 12, bh = 20;
+        K.text(ctx, "FF_" + (i + 1) + "→" + "FF_" + (i + 2), 4, by + bh / 2, { size: nar ? 11 : 12, weight: 700, color: r[3], baseline: "middle" });
+        ctx.fillStyle = K.alpha(P.text, 0.05); ctx.fillRect(L, by, w - L - 14, bh);
+        ctx.fillStyle = P.dim; ctx.fillRect(X(la), by, X(la + TCQ) - X(la), bh);
+        ctx.fillStyle = r[3]; ctx.fillRect(X(la + TCQ), by, X(arr) - X(la + TCQ), bh);
+        ctx.fillStyle = K.alpha(P.warn, 0.85); ctx.fillRect(X(cap - TSU), by, X(cap) - X(cap - TSU), bh);
+        if (slack > 1) { ctx.fillStyle = K.alpha(P.ok, 0.25); ctx.fillRect(X(arr), by, X(cap - TSU) - X(arr), bh); }
+        if (X(arr) - X(la + TCQ) > 44) K.text(ctx, "d_" + (i + 1), (X(la + TCQ) + X(arr)) / 2, by + bh / 2, { size: 12, weight: 700, color: K.isDark() ? "#0c1322" : "#fff", align: "center", baseline: "middle" });
+        if (X(cap - TSU) - X(arr) > 58) K.text(ctx, "여유 " + Math.round(slack), (X(arr) + X(cap - TSU)) / 2, by + bh / 2, { size: 11.5, weight: 700, color: P.ok, align: "center", baseline: "middle" });
+        // 클럭 엣지: 보내는 쪽(실선 아래 화살표)과 받는 쪽
+        [[la, "보냄"], [cap, "받음"]].forEach(function (e) { ctx.strokeStyle = P.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(e[0]), by - 6); ctx.lineTo(X(e[0]), by + bh + 5); ctx.stroke(); K.text(ctx, e[1], X(e[0]), by - 12, { size: 11, weight: 600, color: P.dim, align: "center", baseline: "middle" }); });
+        // 홀드: 받는 플롭의 같은 엣지 + t_h 전에 새 데이터가 오면 위반
+        var hc = hold < 0 ? P.bad : P.ok, hy = by + bh + 9;
+        K.arrow(ctx, X(r[1] + TH), hy, X(fast), hy, { color: hc, width: 2, head: 6 }); ctx.fillStyle = hc; ctx.fillRect(X(r[1] + TH) - 1, hy - 5, 2, 10);
+        var hx = Math.max(X(r[1] + TH), X(fast)) + 7; K.text(ctx, "홀드 여유 " + Math.round(hold) + " ps" + (hold < 0 ? " 위반" : ""), hx, hy + 1, { size: 11, weight: 650, color: hc, baseline: "middle" });
+      });
+      var yb = y0 + 16 + 2 * (rh + 8) - 6, tx = X(t); ctx.strokeStyle = K.alpha(P.warn, 0.9); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(tx, y0 + 18); ctx.lineTo(tx, yb); ctx.stroke();
+      return yb;
+    }
     cv = PB.canvas("#us-cv", function (ctx, w, h) {
-      var P = PB.palette(), d1 = g1(), d2 = g2(), m = gm(), x = gx();
+      var P = PB.palette(), d1 = g1(), d2 = g2(), m = gm(), x = gx(), nar = w < 460;
       var T1 = function (s) { return TCQ + d1 + TSU - s; }, T2 = function (s) { return TCQ + d2 + TSU + s; };
       var hHi = TCQ + m * d1 - TH, hLo = TH - TCQ - m * d2; // 홀드 허용: hLo ≤ x ≤ hHi
       var a = [], b = [], mx = [];
       for (var s = -250; s <= 250; s += 5) { a.push([s, T1(s)]); b.push([s, T2(s)]); mx.push([s, Math.max(T1(s), T2(s))]); }
       var bands = [];
-      if (hLo > -250) bands.push({ x0: -250, x1: Math.min(250, hLo), color: "color-mix(in srgb, " + P.bad + " 16%, transparent)" });
-      if (hHi < 250) bands.push({ x0: Math.max(-250, hHi), x1: 250, color: "color-mix(in srgb, " + P.bad + " 16%, transparent)" });
-      var tm = Math.max(T1(x), T2(x));
-      PB.chart(ctx, null, { x: [-250, 250], y: [0, 1200], xLabel: "FF₂ 클럭 스큐 x (ps)", yLabel: "필요한 주기 (ps)",
+      if (hLo > -250) bands.push({ x0: -250, x1: Math.min(250, hLo), color: K.alpha(P.bad, 0.16) });
+      if (hHi < 250) bands.push({ x0: Math.max(-250, hHi), x1: 250, color: K.alpha(P.bad, 0.16) });
+      var tm = Math.max(T1(x), T2(x)), t = tt * tm;
+      var y1 = pipeline(ctx, w, P, d1, d2, x, tm, t), y2 = timing(ctx, w, y1, P, d1, d2, m, x, tm, t);
+      var ch = PB.chart(ctx, { x: 56, y: y2 + 26, w: w - 74, h: h - y2 - 70 }, { x: [-250, 250], y: [0, 1200], yTicks: 4, xLabel: "FF_2 클럭 스큐 x (ps)", yLabel: "주기 (ps)",
         bands: bands,
         series: [{ data: a, color: P.accent, width: 1.6, dash: [5, 4] }, { data: b, color: P.accent2, width: 1.6, dash: [5, 4] }, { data: mx, color: P.text, width: 2.6 }],
-        vlines: [{ x: x, color: P.warn, label: "x = " + x + " ps" }],
-        points: [{ x: x, y: tm, color: P.warn, r: 5, label: Math.round(tm) + " ps" }] });
-      ctx.font = PB.font(12); ctx.textAlign = "right"; ctx.textBaseline = "alphabetic";
-      ctx.fillStyle = P.accent; ctx.fillText("1단 셋업: tcq+d₁+tsu − x", w - 26, 34);
-      ctx.fillStyle = P.accent2; ctx.fillText("2단 셋업: tcq+d₂+tsu + x", w - 26, 52);
-      ctx.fillStyle = P.bad; ctx.fillText("붉은 영역 = 홀드 위반", w - 26, 70);
+        points: [{ x: x, y: tm, color: P.warn, r: 6 }] });
+      K.text(ctx, "최소 주기 " + Math.round(tm) + " ps" + (bands.length ? " · 붉은 영역은 홀드 위반" : ""), ch.box.x, ch.box.y - 11, { size: 12, weight: 700, color: P.text, baseline: "middle" });
+      K.text(ctx, "1단 셋업", ch.X(-240), ch.Y(T1(-240) > 1020 ? T1(-240) - 110 : T1(-240) + 90), { size: 11.5, weight: 700, color: P.accent, baseline: "middle", halo: true });
+      K.text(ctx, "2단 셋업", ch.X(240), ch.Y(T2(240) > 1020 ? T2(240) - 110 : T2(240) + 90), { size: 11.5, weight: 700, color: P.accent2, align: "right", baseline: "middle", halo: true });
       var hs = Math.min(TCQ + m * d1 - TH - x, TCQ + m * d2 + x - TH);
       PB.stat("us-o-0", small(Math.round(Math.max(T1(0), T2(0))), "ps → " + (1000 / Math.max(T1(0), T2(0))).toFixed(2) + " GHz"));
       PB.stat("us-o-x", small(Math.round(tm), "ps → " + (1000 / tm).toFixed(2) + " GHz"));
       PB.stat("us-o-h", '<span style="color:' + (hs < 0 ? P.bad : P.ok) + '">' + Math.round(hs) + "</span><small>ps" + (hs < 0 ? " 위반" : "") + "</small>");
-    }, { aspect: 0.62, minHeight: 320, maxHeight: 440 });
+    }, { height: function (w) { return w < 460 ? 560 : 535; } });
+    K.animate(cv, function (dt) { tt = (tt + dt / 3.2) % 1; });
   })();
 
   /* ---------------- H-트리 생성기 */

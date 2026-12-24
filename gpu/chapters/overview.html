@@ -10,7 +10,9 @@
 <meta name="description" content="CPU와 GPU는 같은 실리콘 면적을 어떻게 다르게 쓰는가. 지연 최적화와 처리량 최적화, 그래픽 가속기에서 AI 가속기까지의 역사, 가상 기준 칩 GX-1의 피크 연산과 패키지 3D 해부, 레인에서 랙까지의 계층, 연산과 데이터 이동의 에너지, 면적·대역폭·전력·원가 네 가지 예산을 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="GP"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -145,7 +147,7 @@
         <div class="stat"><span class="k">빠른 쪽</span><span class="v" id="qu-o-w">—</span></div>
         <div class="stat"><span class="k">교차 작업 수</span><span class="v" id="qu-o-x">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① K = 1,000에서 N = 1,000이면 CPU 1.33 µs, GPU 7.5 µs로 CPU가 빠르다. 교차점은 약 4.6만 개다. ② N = 100만이면 CPU 163 µs, GPU 39 µs다. N을 더 키우면 비는 FP32 피크 비 59.0 / 12.3 ≈ 4.8에 다가간다. ③ "선형"으로 바꾸고 N을 30만–200만 사이에서 움직이면 GPU 곡선이 웨이브(SM 144 × 2,048 = 294,912개)마다 약 10 µs씩 계단으로 오른다. K를 100으로 줄이면 5 µs 실행 준비가 상대적으로 커져 교차점이 약 39만 개로 밀린다.</div>
+      <div class="sim-note">장면은 같은 작업 더미를 두 칩이 처리하는 과정을 같은 시간 자로 천천히 되돌린 것이다. 칩 안의 칸 하나가 코어나 SM 하나이고, 켜진 높이가 그 안에서 도는 작업의 비율이다. 해볼 것: ① K = 1,000에서 N = 1,000이면 CPU 1.33 µs, GPU 7.5 µs로 CPU가 빠르다. 교차점은 약 4.6만 개다. ② N = 100만이면 CPU 163 µs, GPU 39 µs다. N을 더 키우면 비는 FP32 피크 비 59.0 / 12.3 ≈ 4.8에 다가간다. ③ "선형"으로 바꾸고 N을 30만–200만 사이에서 움직이면 GPU 곡선이 웨이브(SM 144 × 2,048 = 294,912개)마다 약 10 µs씩 계단으로 오른다. K를 100으로 줄이면 5 µs 실행 준비가 상대적으로 커져 교차점이 약 39만 개로 밀린다.</div>
     </div>
     <p><b>왜 이렇게 설계하는가.</b> GPU는 작은 일을 빨리 끝내는 능력을 포기하고 그 면적을 동시성에 쓴다. 스레드 수천 개의 문맥을 레지스터 파일에 올려 두려면 SM당 256 KB의 레지스터가 필요하고, 그 SRAM은 캐시 대신 다이를 차지한다. 이 거래는 작업이 수만 개 이상일 때만 이득이므로, GPU는 행렬곱·그래픽처럼 같은 일이 대량으로 반복되는 워크로드를 위한 칩이다. 비싼 것은 칩이 아니라 칩이 노는 시간이다.</p>
   </section>
@@ -883,37 +885,93 @@ function bwStr(b) { return b >= 1e15 ? fx(b / 1e15, 2) + " PB/s" : b >= 1e12 ? f
 
 /* 2. 작업 큐 */
 (function () {
-  const N = GP.range("qu-n", (v) => comma(Math.pow(10, v)), () => cv.redraw());
-  const K = GP.range("qu-k", (v) => comma(Math.pow(10, v)), () => cv.redraw());
-  const ax = GP.seg("qu-ax", () => cv.redraw());
+  const S = window.SimKit, WAVE = QM.gpu.units * QM.gpu.slots;
+  const CPUSLOT = QM.cpu.perClk * QM.cpu.lat;   // 코어 하나가 한꺼번에 쥐는 작업: 32 FMA/clk × 지연 4 clk = 128
+  const N = GP.range("qu-n", (v) => comma(Math.pow(10, v)), upd);
+  const K = GP.range("qu-k", (v) => comma(Math.pow(10, v)), upd);
+  const ax = GP.seg("qu-ax", upd);
   const xMemo = {};
   const cross = (k) => (k in xMemo ? xMemo[k] : (xMemo[k] = crossover(k)));
-  const cv = GP.canvas(document.getElementById("qu-cv"), (ctx, w, h) => {
-    const P = GP.palette(), n = Math.round(Math.pow(10, N())), k = Math.round(Math.pow(10, K()));
-    const log = ax() === "log";
-    const cs = [], gs = [];
+  const short = (v) => v >= 1e6 ? comma(v / 1e4) + "만" : v >= 1e4 ? (v / 1e4).toFixed(1).replace(".0", "") + "만" : comma(v);
+  let cv = null, m = null, ph = 0.05;           // ph: 0–1은 큰 쪽 완료 시간까지 진행, 1–1.35는 결과를 보여 주며 멈춤
+  function upd() {
+    const n = Math.round(Math.pow(10, N())), k = Math.round(Math.pow(10, K())), log = ax() === "log", cs = [], gs = [];
     if (log) {
-      for (let lg = 2; lg <= 7.5; lg += 0.01) { const m = Math.round(Math.pow(10, lg)); cs.push([m, cpuTime(m, k) * 1e6]); gs.push([m, gpuTime(m, k) * 1e6]); }
+      for (let lg = 2; lg <= 7.5; lg += 0.01) { const q = Math.round(Math.pow(10, lg)); cs.push([q, cpuTime(q, k) * 1e6]); gs.push([q, gpuTime(q, k) * 1e6]); }
     } else {
       const xmax = Math.max(2e6, n * 1.2);
-      for (let i = 0; i <= 600; i++) { const m = Math.max(1, Math.round(xmax * i / 600)); cs.push([m, cpuTime(m, k) * 1e6]); gs.push([m, gpuTime(m, k) * 1e6]); }
+      for (let i = 0; i <= 600; i++) { const q = Math.max(1, Math.round(xmax * i / 600)); cs.push([q, cpuTime(q, k) * 1e6]); gs.push([q, gpuTime(q, k) * 1e6]); }
     }
-    const xr = log ? [100, 3.16e7] : [0, cs[cs.length - 1][0]];
-    const ymax = log ? Math.max(cs[cs.length - 1][1], gs[gs.length - 1][1]) * 1.3 : Math.max(gs[gs.length - 1][1], cs[cs.length - 1][1] * 0.6) * 1.1;
-    const ymin = log ? Math.min(cs[0][1], gs[0][1]) * 0.6 : 0;
-    const x = cross(k), tc = cpuTime(n, k) * 1e6, tg = gpuTime(n, k) * 1e6;
-    const pts = [{ x: n, y: tc, color: P.ctrl, r: 4 }, { x: n, y: tg, color: P.compute, r: 4 }];
-    const vl = [{ x: n, color: P.dim, dash: [3, 3], label: "N" }];
-    if (isFinite(x) && x >= xr[0] && x <= xr[1]) vl.push({ x: x, color: P.warn, dash: [5, 4], label: "교차" });
-    GP.chart(ctx, null, {
-      x: xr, y: [ymin, ymax], logX: log, logY: log, xLabel: "작업 수 N", yLabel: "완료 시간 (µs)",
-      series: [{ data: cs, color: P.ctrl, width: 2.2, label: "CPU (SC-64)" }, { data: gs, color: P.compute, width: 2.2, label: "GPU (GX-1)" }],
-      vlines: vl, points: pts, legend: "tl", hover: true
+    m = { n, k, log, cs, gs, x: cross(k), tc: cpuTime(n, k), tg: gpuTime(n, k), full: Math.ceil(Math.ceil(n / QM.gpu.units) / QM.gpu.slots) - 1, tw: gpuTime(WAVE, k) - QM.gpu.t0 };
+    GP.stat("qu-o-c", tStr(m.tc)); GP.stat("qu-o-g", tStr(m.tg));
+    GP.stat("qu-o-w", m.tc < m.tg ? "CPU (" + fx(m.tg / m.tc, 1) + "배)" : "GPU (" + fx(m.tc / m.tg, 1) + "배)");
+    GP.stat("qu-o-x", isFinite(m.x) ? "약 " + comma(m.x) + "개" : "범위 밖");
+    cv && cv.redraw();
+  }
+  // 시각 t에 끝난 작업·칩 안의 작업·대기 작업. CPU는 끝난 자리를 바로 채우고, GPU는 웨이브가 통째로 바뀐다.
+  function cpuAt(t) { const done = m.n * Math.min(1, t / m.tc), go = Math.min(m.n, done + QM.cpu.units * CPUSLOT); return { done, inside: go - done, wait: m.n - go }; }
+  function gpuAt(t) {
+    const el = t - QM.gpu.t0;
+    if (el <= 0) return { done: 0, inside: 0, wait: m.n, launch: true };
+    if (t >= m.tg) return { done: m.n, inside: 0, wait: 0 };
+    const i = Math.min(m.full, Math.floor(el / m.tw)), size = i < m.full ? WAVE : m.n - WAVE * m.full, span = i < m.full ? m.tw : m.tg - QM.gpu.t0 - m.full * m.tw;
+    const f = Math.min(1, (el - i * m.tw) / span);
+    return { done: i * WAVE + f * size, inside: (1 - f) * size, wait: m.n - i * WAVE - size, wave: i + 1 };
+  }
+  function pile(ctx, x, top, bot, w, v, col, name, P) {
+    const st = Math.min(w / 10, (bot - top - 14) / 10), nd = v > 0 ? Math.max(1, Math.round(100 * v / m.n)) : 0, x0 = x + (w - st * 10) / 2, y0 = top + st * 10;
+    ctx.fillStyle = S.alpha(P.text, 0.05); S.rrect(ctx, x0 - 3, top - 3, st * 10 + 6, st * 10 + 6, 4); ctx.fill();
+    for (let i = 0; i < nd; i++) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x0 + (i % 10 + 0.5) * st, y0 - (Math.floor(i / 10) + 0.5) * st, st * 0.36, 0, Math.PI * 2); ctx.fill(); }
+    S.text(ctx, name + " " + short(v), x + w / 2, bot + 1, { size: 11, weight: 600, color: P.dim, align: "center", baseline: "bottom" });
+  }
+  function lane(ctx, x, y, w, h, o, t, Tmax, P) {
+    const q = o.at(t), nar = w < 420, qw = nar ? 66 : 98, gap = nar ? 15 : 34, top = y + 29, bot = y + h - 19, fin = t >= o.T, run = !fin && !q.launch;
+    S.stage(ctx, x, y, w, h);
+    S.text(ctx, o.name, x + 10, y + 7, { size: 11.5, weight: 700, color: o.col, align: "left", baseline: "top" });
+    S.text(ctx, fin ? "완료 " + tStr(o.T) : tStr(t) + " / " + tStr(o.T), x + w - 10, y + 7, { size: 11.5, weight: 700, color: fin ? P.ok : P.text, align: "right", baseline: "top" });
+    pile(ctx, x + 8, top, bot, qw, q.wait, P.faint, "대기", P);
+    pile(ctx, x + w - 8 - qw, top, bot, qw, q.done, o.col, "완료", P);
+    // 칩: 칸 하나가 코어 또는 SM, 채운 높이가 그 안에서 돌고 있는 작업의 비율
+    const dx = x + 8 + qw + gap, dw = w - 16 - 2 * qw - 2 * gap, dh = bot - top - 16, rows = o.units / o.cols, cw = (dw - 8) / o.cols, ch = (dh - 2) / rows;
+    S.rrect(ctx, dx, top - 3, dw, dh + 6, 5); ctx.fillStyle = "#121b2d"; ctx.fill(); ctx.strokeStyle = S.alpha(o.col, 0.7); ctx.lineWidth = 1.2; ctx.stroke();
+    const each = q.inside / o.units, frac = Math.min(1, each / o.slots), lit = Math.min(o.units, Math.ceil(q.inside));
+    for (let i = 0; i < o.units; i++) {
+      const cx = dx + 4 + (i % o.cols) * cw, cy = top + 1 + Math.floor(i / o.cols) * ch, iw = cw - 1.4, ih = ch - 1.4;
+      ctx.fillStyle = "rgba(255,255,255,.09)"; ctx.fillRect(cx + 0.7, cy + 0.7, iw, ih);
+      if (i < lit) { const f = Math.max(1.4, ih * frac); ctx.fillStyle = o.glow; ctx.fillRect(cx + 0.7, cy + 0.7 + ih - f, iw, f); }
+    }
+    const msg = q.launch ? "커널 실행 준비 5 µs" : fin ? "빈 칩" : (o.wave && m.full > 0 ? "웨이브 " + q.wave + "/" + (m.full + 1) + " · " : "") + (nar ? "" : o.unit + "마다 ") + comma(each) + "/" + comma(o.slots);
+    if (q.launch) { S.rrect(ctx, dx + dw / 2 - 62, top + dh / 2 - 11, 124, 22, 11); ctx.fillStyle = "rgba(6,10,20,.8)"; ctx.fill(); S.text(ctx, msg, dx + dw / 2, top + dh / 2 + 0.5, { size: 11.5, weight: 700, color: "#ffd18a", align: "center", baseline: "middle" }); }
+    else S.text(ctx, msg, dx + dw / 2, bot + 1, { size: 11, weight: 600, color: P.dim, align: "center", baseline: "bottom" });
+    // 들어가고 나가는 작업
+    const my = top + dh / 2;
+    [[x + 8 + qw + 3, dx - 3, q.wait > 0 && run, P.faint], [dx + dw + 3, x + w - 8 - qw - 3, run, o.col]].forEach((a) => {
+      S.arrow(ctx, a[0], my, a[1], my, { color: S.alpha(a[3], a[2] ? 0.9 : 0.35), width: 1.3, head: 6 });
+      if (a[2] && !nar) for (let i = 0; i < 3; i++) { const f = (ph * 14 + i / 3) % 1; S.ball(ctx, S.lerp(a[0], a[1] - 5, f), my, 2.6, a[3]); }
     });
-    GP.stat("qu-o-c", tStr(tc / 1e6)); GP.stat("qu-o-g", tStr(tg / 1e6));
-    GP.stat("qu-o-w", tc < tg ? "CPU (" + fx(tg / tc, 1) + "배)" : "GPU (" + fx(tc / tg, 1) + "배)");
-    GP.stat("qu-o-x", isFinite(x) ? "약 " + comma(x) + "개" : "범위 밖");
-  }, { aspect: 0.55, minHeight: 260, maxHeight: 380, hover: true });
+    // 두 줄이 함께 쓰는 시간 자
+    const bx = x + 8, bw = w - 16, by = y + h - 13;
+    ctx.fillStyle = S.alpha(P.text, 0.08); ctx.fillRect(bx, by, bw, 6);
+    ctx.fillStyle = S.alpha(o.col, 0.3); ctx.fillRect(bx, by, bw * o.T / Tmax, 6);
+    ctx.fillStyle = o.col; ctx.fillRect(bx, by, bw * Math.min(t, o.T) / Tmax, 6);
+    if (o.t0) { ctx.fillStyle = S.alpha(P.warn, 0.85); ctx.fillRect(bx, by, bw * Math.min(t, o.t0) / Tmax, 6); }
+  }
+  upd();
+  cv = GP.canvas(document.getElementById("qu-cv"), (ctx, w, h) => {
+    const P = GP.palette(), Tmax = Math.max(m.tc, m.tg), t = Math.min(1, ph) * Tmax, rh = 138, nar = w < 460;
+    lane(ctx, 8, 6, w - 16, rh, { name: "CPU SC-64" + (nar ? "" : " · 코어 64개"), unit: "코어", units: 64, cols: 16, slots: CPUSLOT, col: P.ctrl, glow: "#ff9a4d", T: m.tc, at: cpuAt }, t, Tmax, P);
+    lane(ctx, 8, 6 + rh + 6, w - 16, rh, { name: "GPU GX-1" + (nar ? "" : " · SM 144개"), unit: "SM", units: 144, cols: 18, slots: QM.gpu.slots, col: P.compute, glow: "#5fdc8a", T: m.tg, t0: QM.gpu.t0, wave: true, at: gpuAt }, t, Tmax, P);
+    const by = 6 + 2 * rh + 6 + 16, xr = m.log ? [100, 3.16e7] : [0, m.cs[m.cs.length - 1][0]], cE = m.cs[m.cs.length - 1][1], gE = m.gs[m.gs.length - 1][1];
+    const ymax = m.log ? Math.max(cE, gE) * 1.3 : Math.max(gE, cE * 0.6) * 1.1, ymin = m.log ? Math.min(m.cs[0][1], m.gs[0][1]) * 0.6 : 0;
+    const vl = [{ x: m.n, color: P.dim, dash: [3, 3], label: "N" }];
+    if (isFinite(m.x) && m.x >= xr[0] && m.x <= xr[1]) vl.push({ x: m.x, color: P.warn, dash: [5, 4], label: "교차" });
+    GP.chart(ctx, { x: 58, y: by, w: w - 58 - 18, h: h - by - 44 }, {
+      x: xr, y: [ymin, ymax], logX: m.log, logY: m.log, xLabel: "작업 수 N", yLabel: "완료 시간 (µs)",
+      series: [{ data: m.cs, color: P.ctrl, width: 2.2, label: "CPU" }, { data: m.gs, color: P.compute, width: 2.2, label: "GPU" }],
+      vlines: vl, points: [{ x: m.n, y: m.tc * 1e6, color: P.ctrl, r: 4.5 }, { x: m.n, y: m.tg * 1e6, color: P.compute, r: 4.5 }], legend: "tl"
+    });
+  }, { height: (w) => (w < 460 ? 560 : 510) });
+  S.animate(cv, (dt) => { ph += dt / 5; if (ph > 1.35) ph = 0; });
 })();
 
 /* 3. 피크 계산기 */

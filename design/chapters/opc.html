@@ -10,7 +10,9 @@
 <meta name="description" content="그린 다각형은 그대로 찍히지 않는다. 2D 공중상 시뮬레이터로 선 끝 후퇴·모서리 둥글림·등방-조밀 바이어스를 보고, 규칙 기반 OPC(바이어스·해머헤드·세리프·SRAF)와 모델 기반 OPC 반복, 피치별 CD와 공정 창을 직접 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="../js/optics.js"></script>
 <style>
   .opc-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--text-dim); padding: 10px 18px; border-top: 1px solid var(--border); }
@@ -163,7 +165,7 @@
         <div class="stat"><span class="k">CD 범위 (최적 초점)</span><span class="v" id="tp-o-r">—</span></div>
         <div class="stat"><span class="k">최대 초점 민감도</span><span class="v" id="tp-o-f">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 실선은 최적 초점, 점선은 흐린 초점의 CD다. 두 곡선의 차이가 큰 피치가 공정 창이 좁은 피치다. ② 바이어스 표는 최적 초점에서 CD를 평평하게 만들지만 초점 민감도는 고치지 못한다. ③ SRAF는 넓은 피치의 초점 민감도까지 줄인다(기본 초점 이탈 60 nm에서 최대 약 14 nm → 11 nm). 그래도 남는 나쁜 피치는 설계 규칙으로 금지한다. 첨단 공정의 게이트·M1이 <b>한 가지 피치</b>만 허용하는 이유다. (ArF 액침 NA 1.35, 환형 조명 σ 0.6~0.9, 이진 마스크의 1D 부분 결맞음 결상. ProcessBook 4장과 같은 엔진이다. 임계값은 피치 2×선폭 조밀 배열에서 CD가 설계값이 되도록 맞췄다. SRAF는 피치 300 nm 이상에 폭 22 nm, 선에서 95 nm)</div>
+      <div class="sim-note">맨 위는 고른 피치의 단면이다. 마스크를 지난 빛의 세기가 임계값보다 낮은 곳에 레지스트가 남는다(점선 상자는 설계 폭). 가운데는 모든 피치의 빛을 옆으로 이어 붙인 것으로, 흰 선이 지금 초점에서 인쇄된 가장자리다. 가운데 그림이나 그래프를 좌우로 끌면 피치가 바뀌고, 처음에는 초점에 가장 민감한 피치를 보인다. 해볼 것: ① 실선은 최적 초점, 점선은 흐린 초점의 CD다. 두 곡선의 차이가 큰 피치가 공정 창이 좁은 피치다. ② 바이어스 표는 최적 초점에서 CD를 평평하게 만들지만 초점 민감도는 고치지 못한다. ③ SRAF는 넓은 피치의 초점 민감도까지 줄인다(기본 초점 이탈 60 nm에서 최대 약 14 nm → 11 nm). 그래도 남는 나쁜 피치는 설계 규칙으로 금지한다. 첨단 공정의 게이트·M1이 <b>한 가지 피치</b>만 허용하는 이유다. (ArF 액침 NA 1.35, 환형 조명 σ 0.6~0.9, 이진 마스크의 1D 부분 결맞음 결상. ProcessBook 4장과 같은 엔진이다. 임계값은 피치 2×선폭 조밀 배열에서 CD가 설계값이 되도록 맞췄다. SRAF는 피치 300 nm 이상에 폭 22 nm, 선에서 95 nm)</div>
     </div>
   </section>
 
@@ -454,7 +456,7 @@
 
   /* ---------------- 3. through-pitch (1D, 부분 결맞음 · ProcessBook 결상 엔진) */
   (function () {
-    var cv, cache = {}, rr = PB.debounce(function () { cv && cv.redraw(); }, 60);
+    var K = window.SimKit, cv, cache = {}, D = null, pick = null, G = null, fan = document.createElement("canvas"), fanKey = "", rr = PB.debounce(function () { cv && cv.redraw(); }, 60);
     var gW = PB.range("tp-w", function (v) { return v + " nm"; }, rr);
     var gF = PB.range("tp-f", function (v) { return v + " nm"; }, rr);
     var cb = document.getElementById("tp-b"), cs = document.getElementById("tp-s");
@@ -474,23 +476,78 @@
       }
       return (cache[key] = { th: th, rows: rows });
     }
+    // 입력이 바뀔 때만 피치마다 상을 계산해 두고, 그림과 그래프가 같은 결과를 쓴다
+    function data() {
+      var W = gW(), z = gF(), B = cb.checked, S = cs.checked, key = [W, z, B, S].join(); if (D && D.key === key) return D;
+      var tb = table(W, S);
+      D = { key: key, W: W, z: z, th: tb.th, worst: 0, rows: tb.rows.map(function (r) {
+        var mw = B ? r.bw : W, i0 = img(r.p, mw, 0, S), i1 = z ? img(r.p, mw, z, S) : i0;
+        return { p: r.p, bw: r.bw, mw: mw, i0: i0, i1: i1, c0: OPT.cd(i0, tb.th, "line"), c1: OPT.cd(i1, tb.th, "line"), sraf: S && r.p >= 300 };
+      }) };
+      D.rows.forEach(function (r, i) { var q = D.rows[D.worst]; if (Math.abs(r.c1 - r.c0) > Math.abs(q.c1 - q.c0)) D.worst = i; });
+      return D;
+    }
+    function at(im, x) { var N = im.I.length, u = ((x / im.P) % 1 + 1) % 1 * N, i = Math.floor(u), f = u - i; return im.I[i % N] * (1 - f) + im.I[(i + 1) % N] * f; }
+    // 고른 피치의 단면: 마스크 → 공중상 → 레지스트
+    function section(ctx, b, r, d, P) {
+      var span = Math.max(260, Math.min(480, r.p * 1.25)), X = function (x) { return b.x + b.w / 2 + x / span * b.w / 2; }, nar = b.w < 420, my = b.y + 26, iy = b.y + 98, ih = 56, ry = b.y + 106, rh = 20, k, m = Math.ceil(span / r.p) + 1;
+      K.stage(ctx, b.x, b.y, b.w, b.h);
+      ctx.save(); K.rrect(ctx, b.x, b.y, b.w, b.h, 8); ctx.clip();
+      ctx.fillStyle = K.alpha("#7fb4e6", K.isDark() ? 0.25 : 0.35); ctx.fillRect(b.x, my - 7, b.w, 7);
+      ctx.fillStyle = K.isDark() ? "#cbd5e1" : "#26303f";
+      for (k = -m; k <= m; k++) { ctx.fillRect(X(k * r.p - r.mw / 2), my, X(r.mw) - X(0), 6);
+        if (r.sraf) [-1, 1].forEach(function (s) { var c = k * r.p + s * (r.mw / 2 + 95 + 11); if (r.mw / 2 + 95 + 22 < r.p / 2) ctx.fillRect(X(c - 11), my, X(22) - X(0), 6); }); }
+      // 공중상: 임계값 아래(어두운 곳)가 선으로 남는다
+      var Y = function (v) { return iy - Math.min(1.35, v) / 1.35 * ih; }, path = function (im) { ctx.beginPath(); for (var q = 0; q <= 200; q++) { var x = -span + 2 * span * q / 200; ctx[q ? "lineTo" : "moveTo"](X(x), Y(at(im, x))); } };
+      path(r.i1); ctx.lineTo(b.x + b.w, iy); ctx.lineTo(b.x, iy); ctx.closePath(); ctx.fillStyle = K.alpha(P.accent2, 0.14); ctx.fill();
+      if (d.z) { path(r.i0); ctx.strokeStyle = P.accent; ctx.lineWidth = 1.5; ctx.stroke(); }
+      path(r.i1); ctx.strokeStyle = P.accent2; ctx.lineWidth = 2.2; ctx.setLineDash(d.z ? [6, 4] : []); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = P.warn; ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(b.x, Y(d.th)); ctx.lineTo(b.x + b.w, Y(d.th)); ctx.stroke(); ctx.setLineDash([]);
+      K.block(ctx, b.x, ry + rh, b.w, b.y + b.h - ry - rh, "si", { r: 0 });
+      for (k = -m; k <= m; k++) { var xl = X(k * r.p - r.c1 / 2), ww = X(r.c1) - X(0); if (r.c1 > 0) K.block(ctx, xl, ry, ww, rh, "resist", { r: 2 }); ctx.strokeStyle = P.text; ctx.lineWidth = 1; ctx.setLineDash([2, 2]); ctx.strokeRect(X(k * r.p - d.W / 2), ry - 0.5, X(d.W) - X(0), rh); ctx.setLineDash([]); }
+      ctx.restore();
+      var t = function (s, x, y, o) { K.text(ctx, s, x, y, Object.assign({ size: 11, weight: 650, color: P.text, baseline: "middle", halo: true }, o)); };
+      t("피치 " + r.p + " nm", b.x + 8, b.y + 11, { size: 12, weight: 750 }); t((nar ? "인쇄 " : "마스크 " + r.mw.toFixed(0) + " → 인쇄 ") + r.c0.toFixed(0) + (d.z ? " / 흐림 " + (r.c1 > 0 ? r.c1.toFixed(0) + " nm" : "사라짐") : " nm"), b.x + b.w - 8, b.y + 11, { size: 12, align: "right" });
+      t("마스크", b.x + 8, my + 13); t("임계값", b.x + b.w - 8, Y(d.th) + 9, { align: "right", color: P.warn }); t("레지스트", b.x + 8, ry + rh + 9, { color: "#fff", halo: "rgba(10,16,28,.7)" });
+    }
     cv = PB.canvas("#tp-cv", function (ctx, w, h) {
-      var P = PB.palette(), W = gW(), z = gF(), tb = table(W, cs.checked);
+      var P = PB.palette(), d = data(), W = d.W, z = d.z, R = d.rows, nar = w < 460;
       var a = [], b = [], mn = 1e9, mx = 0, fs = 0;
-      tb.rows.forEach(function (r) {
-        var mw = cb.checked ? r.bw : W, c0 = CD(r.p, mw, 0, tb.th, cs.checked), c1 = z ? CD(r.p, mw, z, tb.th, cs.checked) : c0;
-        a.push([r.p, c0]); b.push([r.p, c1]); mn = Math.min(mn, c0); mx = Math.max(mx, c0); fs = Math.max(fs, Math.abs(c1 - c0));
+      R.forEach(function (r) { a.push([r.p, r.c0]); b.push([r.p, r.c1]); mn = Math.min(mn, r.c0); mx = Math.max(mx, r.c0); fs = Math.max(fs, Math.abs(r.c1 - r.c0)); });
+      var ix = pick == null ? d.worst : PB.clamp(Math.round((pick - R[0].p) / 10), 0, R.length - 1), r = R[ix];
+      section(ctx, { x: 10, y: 6, w: w - 20, h: 146 }, r, d, P);
+      // 부채 그림: 가로 피치, 세로 웨이퍼 위 위치. 색은 빛의 세기, 흰 선은 인쇄된 선의 가장자리
+      var F = { x: 54, y: 180, w: w - 70, h: 150 }, S = 260, pm = R[R.length - 1].p, X = function (p) { return F.x + (p - R[0].p) / (800 - R[0].p) * F.w; }, Y = function (x) { return F.y + F.h / 2 - x / S * F.h / 2; };
+      var dpr = ctx.getTransform().a, key = [d.key, w, dpr].join();
+      if (key !== fanKey) {
+        fanKey = key; fan.width = Math.round(F.w * dpr); fan.height = Math.round(F.h * dpr); var g = fan.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        K.heat(g, { x: 0, y: 0, w: F.w, h: F.h }, function (u, v) { var i = PB.clamp(Math.round(u * (800 - R[0].p) / 10), 0, R.length - 1); return PB.clamp(at(R[i].i1, (0.5 - v) * 2 * S) / 1.3, 0, 1); }, { map: "inferno", nx: R.length * 2, ny: 120 });
+      }
+      ctx.save(); K.rrect(ctx, F.x, F.y, F.w, F.h, 6); ctx.clip(); ctx.drawImage(fan, F.x, F.y, F.w, F.h);
+      for (var k = -4; k <= 4; k++) [-1, 1].forEach(function (s) {
+        ctx.setLineDash([3, 3]); ctx.strokeStyle = "rgba(120,220,255,.75)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(R[0].p), Y(k * R[0].p + s * W / 2)); ctx.lineTo(X(pm), Y(k * pm + s * W / 2)); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.7; ctx.beginPath(); var up = false; R.forEach(function (q) { if (!(q.c1 > 0)) { up = false; return; } ctx[up ? "lineTo" : "moveTo"](X(q.p), Y(k * q.p + s * q.c1 / 2)); up = true; }); ctx.stroke();
       });
-      var bw = tb.rows.map(function (r) { return [r.p, r.bw]; });
-      PB.chart(ctx, null, { x: [2 * W, 800], y: [Math.max(0, W - 40), W + 40], xLabel: "피치 (nm)", yLabel: "인쇄 CD (nm)",
+      ctx.strokeStyle = P.warn; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(r.p), F.y); ctx.lineTo(X(r.p), F.y + F.h); ctx.stroke(); ctx.restore();
+      ctx.strokeStyle = P.border; ctx.lineWidth = 1; K.rrect(ctx, F.x, F.y, F.w, F.h, 6); ctx.stroke();
+      K.text(ctx, nar ? "흰 선 인쇄 · 하늘 점선 설계" : "피치마다 웨이퍼에 닿는 빛 · 흰 선은 인쇄된 가장자리, 하늘 점선은 설계", F.x, F.y - 11, { size: 11.5, weight: 650, color: P.text, baseline: "middle" });
+      [-200, 0, 200].forEach(function (q) { K.text(ctx, q < 0 ? "−200" : String(q), F.x - 6, Y(q), { size: 11, color: P.dim, align: "right", baseline: "middle" }); });
+      ctx.save(); ctx.translate(12, F.y + F.h / 2); ctx.rotate(-Math.PI / 2); K.text(ctx, "위치 (nm)", 0, 0, { size: 11, color: P.dim, align: "center", baseline: "middle" }); ctx.restore();
+      var bw = R.map(function (q) { return [q.p, q.bw]; }), cy = F.y + F.h + 28;
+      G = PB.chart(ctx, { x: F.x, y: cy, w: F.w, h: h - cy - 44 }, { x: [2 * W, 800], y: [Math.max(0, W - 40), W + 40], yTicks: 4, xLabel: "피치 (nm)", yLabel: "인쇄 CD (nm)",
         series: [{ data: a, color: P.accent, width: 2.6 }, { data: b, color: P.accent2, width: 2, dash: [6, 4] }].concat(cb.checked ? [{ data: bw, color: P.faint, width: 1.4, dash: [2, 3] }] : []),
-        hlines: [{ y: W, color: P.faint, label: "설계 " + W + " nm" }], bands: cs.checked ? [{ x0: 300, x1: 800, color: PB.color("accent-2-soft") }] : [] });
-      ctx.font = PB.font(11); ctx.textAlign = "right"; ctx.textBaseline = "top";
-      ctx.fillStyle = P.accent; ctx.fillText("최적 초점", w - 24, 22); ctx.fillStyle = P.accent2; ctx.fillText("초점 " + z + " nm (점선)", w - 24, 38);
-      if (cb.checked) { ctx.fillStyle = P.faint; ctx.fillText("점점선: 바이어스 표의 마스크 폭", w - 24, 54); }
+        hlines: [{ y: W, color: P.faint, label: "설계 " + W }], bands: cs.checked ? [{ x0: 300, x1: 800, color: PB.color("accent-2-soft") }] : [],
+        vlines: [{ x: r.p, color: P.warn, dash: [] }], points: [{ x: r.p, y: r.c0, color: P.accent, r: 5 }, { x: r.p, y: r.c1, color: P.accent2, r: 5 }] });
+      var lx = F.x, ly = cy - 11; [["최적 초점", P.accent], ["초점 이탈 " + z + " nm", P.accent2]].concat(cb.checked ? [["마스크 폭", P.dim]] : []).forEach(function (q) { ctx.fillStyle = q[1]; ctx.fillRect(lx, ly - 1.5, 14, 3); K.text(ctx, q[0], lx + 19, ly, { size: 11.5, weight: 650, color: q[1], baseline: "middle" }); lx += 19 + K.textWidth(ctx, q[0], { size: 11.5, weight: 650 }) + 14; });
       PB.stat("tp-o-r", small(Math.round(mn) + " ~ " + Math.round(mx), "nm"));
       PB.stat("tp-o-f", small(Math.round(fs), "nm"));
-    }, { aspect: 0.6, minHeight: 300, maxHeight: 420 });
+    }, { height: function () { return 540; } });
+    // 부채 그림과 그래프를 좌우로 끌면 단면의 피치가 바뀐다
+    var el = document.getElementById("tp-cv"), on = false; el.style.touchAction = "pan-y";
+    var go = function (e) { var q = el.getBoundingClientRect(); pick = PB.clamp(D.rows[0].p + (e.clientX - q.left - G.box.x) / G.box.w * (800 - D.rows[0].p), D.rows[0].p, 800); cv.redraw(); };
+    el.addEventListener("pointerdown", function (e) { if (G && e.clientY - el.getBoundingClientRect().top > 174) { on = true; go(e); } });
+    el.addEventListener("pointermove", function (e) { if (on) go(e); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { el.addEventListener(n, function () { on = false; }); });
   })();
 })();
 </script>

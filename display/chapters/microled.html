@@ -9,7 +9,9 @@
 <title>마이크로LED 원리: 측벽 손실·매스 트랜스퍼·QD-OLED · DisplayBook</title>
 <meta name="description" content="무기 LED의 밴드갭과 ABC 효율 모델, 칩 크기에 따른 측벽 손실, 매스 트랜스퍼와 수율, QD-OLED·QD-EL·QNED까지 시뮬레이터와 3D로 익힌다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -222,7 +224,7 @@
         <div class="stat"><span class="k">IQE @ 100 A/cm²</span><span class="v" id="abc-100">—</span></div>
         <div class="stat"><span class="k">IQE @ 0.1 A/cm²</span><span class="v" id="abc-01">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: A를 키우면(결함 증가) 곡선 전체가 내려가고 정점이 고전류 쪽으로 밀린다. C를 키우면 드룹이 빨라진다. 활성층을 두껍게 하면 같은 J에서 n이 줄어 드룹이 완화되지만, 실제 InGaN에서는 정공이 p쪽 첫 우물에 몰려 효과가 제한적이다.</div>
+      <div class="sim-note">위 세 칸은 같은 LED에 전류를 0.1 A/cm², 정점, 100 A/cm²로 흘렸을 때다. 파란 전자와 붉은 정공이 활성층에서 만나 빛(파란 물결), 결함의 열(주황 고리), 오제(튕겨 나가는 붉은 운반자) 가운데 하나로 끝나고, 그 비율은 모델의 몫을 따른다. 활성층 높이는 두께 d에, × 표시 수는 A의 로그에 맞췄다. 해볼 것: ① A를 10⁸로 키우면(결함 증가) 최대 IQE가 61.3 %에서 33.3 %로 내려가고 정점이 26.2에서 481 A/cm²로 밀린다. ② A를 되돌리고 C를 10⁻²⁹로 키우면 100 A/cm²에서 드룹이 7 %에서 38 %로 커진다. ③ C를 되돌리고 활성층을 30 nm로 두껍게 하면 같은 J에서 n이 줄어 드룹이 거의 사라진다. 다만 실제 InGaN에서는 정공이 p쪽 첫 우물에 몰려 효과가 제한적이다.</div>
     </div>
 
     <div class="callout deep"><strong>심화: 드룹의 원인 논쟁</strong><p>2007년경까지 드룹의 원인은 전자 누설, 결함, 오제 등 여러 가설이 맞섰다. 2013년 오제 과정으로 튀어 오른 고에너지 전자를 직접 검출한 실험이 나오며 오제 재결합이 주원인으로 받아들여졌다. 디스플레이용 마이크로LED에서는 드룹보다 정반대 쪽, 즉 <em>너무 낮은 전류</em>에서 A항이 지배하는 영역이 훨씬 더 큰 문제다. 다음 두 절의 주제다.</p></div>
@@ -900,39 +902,88 @@
      2) ABC 모델
      ================================================================ */
   (function () {
-    var cv, ga, gb, gc, gd;
-    function draw(ctx, w, h) {
-      var P = DB.palette();
-      var A = Math.pow(10, ga()), B = Math.pow(10, gb()), C = Math.pow(10, gc()), d = gd() * 1e-7;
-      var cu = curve(A, B, C, d, 1e-3, 1e3, 140);
-      var frac = document.getElementById("abc-frac").checked;
-      var series = [{ data: cu.map(function (p) { return [p[0], p[1].iqe]; }), color: P.accent, width: 2.8 }];
-      if (frac) {
-        series.push({ data: cu.map(function (p) { return [p[0], p[1].fa]; }), color: P.warn, width: 1.6, dash: [6, 4] });
-        series.push({ data: cu.map(function (p) { return [p[0], p[1].fc]; }), color: P.bad, width: 1.6, dash: [2, 3] });
-      }
+    var cv, ga, gb, gc, gd, S = window.SimKit, st = null, rnd = S.rng(13), chips = [[], [], []], due = [0, 0, 0], clock = 0, geo = { w: 160, ya: 100, da: 20, y0: 60 };
+    var spot = []; for (var i0 = 0; i0 < 40; i0++) spot.push([(0.13 + i0 * 0.618034) % 1, rnd()]);
+    function calc() {
+      var A = Math.pow(10, ga()), B = Math.pow(10, gb()), C = Math.pow(10, gc()), d = gd() * 1e-7, key = [A, B, C, d].join(); if (st && st.key === key) return;
       var pk = peakOf(A, B, C, d);
-      var ch = DB.chart(ctx, null, { x: [1e-3, 1e3], y: [0, 1], logX: true, xLabel: "전류 밀도 J (A/cm²)", yLabel: "비율", series: series,
-        bands: [{ x0: 0.005, x1: 0.5, color: P.grid }],
-        points: pk.J > 1e-3 && pk.J < 1e3 ? [{ x: pk.J, y: pk.iqe, color: P.accent, r: 5, label: "정점" }] : [] });
-      ctx.font = "12px " + sans(); ctx.textAlign = "left"; ctx.textBaseline = "top";
-      var lx = ch.box.x + 10, ly = ch.box.y + 6;
-      ctx.fillStyle = P.accent; ctx.fillText("━ IQE (복사)", lx, ly);
-      if (frac) { ctx.fillStyle = P.warn; ctx.fillText("╍ SRH 손실 비율", lx, ly + 16); ctx.fillStyle = P.bad; ctx.fillText("┅ 오제 손실 비율", lx, ly + 32); }
-      ctx.fillStyle = P.dim; ctx.textAlign = "center"; ctx.fillText("디스플레이 영역", ch.X(0.05), ch.box.y + ch.box.h - 18);
+      st = { key: key, A: A, d: gd(), cu: curve(A, B, C, d, 1e-3, 1e3, 140), pk: pk, op: [0.1, pk.J, 100].map(function (J) { var q = iqeAt(J, A, B, C, d); return { J: J, f: [q.iqe, q.fa, q.fc], n: q.n }; }) };
       DB.stat("abc-pk", pct(pk.iqe));
       DB.stat("abc-jp", DB.fmt(pk.J, 3) + " <small>A/cm²</small>");
       var i100 = iqeAt(100, A, B, C, d).iqe, i01 = iqeAt(0.1, A, B, C, d).iqe;
       DB.stat("abc-100", pct(i100) + " <small>(드룹 " + pct(1 - i100 / pk.iqe, 0) + ")</small>");
       DB.stat("abc-01", pct(i01));
+      chips = [[], [], []];
     }
-    var r = function () { cv && cv.redraw(); };
+    // 재결합 하나: 전자와 정공이 만난 뒤(0.4 s) 몫대로 빛·결함 열·오제 가운데 하나로 끝난다
+    function step(dt) {
+      clock += dt;
+      for (var k = 0; k < 3; k++) {
+        due[k] += dt * 9;
+        while (due[k] > 1) { due[k] -= 1; var u = rnd(), f = st.op[k].f, ty = u < f[0] ? 0 : u < f[0] + f[1] ? 1 : 2, nd = defects(), s = spot[Math.floor(rnd() * nd)]; chips[k].push({ ty: ty, t: 0, x: ty === 1 ? s[0] : 0.06 + 0.88 * rnd(), y: ty === 1 ? s[1] : 0.2 + 0.6 * rnd(), a: (rnd() - 0.5) * 0.9, dn: rnd() < 0.5 ? 1 : -1 }); }
+        chips[k] = chips[k].filter(function (e) { e.t += dt; return e.t < (e.ty === 0 ? 1.7 : 1.25); });
+      }
+    }
+    function defects() { return Math.round(DB.clamp(2 + (Math.log10(st.A) - 5) * 5, 2, 22)); }
+    function chip(ctx, x, y, w, h, k, P, nar) {
+      var o = st.op[k], E = "#6db3ff", H = "#ff8f9c", ph = "#5aa0ff", lt = "#c5d1ea", da = 9 + 1.05 * st.d, yn = y + h - 52, ya = yn - 34 - da, yp = ya - 26, xi = x + 8, wi = w - 16;
+      S.stage(ctx, x, y, w, h, "vacuum");
+      ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip();
+      S.glow(ctx, x + w / 2, yp, w * 0.62, ph, 0.62 * o.f[0]);
+      [[yp, 26, "#6a4a86", "p-GaN"], [ya, da, "#3b5fa8", ""], [ya + da, 34, "#3f4f78", "n-GaN"]].forEach(function (b) { ctx.fillStyle = b[2]; ctx.fillRect(xi, b[0], wi, b[1]); });
+      ctx.fillStyle = "#c9a24a"; ctx.fillRect(xi, yp - 4, wi, 4);
+      ctx.fillStyle = "rgba(140,190,255,.18)"; ctx.fillRect(xi, ya, wi, da);
+      ctx.strokeStyle = "rgba(255,255,255,.3)"; ctx.lineWidth = 1; ctx.strokeRect(xi + 0.5, ya, wi - 1, da);
+      // 결함(×)과 떠다니는 운반자: 운반자 수는 밀도 n의 로그
+      var nd = defects(); ctx.strokeStyle = "#ffc061"; ctx.lineWidth = 1.3;
+      for (var i = 0; i < nd; i++) { var dx = xi + 5 + spot[i][0] * (wi - 10), dy = ya + 3 + spot[i][1] * (da - 6); ctx.beginPath(); ctx.moveTo(dx - 2.5, dy - 2.5); ctx.lineTo(dx + 2.5, dy + 2.5); ctx.moveTo(dx + 2.5, dy - 2.5); ctx.lineTo(dx - 2.5, dy + 2.5); ctx.stroke(); }
+      var nc = Math.round(DB.clamp((Math.log10(Math.max(o.n, 1e10)) - 15) * 5, 1, 24));
+      for (i = 0; i < nc; i++) { var s = spot[39 - i], wob = Math.sin(clock * 1.7 + i * 2.1) * 3; S.ball(ctx, xi + 16 + s[0] * (wi - 24) + wob, ya + da + 6 + s[1] * 22, 2.2, E); S.ball(ctx, xi + 16 + ((s[0] + 0.37) % 1) * (wi - 24) - wob, yp + 5 + s[1] * 16, 2.2, H); }
+      chips[k].forEach(function (e) {
+        var px = xi + 5 + e.x * (wi - 10), py = ya + 3 + e.y * (da - 6), T = 0.4;
+        if (e.t < T) { var q = S.ease(e.t / T); S.ball(ctx, px + e.a * 20 * (1 - q), S.lerp(ya + da + 18, py + 2, q), 2.5, E); S.ball(ctx, px - e.a * 20 * (1 - q), S.lerp(yp + 10, py - 2, q), 2.5, H); return; }
+        var t = e.t - T;
+        if (e.ty === 0) {   // 빛
+          var yy = py - 150 * t, al = DB.clamp((yy - y - 26) / 26, 0, 1), xx = px + e.a * (py - yy) * 0.45; if (t < 0.18) S.glow(ctx, px, py, 13, "#bcd8ff", 0.8 * (1 - t / 0.18));
+          if (al > 0) { ctx.globalAlpha = al; ctx.strokeStyle = "#8fc0ff"; ctx.lineWidth = 1.7; ctx.beginPath(); for (var z = 0; z <= 18; z++) { var yz = yy + z, xz = xx - e.a * z * 0.45 + 2.6 * Math.sin(z * 0.95 + e.t * 9); z ? ctx.lineTo(xz, yz) : ctx.moveTo(xz, yz); } ctx.stroke(); S.glow(ctx, xx, yy, 7, "#a9cfff", 0.8); ctx.globalAlpha = 1; }
+        } else if (e.ty === 1) { var a1 = 1 - t / 0.85; S.glow(ctx, px, py, 8 + 12 * t, "#ff9a2e", 0.9 * a1); ctx.strokeStyle = "rgba(255,178,84," + a1 + ")"; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(px, py, 3 + 13 * t, 0, 6.283); ctx.stroke(); }   // 결함에서 열
+        else { var a2 = 1 - t / 0.85, L = 46 * (1 - Math.exp(-t * 7)), bx = px + (e.a > 0 ? 1 : -1) * L * 0.75, byy = py + e.dn * L * 0.6; ctx.strokeStyle = "rgba(255,86,104," + 0.8 * a2 + ")"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, byy); ctx.stroke(); ctx.globalAlpha = a2; S.ball(ctx, bx, byy, 3.1, "#ff5668", { glow: 0.6 }); ctx.globalAlpha = 1; }   // 세 번째 운반자가 튕겨 나감
+      });
+      S.badge(ctx, "p", xi + 9, yp + 13, { size: 11, weight: 700, pad: 5, bg: "#4c3362", fg: "#f0e0ff", border: false }); S.badge(ctx, "n", xi + 9, ya + da + 17, { size: 11, weight: 700, pad: 5, bg: "#2d3a5e", fg: "#dbe7ff", border: false });
+      // 100개 가운데 몫
+      var bx0 = xi, yb = y + h - 40, cols = ["#5aa0ff", "#ffb04a", "#ff5668"], nm = ["빛", "결함", "오제"];
+      o.f.forEach(function (f, i) { var bw = wi * f; ctx.fillStyle = cols[i]; ctx.fillRect(bx0, yb, Math.max(0, bw - 0.6), 11); bx0 += bw; });
+      ctx.restore();
+      o.f.forEach(function (f, i) { S.text(ctx, nar ? Math.round(f * 100) + "%" : nm[i] + " " + Math.round(f * 100) + " %", xi + wi * [0, 0.5, 1][i], y + h - 14, { size: 11, weight: 650, color: cols[i], align: ["left", "center", "right"][i], baseline: "middle" }); });
+      S.text(ctx, (k === 1 ? "정점 " : "") + (o.J < 1e5 ? DB.fmt(o.J, 3) : S.num(o.J, 3)) + (nar ? "" : " A/cm²"), x + 9, y + 8, { size: 12, weight: 700, color: "#fff", align: "left", baseline: "top" });
+      if (!nar) S.text(ctx, "n " + S.num(o.n, 2), x + w - 9, y + 9, { size: 11, color: lt, align: "right", baseline: "top" });
+    }
+    function draw(ctx, w, h) {
+      calc();
+      var P = DB.palette(), nar = w < 460, gap = nar ? 5 : 10, cw = (w - 16 - 2 * gap) / 3, ch0 = nar ? 232 : 248;
+      for (var k = 0; k < 3; k++) chip(ctx, 8 + k * (cw + gap), 28, cw, ch0, k, P, nar);
+      S.caption(ctx, nar ? "전류 밀도(A/cm²)별 재결합" : "전류 밀도 셋에서 전자와 정공이 어떻게 사라지는가 · ×: 결함", 10, 8);
+      var frac = document.getElementById("abc-frac").checked, by = 28 + ch0 + 20;
+      var series = [{ data: st.cu.map(function (p) { return [p[0], p[1].iqe]; }), color: P.accent, width: 2.8, label: "IQE (빛)" }];
+      if (frac) {
+        series.push({ data: st.cu.map(function (p) { return [p[0], p[1].fa]; }), color: P.warn, width: 1.6, dash: [6, 4], label: nar ? "결함" : "결함(SRH) 손실" });
+        series.push({ data: st.cu.map(function (p) { return [p[0], p[1].fc]; }), color: P.bad, width: 1.6, dash: [2, 3], label: nar ? "오제" : "오제 손실" });
+      }
+      DB.chart(ctx, { x: 48, y: by + 14, w: w - 64, h: h - by - 60 }, { x: [1e-3, 1e3], y: [0, 1], logX: true, yTicks: 4, xLabel: "전류 밀도 J (A/cm²)", yLabel: "비율", series: series, legend: "above",
+        bands: [{ x0: 0.005, x1: 0.5, color: S.alpha(P.text, 0.07) }],
+        after: function (c, m) { S.text(c, nar ? "디스플레이" : "디스플레이 영역", m.X(0.05), m.Y(0.5), { size: 11, weight: 600, color: P.dim, align: "center", baseline: "middle", halo: true }); },
+        points: st.op.filter(function (o) { return o.J > 1e-3 && o.J < 1e3; }).map(function (o) { return { x: o.J, y: o.f[0], color: P.accent, r: o.J === st.pk.J ? 6 : 4.5, label: o.J === st.pk.J ? "정점" : "" }; }) });
+    }
+    var r = function () { if (!cv) return; calc(); warm(); cv.redraw(); };
+    function warm() { if (!chips[0].length) for (var i = 0; i < 60; i++) step(0.03); }
     ga = DB.range("abc-a", function (v) { return sci(Math.pow(10, v)) + " s⁻¹"; }, r);
     gb = DB.range("abc-b", function (v) { return sci(Math.pow(10, v)) + " cm³/s"; }, r);
     gc = DB.range("abc-c", function (v) { return sci(Math.pow(10, v)) + " cm⁶/s"; }, r);
     gd = DB.range("abc-d", function (v) { return v + " nm"; }, r);
     document.getElementById("abc-frac").addEventListener("change", r);
-    cv = DB.canvas("#cv-abc", draw, { aspect: NARROW() ? 0.9 : 0.62, minHeight: 300 });
+    calc(); warm();
+    cv = DB.canvas("#cv-abc", draw, { height: function (w) { return w < 460 ? 480 : 500; } });
+    S.animate(cv, step);
   })();
 
   /* ================================================================

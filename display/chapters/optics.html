@@ -9,7 +9,9 @@
 <title>디스플레이 광학: 반사 방지·원편광판·햇빛 가독성 · DisplayBook</title>
 <meta name="description" content="프레넬 반사와 광학 접착, 반사 방지 박막, OLED 원편광판, 주변광 명암비와 햇빛 가독성, 시야각 색 변화와 프라이버시 필름을 시뮬레이터로 배운다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <style>
   .fig-lg svg .t, .fig-lg svg .t-acc { font-size: 16px; }
   .fig-lg svg .t-dim { font-size: 14px; }
@@ -181,7 +183,7 @@
         <div class="stat"><span class="k">브루스터 θB</span><span class="v" id="o-fr-tb">—</span></div>
         <div class="stat"><span class="k">임계각 θc</span><span class="v" id="o-fr-tc">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① n = 1.52에서 0°~40°까지 비편광 반사율이 거의 4%로 평평하다가 60° 이후 급증하는 것 — 비스듬히 볼수록 화면에 비친 상이 진해지는 이유다. ② "매질 → 공기"로 바꾸면 브루스터 각이 33.3°로 줄고, 임계각을 넘는 순간 R = 1(전반사). ③ n을 2.0(ITO, SiNx)으로 올리면 수직 반사가 11%로 뛰어오른다.</div>
+      <div class="sim-note">위 두 칸은 같은 빛을 s 편광과 p 편광으로 나눠 쏜 것이다. 빛다발의 폭이 전력의 몫이고, 흰 점(광자)도 같은 확률로 갈라진다. 해볼 것: ① n = 1.52에서 0°~40°까지 비편광 반사율이 거의 4 %로 평평하다가 60°를 넘으면 급히 커진다. 비스듬히 볼수록 화면에 비친 상이 진해지는 이유다. ② 입사각을 56.5°로 두면 p 편광의 반사 빛다발이 사라진다(브루스터 각). s 편광은 15.6 %가 남는다. ③ "매질 → 공기"로 바꾸면 브루스터 각이 33.3°로 줄고, 임계각 41.1°를 넘는 순간 R = 1(전반사)이 되어 투과 빛다발이 없어진다. ④ n을 2.0(ITO, SiNx)으로 올리면 수직 반사가 11 %로 뛰어오른다.</div>
     </div>
 
     <div class="table-wrap"><table>
@@ -925,43 +927,81 @@
 
   /* ============================================== Sim 2: Fresnel curves */
   (function () {
-    let dir = "ext";
-    const gN = DB.range("fr-n", (v) => v.toFixed(2), () => cv.redraw());
-    const gA = DB.range("fr-a", (v) => v.toFixed(1) + "°", () => cv.redraw());
-    DB.seg("fr-dir", (v) => { dir = v; cv.redraw(); });
-    $("fr-log").addEventListener("change", () => cv.redraw());
-    const cv = DB.canvas($("cv-fresnel"), draw, { aspect: 0.6, maxHeight: 400 });
-    function draw(ctx, w, h) {
-      const P = DB.palette();
-      const n = gN(), n1 = dir === "ext" ? 1 : n, n2 = dir === "ext" ? n : 1;
-      const lg = $("fr-log").checked;
-      const S = [], Pp = [], A = [];
-      for (let a = 0; a <= 90; a += 0.25) {
-        const f = fresnel(n1, n2, Math.min(a, 89.999) * D2R);
-        S.push([a, f.Rs]); Pp.push([a, f.Rp]); A.push([a, f.R]);
-      }
-      const tb = Math.atan(n2 / n1) * R2D, tc = n1 > n2 ? Math.asin(n2 / n1) * R2D : NaN;
-      const a = gA(), f = fresnel(n1, n2, a * D2R);
-      const close = isFinite(tc) && Math.abs(tc - tb) < 14;
-      const vl = [{ x: tb, color: P.warn, label: close ? "" : "θB " + tb.toFixed(1) + "°" }];
-      if (isFinite(tc)) vl.push({ x: tc, color: P.bad, label: close ? "θB·θc" : "θc " + tc.toFixed(1) + "°" });
-      vl.push({ x: a, color: P.faint, dash: [2, 3] });
-      DB.chart(ctx, null, {
-        x: [0, 90], y: lg ? [1e-4, 1] : [0, 1], logY: lg, xLabel: "입사각 θ (°)", yLabel: "반사율",
-        yFmt: (v) => (lg ? (v * 100 >= 1 ? v * 100 : (v * 100).toPrecision(1)) + "%" : Math.round(v * 100) + "%"),
-        series: [
-          { data: S.map(([x, y]) => [x, lg ? Math.max(y, 1e-6) : y]), color: P.accent2, width: 2 },
-          { data: Pp.map(([x, y]) => [x, lg ? Math.max(y, 1e-6) : y]), color: P.warn, width: 2 },
-          { data: A.map(([x, y]) => [x, lg ? Math.max(y, 1e-6) : y]), color: P.accent, width: 2.6 },
-        ],
-        vlines: vl,
-        points: [{ x: a, y: lg ? Math.max(f.R, 1e-4) : f.R, color: P.accent, label: pct(f.R) }],
-        xTicks: [0, 15, 30, 45, 60, 75, 90],
-      });
+    const S = window.SimKit; let dir = "ext", st = null, due = 0; const rnd = S.rng(21); let ph = [];
+    const gN = DB.range("fr-n", (v) => v.toFixed(2), draw);
+    const gA = DB.range("fr-a", (v) => v.toFixed(1) + "°", draw);
+    DB.seg("fr-dir", (v) => { dir = v; draw(); });
+    $("fr-log").addEventListener("change", draw);
+    function calc() {
+      const n = gN(), a = gA(), key = [n, a, dir].join(); if (st && st.key === key) return;
+      const n1 = dir === "ext" ? 1 : n, n2 = dir === "ext" ? n : 1, cs = [[], [], []];
+      for (let q = 0; q <= 90; q += 0.25) { const f = fresnel(n1, n2, Math.min(q, 89.999) * D2R); cs[0].push([q, f.Rs]); cs[1].push([q, f.Rp]); cs[2].push([q, f.R]); }
+      const f = fresnel(n1, n2, a * D2R), s2 = n1 / n2 * Math.sin(a * D2R);
+      st = { key, n, n1, n2, a, f, cs, tb: Math.atan(n2 / n1) * R2D, tc: n1 > n2 ? Math.asin(n2 / n1) * R2D : NaN, t2: s2 < 1 ? Math.asin(s2) : NaN };
+      ph = [];
       DB.stat("o-fr-rs", pct(f.Rs)); DB.stat("o-fr-rp", pct(f.Rp)); DB.stat("o-fr-r", pct(f.R));
-      DB.stat("o-fr-r0", pct(R0(n1, n2))); DB.stat("o-fr-tb", tb.toFixed(1) + "°");
-      DB.stat("o-fr-tc", isFinite(tc) ? tc.toFixed(1) + "°" : "없음 (소→밀)");
+      DB.stat("o-fr-r0", pct(R0(n1, n2))); DB.stat("o-fr-tb", st.tb.toFixed(1) + "°");
+      DB.stat("o-fr-tc", isFinite(st.tc) ? st.tc.toFixed(1) + "°" : "없음 (소→밀)");
     }
+    // 광자는 경계에서 확률 R로 되돌아가고 1 − R로 넘어간다. 매질 안에서는 1/n로 느리다.
+    function step(dt) {
+      due += dt * 26;
+      while (due > 1) { due -= 1; [0, 1].forEach((k) => ph.push({ k, s: -1, up: rnd() < (k ? st.f.Rp : st.f.Rs), o: rnd() - 0.5 })); }
+      ph.forEach((q) => { q.s += dt * 0.75 / (q.s < 0 || q.up ? st.n1 : st.n2); }); ph = ph.filter((q) => q.s < 1);
+    }
+    // 한 편광의 장면: 빛다발 폭 = 전력의 몫(입사 = 1)
+    function scene(ctx, x, y, w, h, k, P, nar) {
+      const R = k ? st.f.Rp : st.f.Rs, T = 1 - R, col = k ? "#ffb454" : "#7cc4ff", cx = x + w / 2, yi = y + h * 0.53, th = st.a * D2R, W = nar ? 15 : 20, lt = "#c5d1ea";
+      const L = Math.min((yi - y) / Math.max(0.01, Math.cos(th)), (w / 2) / Math.max(0.01, Math.sin(th))) + W, r2 = isFinite(st.t2) ? st.t2 : 0, L2 = Math.min((y + h - yi) / Math.max(0.01, Math.cos(r2)), (w / 2) / Math.max(0.01, Math.sin(r2))) + W;
+      S.stage(ctx, x, y, w, h, "vacuum");
+      ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip();
+      const den = (n) => "rgba(120,170,235," + (0.04 + 0.2 * (n - 1)).toFixed(3) + ")";
+      ctx.fillStyle = den(st.n1); ctx.fillRect(x, y, w, yi - y); ctx.fillStyle = den(st.n2); ctx.fillRect(x, yi, w, y + h - yi);
+      ctx.strokeStyle = "rgba(215,228,250,.75)"; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x, yi); ctx.lineTo(x + w, yi); ctx.stroke();
+      ctx.strokeStyle = "rgba(215,228,250,.35)"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(cx, y + 30); ctx.lineTo(cx, y + h - 26); ctx.stroke(); ctx.setLineDash([]);
+      const A = [cx - Math.sin(th) * L, yi - Math.cos(th) * L], B = [cx + Math.sin(th) * L, yi - Math.cos(th) * L], C = [cx + Math.sin(r2) * L2, yi + Math.cos(r2) * L2];
+      const beam = (p, q, f) => { if (f < 5e-4) return; const wd = W * f; [[wd + 7, 0.1 * Math.min(1, 0.3 + f)], [wd + 2, 0.22], [Math.max(0.7, wd), 0.5]].forEach(([lw, al]) => { ctx.strokeStyle = S.alpha(col, al); ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }); };
+      beam(A, [cx, yi], 1); beam([cx, yi], B, R);
+      if (T > 1e-6) beam([cx, yi], C, T);
+      else { const g = ctx.createLinearGradient(0, yi, 0, yi + 22); g.addColorStop(0, S.alpha(col, 0.5)); g.addColorStop(1, S.alpha(col, 0)); ctx.fillStyle = g; ctx.fillRect(cx - 34, yi, 68, 22); }   // 전반사: 스며든 빛만
+      ph.forEach((q) => {
+        if (q.k !== k) return;
+        const E = q.s < 0 ? A : q.up ? B : C, u = Math.abs(q.s), f = q.s < 0 ? 1 : q.up ? R : T, dx = E[0] - cx, dy = E[1] - yi, l = Math.hypot(dx, dy) || 1, of = q.o * W * f * 0.7;
+        S.ball(ctx, cx + dx * u - dy / l * of, yi + dy * u + dx / l * of, 2.1, "#ffffff");
+      });
+      // 편광 방향: s는 종이에 수직(⊙), p는 입사면 안(↔)
+      const m = 0.62, mx = A[0] + (cx - A[0]) * (1 - m), my = A[1] + (yi - A[1]) * (1 - m);
+      if (k) S.arrow(ctx, mx - Math.cos(th) * 17, my + Math.sin(th) * 17, mx + Math.cos(th) * 17, my - Math.sin(th) * 17, { color: "#fff", width: 1.8, both: true, head: 6 });
+      else { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.7; ctx.fillStyle = "#0b1428"; ctx.beginPath(); ctx.arc(mx, my, 6.5, 0, 6.283); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(mx, my, 2, 0, 6.283); ctx.fill(); }
+      ctx.restore();
+      const tag = { size: 12, weight: 750, bg: "rgba(6,10,20,.8)", border: false }; S.badge(ctx, k ? "p 편광" : "s 편광", x + 6, y + 17, Object.assign({ align: "left", fg: col }, tag));
+      S.badge(ctx, "반사 " + pct(R), x + w - 6, y + 17, Object.assign({ align: "right", fg: "#fff" }, tag));
+      S.badge(ctx, "투과 " + pct(T), x + 6, y + h - 17, Object.assign({ align: "left", fg: "#fff" }, tag));
+      const off = st.a > 74 ? W * 0.5 + 12 : 6, nm = (n) => (n === 1 ? "공기" : (nar ? "" : "매질 ") + "n " + n.toFixed(2));
+      S.text(ctx, nm(st.n1), x + 10, yi - off - (st.a > 74 ? 14 : 0), { size: 11, color: lt, align: "left", baseline: "bottom" }); S.text(ctx, nm(st.n2), x + 10, yi + off + 1, { size: 11, color: lt, align: "left", baseline: "top" });
+      const say = k && Math.abs(st.a - st.tb) < 1.6 ? "브루스터 각: 반사 없음" : T < 1e-6 ? "전반사" : "";
+      if (say) S.badge(ctx, say, x + 6, y + h - 41, { size: 11.5, align: "left", bg: "rgba(6,10,20,.82)", fg: col, border: false });
+    }
+    const cv = DB.canvas($("cv-fresnel"), (ctx, w, h) => {
+      calc();
+      const P = DB.palette(), nar = w < 460, gap = nar ? 6 : 12, sw = (w - 16 - gap) / 2, sh = nar ? 220 : 246, lg = $("fr-log").checked, { a, f, tb, tc } = st;
+      scene(ctx, 8, 8, sw, sh, 0, P, nar); scene(ctx, 8 + sw + gap, 8, sw, sh, 1, P, nar);
+      const by = sh + 26, near = isFinite(tc) && Math.abs(tc - tb) < 14, fl = (d) => d.map(([x, y]) => [x, lg ? Math.max(y, 1e-6) : y]);
+      const vl = [{ x: tb, color: P.warn, label: near ? "" : "θ_B " + tb.toFixed(1) + "°" }];
+      if (isFinite(tc)) vl.push({ x: tc, color: P.bad, label: near ? "" : "θ_c " + tc.toFixed(1) + "°" });
+      vl.push({ x: a, color: P.faint, dash: [2, 3] });
+      DB.chart(ctx, { x: 52, y: by, w: w - 70, h: h - by - 46 }, {
+        x: [0, 90], y: lg ? [1e-4, 1] : [0, 1], logY: lg, xLabel: "입사각 θ (°)", yLabel: "반사율", yTicks: 4,
+        yFmt: (v) => (lg ? (v * 100 >= 1 ? v * 100 : (v * 100).toPrecision(1)) + "%" : Math.round(v * 100) + "%"),
+        series: [{ data: fl(st.cs[0]), color: P.accent2, width: 2 }, { data: fl(st.cs[1]), color: P.warn, width: 2 }, { data: fl(st.cs[2]), color: P.accent, width: 2.6 }],
+        vlines: vl, xTicks: [0, 15, 30, 45, 60, 75, 90],
+        points: [{ x: a, y: lg ? Math.max(f.Rs, 1e-4) : f.Rs, color: P.accent2, r: 4 }, { x: a, y: lg ? Math.max(f.Rp, 1e-4) : f.Rp, color: P.warn, r: 4 }, { x: a, y: lg ? Math.max(f.R, 1e-4) : f.R, color: P.accent, r: 5.5 }],
+        after: (c, m) => { if (near) S.text(c, "θ_B " + tb.toFixed(1) + "° · θ_c " + tc.toFixed(1) + "°", m.X(tb) - 5, m.box.y + 6, { size: 11.5, weight: 600, color: P.bad, align: m.X(tb) - m.box.x > 130 ? "right" : "left", baseline: "top", halo: true }); },
+      });
+    }, { height: (w) => (w < 460 ? 460 : 500) });
+    function warm() { if (!ph.length) for (let i = 0; i < 70; i++) step(0.04); }
+    function draw() { if (!cv) return; calc(); warm(); cv.redraw(); }
+    draw(); S.animate(cv, step);
   })();
 
   /* ============================================== Sim 3: stack reflection */

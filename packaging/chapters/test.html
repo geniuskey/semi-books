@@ -10,7 +10,9 @@
 <meta name="description" content="번인과 욕조 곡선, 파이널 테스트와 테스트 이스케이프, KGD와 누적 수율, JEDEC 신뢰성 시험과 가속 모델, 불량 분석을 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="../js/pkg.js"></script>
 <!-- Cloudflare Web Analytics -->
 <!-- End Cloudflare Web Analytics -->
@@ -111,7 +113,7 @@
         <div class="stat"><span class="k">테스트 탈락률</span><span class="v" id="es-o-f">—</span></div>
         <div class="stat"><span class="k">목표 달성에 필요한 커버리지</span><span class="v" id="es-o-r">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 수율 90%에서 커버리지를 99% → 99.9%로 올리면 DPPM이 약 1/10로 준다. 가로축은 미검출 비율(1−T)의 로그 눈금이라 곡선이 거의 직선이다. ② 수율을 99%로 올리면 같은 커버리지에서도 DPPM이 크게 준다. 수율이 높은 공정이 품질에도 유리하다. ③ 목표를 10 DPPM으로 낮추면 필요한 커버리지가 얼마인지 본다. 구조 테스트만으로 닿기 어려운 영역이어서 번인·SLT가 더해진다. (윌리엄스–브라운 모형. 결함의 군집과 검출되지 않는 결함 종류는 무시)</div>
+      <div class="sim-note">장면은 칩이 테스터를 지나 출하 상자로 가는 길이다. 붉은 ×가 불량 칩이고, 걸러진 칩은 아래 통으로 떨어진다. 고장 후보 지도(넓은 화면)의 붉은 칸은 시험이 못 보는 자리, 오른쪽 상자의 붉은 점은 출하 1만 개에 섞이는 불량의 기댓값이다. 해볼 것: ① 수율 90%에서 커버리지를 99% → 99.9%로 올리면 1,053 DPPM이 105 DPPM으로 약 1/10이 된다. 상자의 붉은 점이 11개에서 1개로 준다. 가로축은 미검출 비율(1−T)의 로그 눈금이라 곡선이 거의 직선이다. ② 수율을 99%로 올리면 커버리지 99%에서도 100 DPPM이다. 수율이 높은 공정이 품질에도 유리하다. ③ 목표를 10 DPPM으로 낮추면 필요한 커버리지는 수율 90%에서 99.9905%다. 구조 테스트만으로 닿기 어려운 영역이어서 번인·SLT가 더해진다. (윌리엄스–브라운 모형. 결함의 군집과 검출되지 않는 결함 종류는 무시)</div>
     </div>
   </section>
 
@@ -356,27 +358,104 @@
   function ppm(x) { var v = x * 1e6; return v >= 100 ? Math.round(v).toLocaleString("en-US") : v >= 1 ? v.toFixed(1) : v.toFixed(2); }
 
   (function () {
-    var cv, rr = function () { cv && cv.redraw(); };
-    var gY = PB.range("es-y", function (v) { return v.toFixed(1) + "%"; }, rr);
-    var gT = PB.range("es-t", function (v) { return ((1 - Math.pow(10, -v)) * 100).toFixed(v > 3 ? 3 : v > 2 ? 2 : 1) + "%"; }, rr);
-    var gG = PB.range("es-g", function (v) { return Math.round(Math.pow(10, v)) + " DPPM"; }, rr);
+    var S = window.SimKit, NB = 10000, cv = null, m = null, rnd = S.rng(21), run = [], due = 0, tray = null, scan = 0, spot = [], gate = 0.62;   // gate: 벨트 위 테스터 자리(0~1)
+    for (var s0 = 0; s0 < 400; s0++) spot.push(Math.floor(rnd() * NB));   // 상자에서 이스케이프가 놓일 자리
+    var gY = PB.range("es-y", function (v) { return v.toFixed(1) + "%"; }, upd);
+    var gT = PB.range("es-t", function (v) { return ((1 - Math.pow(10, -v)) * 100).toFixed(v > 3 ? 3 : v > 2 ? 2 : 1) + "%"; }, upd);
+    var gG = PB.range("es-g", function (v) { return Math.round(Math.pow(10, v)) + " DPPM"; }, upd);
     function dl(Y, miss) { return 1 - Math.pow(Y, miss); }
     function curve(Y) { var d = []; for (var e = -4; e <= -0.699; e += 0.05) { var m = Math.pow(10, e); d.push([m * 100, dl(Y, m) * 1e6]); } return d; }
-    cv = PB.canvas("#es-cv", function (ctx, w, h) {
-      var P = PB.palette(), Y = gY() / 100, miss = Math.pow(10, -gT()), goal = Math.round(Math.pow(10, gG())), D = dl(Y, miss);
-      var c = PB.chart(ctx, null, { x: [20, 0.01], y: [1, 1e6], logX: true, logY: true, xTicks: [20, 10, 1, 0.1, 0.01],
-        xFmt: function (v) { return Number((100 - v).toFixed(2)) + "%"; }, xLabel: "테스트 커버리지 T", yLabel: "출하 불량률 (DPPM)",
-        series: [{ data: curve(0.5), color: P.faint, width: 1.4, dash: [5, 4] }, { data: curve(0.99), color: P.faint, width: 1.4, dash: [5, 4] }, { data: curve(Y), color: P.accent, width: 2.6 }],
-        hlines: [{ y: goal, color: P.accent2, label: "목표 " + goal + " DPPM" }],
-        points: [{ x: miss * 100, y: Math.max(D * 1e6, 1), color: P.accent }] });
-      ctx.font = PB.font(11); ctx.fillStyle = P.dim; ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.fillText("점선: 수율 50% (위) · 99% (아래)", c.box.x + 8, c.box.y + 6);
+    var C50 = curve(0.5), C99 = curve(0.99);   // 비교용 수율 50 %·99 %
+    function upd() {
+      var Y = gY() / 100, miss = Math.pow(10, -gT()), goal = Math.round(Math.pow(10, gG())), D = dl(Y, miss), fall = 1 - Math.pow(Y, 1 - miss);
+      m = { Y: Y, miss: miss, goal: goal, D: D, fall: fall, c: curve(Y), n: D * NB };
+      run.forEach(function (q) { if (q.x < gate - 0.08) kind(q); });
       PB.stat("es-o-d", small(ppm(D), "DPPM"));
-      PB.stat("es-o-f", small(((1 - Math.pow(Y, 1 - miss)) * 100).toFixed(2), "%"));
+      PB.stat("es-o-f", small((fall * 100).toFixed(2), "%"));
       var need = 1 - Math.log(1 - goal * 1e-6) / Math.log(Y);
       PB.stat("es-o-r", need <= 0 ? small("0", "% (테스트 없이 충족)") : small((need * 100).toFixed(need > 0.999 ? 4 : 3), "%"));
-    }, { aspect: 0.62, minHeight: 300, maxHeight: 430 });
-  })();
+      tray = null; cv && cv.redraw();
+    }
+    // 칩 하나의 운명: 탈락(fall), 양품(Y), 불량인데 통과(나머지)
+    function kind(q) { q.k = q.r < m.fall ? 1 : q.r < 1 - m.Y ? 2 : 0; }
+    function step(dt) {
+      scan += dt; due += dt * 1.9;
+      while (due > 1) { due -= 1; var q = { x: 0, y: 0, r: rnd() }; kind(q); run.push(q); }
+      run = run.filter(function (q) { if (q.k === 1 && q.x >= gate) q.y += dt * 1.6; else q.x += dt * 0.17; return q.x < 1 && q.y < 1; });
+    }
+    function chip(ctx, x, y, s, k, P) {
+      ctx.fillStyle = S.mat("metal")[2]; for (var i = 0; i < 3; i++) ctx.fillRect(x - s / 2 - 2.5, y - s / 2 + s * (0.2 + 0.25 * i), s + 5, 2);
+      S.rrect(ctx, x - s / 2, y - s / 2, s, s, 2.5); ctx.fillStyle = "#28344c"; ctx.fill(); ctx.strokeStyle = PB.isDark() ? "#8a9bbd" : "#111a2c"; ctx.lineWidth = 1; ctx.stroke();
+      if (k) { ctx.strokeStyle = "#ff6b6b"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - s * 0.24, y - s * 0.24); ctx.lineTo(x + s * 0.24, y + s * 0.24); ctx.moveTo(x + s * 0.24, y - s * 0.24); ctx.lineTo(x - s * 0.24, y + s * 0.24); ctx.stroke(); }
+      else { ctx.fillStyle = "#6fd6a0"; ctx.fillRect(x - s * 0.18, y - s * 0.18, s * 0.36, s * 0.36); }
+    }
+    // 출하 1만 개 상자(100 × 100): 붉은 점이 검사를 빠져나간 불량의 기댓값
+    function box(P, s) {
+      var c = document.createElement("canvas"), k = 3; c.width = c.height = Math.ceil(s * k); c.style.width = s; var x = c.getContext("2d"), a = c.width / 100, i;
+      x.fillStyle = S.alpha(P.ok, PB.isDark() ? 0.5 : 0.42); for (i = 0; i < NB; i++) x.fillRect((i % 100) * a + a * 0.14, Math.floor(i / 100) * a + a * 0.14, a * 0.72, a * 0.72);
+      var n = Math.round(m.n), rn = S.rng(5), rad = (n > 400 ? 1 : n > 60 ? 1.6 : 2.6) * k;
+      x.fillStyle = P.bad; for (i = 0; i < n; i++) { var p = i < 400 ? spot[i] : Math.floor(rn() * NB); x.beginPath(); x.arc(S.clamp((p % 100 + 0.5) * a, rad, c.width - rad), S.clamp((Math.floor(p / 100) + 0.5) * a, rad, c.height - rad), rad, 0, 7); x.fill(); }
+      return c;
+    }
+    function scene(ctx, x, y, w, h, P) {
+      var nar = w < 420, dark = PB.isDark(), bs = nar ? 150 : h - 66, bx = x + w - bs - 14, by = y + h - bs - 14, belt = y + (nar ? 70 : 84), ex = nar ? x + w - 10 : bx - 12, sz = nar ? 17 : 22, i;
+      S.stage(ctx, x, y, w, h);
+      var X = function (u) { return S.lerp(x + 12, ex, u); }, tx, tw = nar ? 66 : 92; gate = nar ? 0.28 : 0.62; tx = X(gate);
+      S.caption(ctx, "들어온 칩 · 불량 " + ((1 - m.Y) * 100).toFixed(1) + " %", x + 12, y + 8);
+      // 벨트
+      ctx.fillStyle = S.mat("metal")[1]; ctx.fillRect(x + 6, belt + sz / 2 + 3, ex - x - 6, 5); for (i = 0; i < (ex - x) / 18; i++) { ctx.fillStyle = S.mat("metal")[2]; ctx.beginPath(); ctx.arc(x + 14 + i * 18, belt + sz / 2 + 11, 3, 0, 7); ctx.fill(); }
+      ctx.fillStyle = P.bg; ctx.fillRect(tx - sz / 2 - 4, belt + sz / 2 + 2, sz + 8, 14);   // 탈락 구멍
+      // 탈락 통: 높이 = 탈락률
+      var bt = belt + (nar ? 46 : 54), bb = y + h - 34, bw = nar ? 92 : 100, fh = (bb - bt - 4) * m.fall;
+      ctx.fillStyle = S.alpha(P.text, 0.06); ctx.fillRect(tx - bw / 2, bt, bw, bb - bt);
+      var rn = S.rng(9), cs = nar ? 9 : 11, nc = Math.floor((bw - 6) / cs), nr = Math.ceil(fh / cs);
+      ctx.save(); ctx.beginPath(); ctx.rect(tx - bw / 2, bb - fh, bw, fh); ctx.clip();
+      for (i = 0; i < nc * nr; i++) { ctx.save(); ctx.translate(tx - bw / 2 + 4 + (i % nc + 0.5) * cs, bb - (Math.floor(i / nc) + 0.5) * cs); ctx.rotate((rn() - 0.5) * 0.7); ctx.fillStyle = "#3a465e"; ctx.fillRect(-cs * 0.42, -cs * 0.42, cs * 0.84, cs * 0.84); ctx.fillStyle = "#ff6b6b"; ctx.fillRect(-1.4, -1.4, 2.8, 2.8); ctx.restore(); }
+      ctx.restore();
+      ctx.strokeStyle = S.mat("metal")[2]; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(tx - bw / 2, bt); ctx.lineTo(tx - bw / 2, bb); ctx.lineTo(tx + bw / 2, bb); ctx.lineTo(tx + bw / 2, bt); ctx.stroke();
+      S.text(ctx, "탈락 " + (m.fall * 100).toFixed(2) + " %", tx, bb + 15, { size: 11.5, weight: 700, color: P.text, align: "center", baseline: "middle" });
+      // 칩
+      run.forEach(function (q) { chip(ctx, X(q.x), belt + (q.k === 1 ? q.y * q.y * Math.max(20, bb - fh - belt - sz / 2) : 0), sz, q.k, P); });
+      run.forEach(function (q) { if (q.k === 2 && q.x > gate + 0.06) { ctx.strokeStyle = P.bad; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(X(q.x), belt, sz * 0.85, 0, 7); ctx.stroke(); } });
+      // 테스터: 탐침 머리와 훑는 빛
+      S.block(ctx, tx - tw / 2, y + 28, tw, belt - sz / 2 - y - 36, "metal", { r: 5 });
+      S.text(ctx, "T " + ((1 - m.miss) * 100).toFixed(m.miss < 0.001 ? 3 : m.miss < 0.01 ? 2 : 1) + " %", tx, y + 28 + (belt - sz / 2 - y - 36) / 2 + 0.5, { size: nar ? 11 : 12, weight: 750, color: dark ? "#fff" : "#142036", align: "center", baseline: "middle" });
+      ctx.fillStyle = S.mat("cu")[1]; for (i = 0; i < 5; i++) ctx.fillRect(tx - 10 + i * 5 - 0.8, belt - sz / 2 - 8, 1.6, 6);
+      S.beam(ctx, tx - sz / 2, belt - sz / 2 + ((scan * 1.4) % 1) * sz, tx + sz / 2, belt - sz / 2 + ((scan * 1.4) % 1) * sz, "#45d6ff", { width: 1.4, alpha: 0.8 });
+      // 고장 후보 지도: 1,000칸 가운데 꺼진 칸이 시험이 못 보는 자리
+      if (!nar) {
+        var gx = x + 12, gy = bt + 6, gw = tx - bw / 2 - 18 - gx, nx = 40, ny = 25, a = Math.min(gw / nx, (bb - gy - 18) / ny), off = Math.round(m.miss * 1000), hole = {};
+        for (i = 0; i < off; i++) hole[(i * 383 + 137) % 1000] = 1;
+        S.text(ctx, "고장 후보 1,000개", gx, gy - 8, { size: 11, weight: 600, color: P.dim, align: "left", baseline: "middle" });
+        for (i = 0; i < 1000; i++) { ctx.fillStyle = hole[i] ? P.bad : S.alpha(P.accent, 0.45); var g = hole[i] ? 0.2 : 0.7; ctx.fillRect(gx + (i % nx) * a, gy + 4 + Math.floor(i / nx) * a, a - g, a - g); }
+        S.text(ctx, "못 보는 자리 " + (m.miss * 1000 < 1 ? (m.miss * 1000).toFixed(1) : off) + "개", gx, gy + 4 + ny * a + 13, { size: 11.5, weight: 700, color: P.bad, align: "left", baseline: "middle" });
+      }
+      // 출하 상자
+      if (!tray || tray.s !== bs || tray.d !== dark) { tray = { s: bs, d: dark, c: box(P, bs) }; }
+      ctx.fillStyle = dark ? "#101828" : "#fff"; ctx.fillRect(bx - 4, by - 4, bs + 8, bs + 8); ctx.strokeStyle = m.D * 1e6 <= m.goal ? P.ok : P.bad; ctx.lineWidth = 2; ctx.strokeRect(bx - 4, by - 4, bs + 8, bs + 8); ctx.drawImage(tray.c, bx, by, bs, bs);
+      S.text(ctx, "출하 1만 개", bx - 4, by - 15, { size: 11.5, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      S.text(ctx, m.n >= 0.95 ? "불량 " + (m.n < 10 ? m.n.toFixed(1) : Math.round(m.n).toLocaleString("en-US")) + "개" : Math.round(1 / m.n).toLocaleString("en-US") + "상자에 1개", bx + bs + 4, by - 15, { size: 11.5, weight: 750, color: P.bad, align: "right", baseline: "middle" });
+      if (!nar) S.text(ctx, "허용 " + (m.goal / 100 >= 1 ? (m.goal / 100).toFixed(1) : (m.goal / 100).toFixed(2)) + "개", bx + bs + 4, by - 33, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle" });
+    }
+    upd(); for (var i0 = 0; i0 < 200; i0++) step(0.03);
+    cv = PB.canvas("#es-cv", function (ctx, w, h) {
+      var P = PB.palette(), nar = w < 460, sh = nar ? 296 : 282, by = sh + 24;
+      scene(ctx, 8, 6, w - 16, sh, P);
+      PB.chart(ctx, { x: 62, y: by, w: w - 90, h: h - by - 44 }, { x: [20, 0.01], y: [1, 1e6], logX: true, logY: true, xTicks: [20, 10, 1, 0.1, 0.01], yTicks: [1, 100, 1e4, 1e6],
+        xFmt: function (v) { return Number((100 - v).toFixed(2)) + "%"; }, xLabel: "테스트 커버리지 T", yLabel: "출하 불량률 (DPPM)",
+        series: [{ data: C50, color: P.faint, width: 1.4, dash: [5, 4] }, { data: C99, color: P.faint, width: 1.4, dash: [5, 4] }, { data: m.c, color: P.accent, width: 2.8 }],
+        hlines: [{ y: m.goal, color: P.accent2, label: "목표 " + m.goal + " DPPM" }],
+        points: [{ x: m.miss * 100, y: Math.max(m.D * 1e6, 1), color: P.accent, r: 5.5 }],
+        after: function (c, q) {
+          var o = { size: 11, weight: 600, color: P.dim, align: "right", halo: true };
+          S.text(c, "수율 50%", q.X(m.miss > 0.02 ? 0.28 : 6), q.Y(dl(0.5, m.miss > 0.02 ? 0.0028 : 0.06) * 1e6) - 8, Object.assign({}, o, { baseline: "bottom", align: "left" }));
+          S.text(c, "수율 99%", q.X(0.3), q.Y(dl(0.99, 0.003) * 1e6) + 5, Object.assign({}, o, { baseline: "top" }));
+          var far = m.miss < 0.0006;   // 오른쪽 끝에서는 이름표를 왼쪽에 둔다
+          S.text(c, ppm(m.D) + " DPPM", q.X(m.miss * 100) + (far ? -4 : 9), q.Y(Math.max(m.D * 1e6, 1)) - (far ? 26 : 7), { size: 11.5, weight: 700, color: P.accent, align: far ? "right" : "left", baseline: "bottom", halo: true });
+        } });
+    }, { height: function (w) { return w < 460 ? 540 : 510; } });
+    S.animate(cv, step);
+  })();;
 
   (function () {
     var cv, rr = function () { cv && cv.redraw(); };

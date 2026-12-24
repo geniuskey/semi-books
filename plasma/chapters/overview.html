@@ -10,7 +10,9 @@
 <meta name="description" content="물질의 네 번째 상태인 플라즈마를 전자 밀도·온도 지도 위에 놓고, 저온 비평형 플라즈마가 상온 웨이퍼에서 화학 반응과 방향성 이온을 함께 주는 이유, 플라즈마 장비 한 대의 구조(챔버·RF·정합기·가스·펌프·정전척)와 3D ICP 챔버, 칩 공정 속 플라즈마 단계와 이 책의 길을 시뮬레이터로 살펴보는 장.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -205,7 +207,7 @@
         <div class="sim-controls">
           <div class="ctrl"><span>기체</span><div class="seg" id="ch-gas"><button data-value="O2" class="on">O₂</button><button data-value="Cl2">Cl₂</button><button data-value="CF4">CF₄</button></div></div>
           <label class="ctrl"><span>전자 온도 Tₑ <output id="ch-te-out"></output></span><input type="range" id="ch-te" min="1" max="8" step="0.1" value="3"></label>
-          <label class="ctrl"><span>전리도 nₑ/n_g <output id="ch-x-out"></output></span><input type="range" id="ch-x" min="-7" max="-1" step="0.1" value="-3"></label>
+          <label class="ctrl"><span><span>전리도 nₑ/n<sub>g</sub></span> <output id="ch-x-out"></output></span><input type="range" id="ch-x" min="-7" max="-1" step="0.1" value="-3"></label>
         </div>
       </div>
       <div class="sim-readout">
@@ -214,7 +216,7 @@
         <div class="stat"><span class="k">기체 1개당 해리 빈도</span><span class="v" id="ch-rate">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v" id="ch-verdict" style="font-size:15px">—</span></div>
       </div>
-      <div class="sim-note">곡선은 열 해리 속도(기체 1개당, T_g의 함수)이고 수평선은 플라즈마 전자가 주는 해리 속도다. 교점이 "등가 기체 온도"다. 해볼 것: ① O₂, Tₑ = 3 eV, 전리도 10⁻³이면 등가 온도는 약 9,000 K — 웨이퍼도 챔버도 녹는다. ② 전리도를 10⁻⁶으로 천 배 낮춰도 등가 온도는 약 4,500 K다. 지수 함수 때문에 전자 몇 개가 엄청난 열을 대신한다. ③ 결합이 약한 Cl₂는 등가 온도가 낮다. 열 Cl₂ 식각이 플라즈마 없이도 일부 되는 이유다.</div>
+      <div class="sim-note">위 장면은 같은 해리 속도를 내는 두 용기다. 왼쪽은 기체 전체를 등가 온도까지 달군 가열로, 오른쪽은 300 K 기체에 뜨거운 전자(파랑)를 섞은 플라즈마다. 분자가 쪼개지면 초록 래디컬이 나오고, 온도계는 로그 눈금이다. 아래 곡선은 열 해리 속도(기체 1개당, T<sub>g</sub>의 함수)이고 수평선은 플라즈마 전자가 주는 해리 속도다. 교점이 "등가 기체 온도"다. 해볼 것: ① O₂, Tₑ = 3 eV, 전리도 10⁻³이면 등가 온도는 약 8,800 K — 웨이퍼도 챔버도 녹는다. ② 전리도를 10⁻⁶으로 천 배 낮춰도 등가 온도는 약 4,500 K다. 지수 함수 때문에 전자 몇 개가 엄청난 열을 대신한다. ③ 결합이 약한 Cl₂는 등가 온도가 낮다. 열 Cl₂ 식각이 플라즈마 없이도 일부 되는 이유다.</div>
     </div>
     <figure class="diagram">
       <svg viewBox="0 0 860 210" role="img" aria-label="열로 해리하는 경로와 플라즈마 전자로 해리하는 경로 비교">
@@ -842,35 +844,93 @@ var OV = (function () {
   var gTe = PB.range("ch-te", function (v) { return v.toFixed(1) + " eV"; }, function () { cv.redraw(); });
   var gx = PB.range("ch-x", function (v) { return "10" + OV.sup(v.toFixed(1).replace(".0", "")); }, function () { cv.redraw(); });
   function kth(T, g) { var vb = Math.sqrt(8 * kB * T / (Math.PI * g.M * amu)); return 3e-19 * vb * Math.exp(-g.D * q / (kB * T)); }
-  var cv = PB.canvas(document.getElementById("ch-cv"), function (ctx, w, h) {
-    var P = PB.palette(), g = GAS[gas], Te = gTe(), x = Math.pow(10, gx());
-    var ke = g.k0 * Math.exp(-g.Ea / Te), target = x * ke;
-    var data = [];
+  // 장면: 같은 해리 속도를 내는 두 용기. 왼쪽은 기체 전체를 T_eq로 달군 가열로, 오른쪽은 300 K 기체에 뜨거운 전자를 섞은 플라즈마.
+  var S = window.SimKit, rnd = S.rng(21), LT = "#c5d1ea", M = null, sides = null, due = [0, 0], eCol = "#8fb4ff", rCol = "#6fe08a";
+  function solve() {
+    var g = GAS[gas], Te = gTe(), x = Math.pow(10, gx()), key = [gas, Te, x].join();
+    if (M && M.key === key) return M;
+    var ke = g.k0 * Math.exp(-g.Ea / Te), target = x * ke, data = [];
     for (var lt = Math.log10(300); lt <= Math.log10(50000); lt += 0.01) { var T = Math.pow(10, lt); data.push([T, kth(T, g)]); }
     // bisection for equivalent Tg
     var a = 300, b = 50000, Teq;
     if (kth(a, g) >= target) Teq = 300; else if (kth(b, g) < target) Teq = Infinity;
     else { for (var i = 0; i < 60; i++) { var m = Math.sqrt(a * b); if (kth(m, g) < target) a = m; else b = m; } Teq = Math.sqrt(a * b); }
-    var pts = isFinite(Teq) ? [{ x: Teq, y: target, color: P.bad, r: 6, label: PB.fmt(Teq, 3) + " K" }] : [];
-    PB.chart(ctx, null, {
-      x: [300, 50000], y: [1e-40, 1e-13], logX: true, logY: true, xLabel: "기체 온도 T_g (K)", yLabel: "속도 계수 (m³/s)",
-      xTicks: [300, 1000, 3000, 10000, 30000], yTicks: [1e-40, 1e-34, 1e-28, 1e-22, 1e-16],
-      xFmt: function (v) { return PB.fmt(v, 2); },
-      series: [{ data: data, color: P.neutral, width: 2.4 }, { data: [[300, target], [50000, target]], color: P.electron, width: 2, dash: [6, 4] }],
-      vlines: [{ x: 1683, color: P.warn, label: "Si 녹는점" }],
-      points: pts
+    var rate = x * 3.2e20 * ke;
+    M = { key: key, g: g, Te: Te, x: x, ke: ke, target: target, data: data, Teq: Teq, rate: rate, ev: S.clamp(1.6 + 0.55 * Math.log10(Math.max(rate, 1e-9)), 0.25, 5), ne: Math.round(3 + (gx() + 7) * 3.2) };
+    return M;
+  }
+  function mol(z) { return { x: rnd(), y: rnd(), a: 6.283 * rnd(), r: 6.283 * rnd(), z: z }; }
+  function build() {
+    sides = [0, 1].map(function () { var q = { m: [], f: [], e: [], s: [] }; for (var i = 0; i < 15; i++) q.m.push(mol()); return q; });
+    for (var i = 0; i < 24; i++) sides[1].e.push({ x: rnd(), y: rnd(), a: 6.283 * rnd(), t: [] });
+  }
+  function step(dt) {
+    var m = solve(); if (!sides) build();
+    sides.forEach(function (q, s) {
+      var T = s ? 300 : Math.min(m.Teq, 50000), v = 0.075 * Math.sqrt(T / 300);
+      q.m.forEach(function (p) { p.x += v * Math.cos(p.a) * dt; p.y += 0.8 * v * Math.sin(p.a) * dt; p.r += dt * (0.8 + v * 6); if (p.x < 0 || p.x > 1) { p.a = Math.PI - p.a; p.x = S.clamp(p.x, 0, 1); } if (p.y < 0 || p.y > 1) { p.a = -p.a; p.y = S.clamp(p.y, 0, 1); } });
+      if (s) q.e.forEach(function (p) { p.t.push([p.x, p.y]); if (p.t.length > 5) p.t.shift(); p.x += 1.25 * Math.cos(p.a) * dt; p.y += 1.1 * Math.sin(p.a) * dt; if (p.x < 0 || p.x > 1) { p.a = Math.PI - p.a; p.x = S.clamp(p.x, 0, 1); } if (p.y < 0 || p.y > 1) { p.a = -p.a; p.y = S.clamp(p.y, 0, 1); } if (rnd() < dt * 1.5) p.a = 6.283 * rnd(); });
+      due[s] += dt * m.ev;
+      while (due[s] > 1) {
+        due[s] -= 1; var i = Math.floor(rnd() * q.m.length), p = q.m[i], a = 6.283 * rnd();
+        if (s) { var e = q.e[Math.floor(rnd() * Math.min(q.e.length, m.ne))]; e.x = p.x; e.y = p.y; e.t = []; e.a = a + 1.6; }
+        q.s.push({ x: p.x, y: p.y, q: 0 }); [0, Math.PI].forEach(function (o) { q.f.push({ x: p.x, y: p.y, a: a + o, q: 0 }); });
+        q.m[i] = mol(); q.m[i].y = rnd() * 0.3;
+      }
+      q.f.forEach(function (p) { p.x += 0.2 * Math.cos(p.a) * dt; p.y += 0.26 * Math.sin(p.a) * dt; p.q += dt / 1.9; }); q.f = q.f.filter(function (p) { return p.q < 1 && p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1; });
+      q.s.forEach(function (p) { p.q += dt / 0.4; }); q.s = q.s.filter(function (p) { return p.q < 1; });
     });
-    ctx.font = "11px sans-serif"; ctx.textAlign = "right";
-    ctx.fillStyle = P.neutral; ctx.fillText("열 해리 σv̄·exp(−D/kT_g)  (" + g.nm + ", D = " + g.D + " eV)", w - 24, h - 76);
-    ctx.fillStyle = P.electron; ctx.fillText("전자 충돌 (nₑ/n_g)·k_e(Tₑ)", w - 24, h - 60);
-    PB.stat("ch-ke", OV.sci(ke, 2) + " m³/s");
+  }
+  function hot(T) { var k = [[300, "#5b6880"], [800, "#7a2f2a"], [1500, "#d8482b"], [3000, "#ff9a3c"], [6000, "#fff0d2"], [15000, "#cfe0ff"], [50000, "#a9c4ff"]], i = 0, u; T = S.clamp(T, 300, 50000); while (i < 5 && T > k[i + 1][0]) i++; u = Math.log(T / k[i][0]) / Math.log(k[i + 1][0] / k[i][0]); return S.mix(k[i][1], k[i + 1][1], u); }
+  function vessel(ctx, x, y, w, h, s, m, nar) {
+    var T = s ? 300 : Math.min(m.Teq, 50000), c = hot(T), melt = !s && !(m.Teq <= 1683), q = sides[s], fx = x + 14, fy = y + 32, fw = w - 28, fh = h - 78, X = function (u) { return fx + 5 + u * (fw - 10); }, Y = function (v) { return fy + 5 + v * (fh - 10); };
+    S.rrect(ctx, x, y + 22, w, h - 22, 10); ctx.fillStyle = "#0a1122"; ctx.fill(); ctx.strokeStyle = s ? "rgba(166,123,255,.55)" : S.alpha(c, 0.75); ctx.lineWidth = 2; ctx.stroke();
+    ctx.save(); S.rrect(ctx, x, y + 22, w, h - 22, 10); ctx.clip();
+    if (s) { ctx.save(); ctx.translate(x + w / 2, fy + fh * 0.45); ctx.scale(1, 0.62); S.glow(ctx, 0, 0, w * 0.6, "#a67bff", 0.2 + 0.4 * (Math.log10(m.x) + 7) / 6); ctx.restore(); }
+    else { ctx.fillStyle = S.alpha(c, T > 800 ? 0.2 : 0.05); ctx.fillRect(x, y + 22, w, h); for (var i = 0; i < 6; i++) [x + 7, x + w - 7].forEach(function (px) { var py = fy + 6 + i * (fh - 8) / 5; if (T > 700) S.glow(ctx, px, py, 26, c, 0.5); S.ball(ctx, px, py, 5, c); }); }
+    // 웨이퍼
+    var wy = y + h - 34, ww = w * 0.72, wx = x + (w - ww) / 2;
+    if (melt) { S.glow(ctx, x + w / 2, wy + 2, ww * 0.6, "#ff7a2b", 0.55); ctx.fillStyle = "#ffa24d"; ctx.beginPath(); ctx.moveTo(wx - 5, wy + 8); ctx.bezierCurveTo(wx + ww * 0.1, wy - 5, wx + ww * 0.3, wy + 5, wx + ww * 0.5, wy - 2); ctx.bezierCurveTo(wx + ww * 0.7, wy - 8, wx + ww * 0.86, wy + 4, wx + ww + 5, wy + 8); ctx.closePath(); ctx.fill(); }
+    else S.block(ctx, wx, wy, ww, 7, "si", { r: 1 });
+    ctx.restore();
+    q.s.forEach(function (p) { S.glow(ctx, X(p.x), Y(p.y), 15, s ? eCol : "#ffb454", 0.9 * (1 - p.q)); });
+    var R = nar ? 3.7 : 4.6, two = m.g.nm !== "CF₄";
+    q.m.forEach(function (p) { var dx = R * 0.85 * Math.cos(p.r), dy = R * 0.85 * Math.sin(p.r), px = X(p.x), py = Y(p.y), mc = "#9fb0cc"; if (two) { S.ball(ctx, px - dx, py - dy, R, mc); S.ball(ctx, px + dx, py + dy, R, mc); } else { for (var i = 0; i < 4; i++) S.ball(ctx, px + R * 1.15 * Math.cos(p.r + i * 1.571), py + R * 1.15 * Math.sin(p.r + i * 1.571), R * 0.72, "#8fd3a5"); S.ball(ctx, px, py, R * 0.9, mc); } });
+    q.f.forEach(function (p) { ctx.globalAlpha = Math.min(1, 2.4 * (1 - p.q)); S.ball(ctx, X(p.x), Y(p.y), R, rCol, { glow: 0.35 }); ctx.globalAlpha = 1; });
+    if (s) q.e.slice(0, m.ne).forEach(function (p) { if (p.t.length > 1) { ctx.strokeStyle = S.alpha(eCol, 0.5); ctx.lineWidth = 1.1; ctx.beginPath(); p.t.forEach(function (t, i) { ctx[i ? "lineTo" : "moveTo"](X(t[0]), Y(t[1])); }); ctx.lineTo(X(p.x), Y(p.y)); ctx.stroke(); } S.ball(ctx, X(p.x), Y(p.y), 2, eCol); });
+    var t = function (z, py, col, al, px) { S.text(ctx, z, px, py, { size: nar ? 11 : 12, weight: 700, color: col, align: al, baseline: "middle" }); };
+    t(s ? "플라즈마" : "가열로", y + 9, "#fff", "left", x + 2); t(s ? "기체 300 K" : isFinite(m.Teq) ? Math.round(m.Teq).toLocaleString("en-US") + " K" : "> 50,000 K", y + 9, s ? eCol : T > 700 ? "#ffb454" : LT, "right", x + w - 2);
+    S.text(ctx, melt ? "웨이퍼가 녹는다" : s ? "웨이퍼는 그대로" : "웨이퍼가 버틴다", x + w / 2, y + h - 13, { size: 11, weight: 600, color: melt ? "#ffb454" : LT, align: "center", baseline: "middle" });
+  }
+  function gauge(ctx, x, y, h, m, nar) {   // 로그 온도계
+    var Y = function (T) { return y + h - 16 - (h - 26) * Math.log(S.clamp(T, 300, 50000) / 300) / Math.log(50000 / 300); }, T = Math.min(m.Teq, 50000), c = hot(T);
+    S.rrect(ctx, x - 5, y, 10, h - 10, 5); ctx.fillStyle = "rgba(255,255,255,.12)"; ctx.fill();
+    S.rrect(ctx, x - 3, Y(T), 6, y + h - 12 - Y(T), 3); ctx.fillStyle = T > 1000 ? c : "#ff6b5a"; ctx.fill(); S.ball(ctx, x, y + h - 8, 9, T > 1000 ? S.mix(c, "#ff5a3d", 0.4) : "#ff6b5a");
+    [[1683, "Si 녹음"], [5772, "태양 표면"], [300, "실온"]].forEach(function (q) { var py = Y(q[0]); ctx.strokeStyle = LT; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + 5, py); ctx.lineTo(x + 10, py); ctx.stroke(); S.text(ctx, nar ? { "Si 녹음": "Si", "태양 표면": "태양", "실온": "실온" }[q[1]] : q[1], x + 13, py, { size: 11, weight: 600, color: LT, align: "left", baseline: "middle" }); });
+  }
+  var cv = PB.canvas(document.getElementById("ch-cv"), function (ctx, w, h) {
+    var P = PB.palette(), m = solve(), g = m.g, Teq = m.Teq, target = m.target, nar = w < 460, sh = nar ? 262 : 282; if (!sides) { build(); for (var i = 0; i < 60; i++) step(0.03); }
+    S.stage(ctx, 8, 8, w - 16, sh, "vacuum");
+    var mid = nar ? 54 : 92, vw = (w - 16 - mid - 24) / 2;
+    vessel(ctx, 18, 16, vw, sh - 26, 0, m, nar); vessel(ctx, w - 18 - vw, 16, vw, sh - 26, 1, m, nar); gauge(ctx, 18 + vw + (nar ? 15 : 22), 42, sh - 56, m, nar);
+    var pts = isFinite(Teq) ? [{ x: Teq, y: target, color: P.bad, r: 6 }] : [], by = sh + (nar ? 50 : 32);
+    PB.chart(ctx, { x: 62, y: by, w: w - 84, h: h - by - 44 }, {
+      x: [300, 50000], y: [1e-40, 1e-13], logX: true, logY: true, xLabel: "기체 온도 T_g (K)", yLabel: "속도 계수 (m³/s)",
+      xTicks: [300, 1000, 3000, 10000, 30000], yTicks: [1e-40, 1e-34, 1e-28, 1e-22, 1e-16], legend: "above",
+      xFmt: function (v) { return PB.fmt(v, 2); },
+      series: [{ data: m.data, color: P.neutral, width: 2.4, label: "열 해리 (" + g.nm + ", D = " + g.D + " eV)" }, { data: [[300, target], [50000, target]], color: P.electron, width: 2, dash: [6, 4], label: "전자 충돌 (nₑ/n_g)·k_e" }],
+      vlines: [{ x: 1683, color: P.warn, label: "Si 녹는점" }],
+      points: pts, after: function (c2, z) { if (pts.length) S.text(c2, PB.fmt(Teq, 3) + " K", z.X(Teq) + (Teq > 15000 ? -9 : 9), z.Y(target) + 14, { size: 11.5, weight: 700, color: P.text, align: Teq > 15000 ? "right" : "left", baseline: "middle", halo: true }); }
+    });
+    PB.stat("ch-ke", OV.sci(m.ke, 2) + " m³/s");
     PB.stat("ch-tg", isFinite(Teq) ? PB.fmt(Teq, 3) + " K" : "&gt; 50,000 K");
-    PB.stat("ch-rate", OV.sci(x * 3.2e20 * ke, 2) + " s⁻¹ <small>(10 mTorr)</small>");
+    PB.stat("ch-rate", OV.sci(m.rate, 2) + " s⁻¹ <small>(10 mTorr)</small>");
     var el = document.getElementById("ch-verdict");
     if (!isFinite(Teq) || Teq > 1683) { el.textContent = "열로는 불가능 (웨이퍼가 녹음)"; el.className = "v bad"; }
     else if (Teq > 700) { el.textContent = "고온 퍼니스 수준"; el.className = "v warn"; }
     else { el.textContent = "열로도 가능한 수준"; el.className = "v ok"; }
-  }, { aspect: 0.56, maxHeight: 380 });
+  }, { height: function (w) { return w < 460 ? 530 : 500; } });
+  S.animate(cv, step);
 })();
 
 /* ---------- 4. 이방성 식각 몬테카를로 ---------- */

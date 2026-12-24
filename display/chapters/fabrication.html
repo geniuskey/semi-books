@@ -9,7 +9,9 @@
 <title>디스플레이 제조 공정과 수율: LTPS·FMM 증착·박막 봉지 · DisplayBook</title>
 <meta name="description" content="박막 증착과 포토 공정, LTPS 마스크 적층, 유리 원장 면취, FMM 증착과 섀도, 박막 봉지, 결함 밀도와 수율 모델, 모듈 공정을 시뮬레이터로 익힌다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -729,7 +731,7 @@
         <div class="stat"><span class="k">65″ TV (1.17 m²)</span><span class="v" id="o-yc-tv">—</span></div>
         <div class="stat"><span class="k">총 결함 밀도 ΣD</span><span class="v" id="o-yc-sum">—</span></div>
       </div>
-      <div class="sim-note">가로축은 패널 면적(로그). 세로 점선은 세 제품의 면적. 마스크 수를 5(a-Si)에서 13(LTPO)으로 올리면 같은 청정도에서 폰 수율이 얼마나 떨어지는지 보라. 군집 계수 α를 작게 하면 포아송보다 낙관적인 곡선이 된다.</div>
+      <div class="sim-note">위 세 장은 10.5세대 유리 한 장을 폰·노트북·TV로 자른 표본이다. 패널마다 결함 수를 네거티브 이항 분포에서 뽑고(평균 ΣD × 면적), 결함마다 확률 r로 리페어한다. 흰 고리는 고친 결함, 검은 점은 남은 결함이다. 아래 그래프의 점은 이런 유리를 아주 많이 만들었을 때의 평균 수율이라 표본과 조금 다르다. 해볼 것: ① 마스크당 결함 밀도를 0.5 /m²로 올리고 마스크 수를 5(a-Si)에서 13(LTPO)으로 늘린다. 폰 수율은 98.6 %에서 96.4 %로 조금 떨어지지만 TV는 33.3 %에서 11.8 %로 무너진다. ② 그 상태에서 군집 계수 α를 0.3으로 줄인다. 결함이 몇 장에 몰려 깨끗한 유리가 늘고, 네거티브 이항 곡선이 포아송보다 높아진다(TV 45.6 %). ③ 리페어 성공률을 90 %로 올리면 초록 패널이 늘어난다(TV 68.4 %).</div>
     </div>
     <div class="callout warn">
       <strong>수율 경사(Yield Ramp)</strong>
@@ -1483,24 +1485,68 @@
      ================================================================ */
   (function ycurve() {
     var cvEl = document.getElementById("cv-ycurve"); if (!cvEl) return;
-    var rd = function () { cv.redraw(); };
+    var S = window.SimKit, st = null;
     function dv(v) { return Math.pow(10, -2.3 + v / 100 * 2); }
-    var d = DB.range("yc-d", function (v) { return DB.fmt(dv(v), 2) + " /m²"; }, rd);
-    var n = DB.range("yc-n", function (v) { return v + " 장"; }, rd);
-    var al = DB.range("yc-a", function (v) { return v.toFixed(1); }, rd);
-    var r = DB.range("yc-r", function (v) { return v + " %"; }, rd);
+    var d = DB.range("yc-d", function (v) { return DB.fmt(dv(v), 2) + " /m²"; }, draw);
+    var n = DB.range("yc-n", function (v) { return v + " 장"; }, draw);
+    var al = DB.range("yc-a", function (v) { return v.toFixed(1); }, draw);
+    var r = DB.range("yc-r", function (v) { return v + " %"; }, draw);
     var PROD = [["폰", 0.0114, "o-yc-ph"], ["노트북", 0.054, "o-yc-nb"], ["TV", 1.17, "o-yc-tv"]];
-    var cv = DB.canvas(cvEl, function (ctx, w, h) {
-      var P = DB.palette(), D = dv(d()) * n(), a = al(), rr = r() / 100;
+    // 장면: 10.5세대 유리(3.37 × 2.94 m) 한 장을 세 제품으로 잘랐을 때의 표본. 패널 하나의 결함 수는 평균 ΣD·A, 군집 α인 네거티브 이항 분포에서 뽑는다.
+    var GW = 3.37, GH = 2.94, CUT = [[0.158, 0.072, 0.008], [0.31, 0.174, 0.012], [0.81, 1.44, 0.02]], NMAX = 40;   // 가로, 세로, 간격(m)
+    var GL = CUT.map(function (c, k) {
+      var nx = Math.floor((GW + 1e-9) / (c[0] + c[2])), ny = Math.floor((GH + 1e-9) / (c[1] + c[2])), rnd = S.rng([4, 5, 13][k]), cell = [];
+      for (var j = 0; j < ny; j++) for (var i = 0; i < nx; i++) { var q = { x: (GW - nx * (c[0] + c[2])) / 2 + i * (c[0] + c[2]) + c[2] / 2, y: (GH - ny * (c[1] + c[2])) / 2 + j * (c[1] + c[2]) + c[2] / 2, u: rnd(), f: [] }; for (var t = 0; t < NMAX; t++) q.f.push([rnd(), rnd(), rnd()]); cell.push(q); }
+      return { w: c[0], h: c[1], cell: cell };
+    });
+    function count(u, m, a) { var p = Math.pow(1 + m / a, -a), s = p, k = 0; while (u > s && k < NMAX) { p *= (k + a) / (k + 1) * m / (m + a); k++; s += p; } return k; }
+    function calc() {
+      var D = dv(d()) * n(), a = al(), rr = r() / 100, key = [D, a, rr].join(); if (st && st.key === key) return;
       var fP = function (A) { return Math.exp(-D * A); }, fN = function (A) { return Math.pow(1 + D * A / a, -a); }, fR = function (A) { return Math.pow(1 + D * (1 - rr) * A / a, -a); };
       var s1 = [], s2 = [], s3 = [];
       for (var i = 0; i <= 160; i++) { var A = Math.pow(10, -3 + i / 160 * 3.6); s1.push([A, 100 * fP(A)]); s2.push([A, 100 * fN(A)]); s3.push([A, 100 * fR(A)]); }
-      DB.chart(ctx, null, { x: [0.001, 4], y: [0, 100], logX: true, xLabel: "패널 면적 (m²)", yLabel: "수율 (%)",
-        series: [{ data: s1, color: P.accent }, { data: s2, color: P.accent2 }, { data: s3, color: P.ok, dash: [6, 4] }],
-        vlines: PROD.map(function (p) { return { x: p[1], label: p[0], color: P.faint }; }) });
+      var g = GL.map(function (G, k) {
+        var ok = 0, fix = 0, L = G.cell.map(function (c) { var m = count(c.u, D * PROD[k][1], a), dead = 0; for (var t = 0; t < m; t++) if (c.f[t % NMAX][2] >= rr) dead++; if (!m) ok++; else if (!dead) fix++; return [m, dead]; });
+        return { st: L, ok: ok, fix: fix, n: G.cell.length };
+      });
+      st = { key: key, D: D, rr: rr, s: [s1, s2, s3], g: g, fR: fR };
       PROD.forEach(function (p) { DB.stat(p[2], (100 * fR(p[1])).toFixed(1) + "<small>% (P " + (100 * fP(p[1])).toFixed(0) + ")</small>"); });
       DB.stat("o-yc-sum", DB.fmt(D, 2) + "<small>/m²</small>");
-    }, { aspect: 0.55, maxHeight: 360, minHeight: 240 });
+    }
+    function glass(ctx, x, y, w, k, P, nar) {
+      var G = GL[k], g = st.g[k], q = w / GW, h = GH * q, good = S.isDark() ? "#3f78b8" : "#8dbbe6";
+      ctx.save(); ctx.shadowColor = "rgba(10,20,40,.28)"; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3; S.block(ctx, x, y, w, h, "glass", { r: 4 }); ctx.restore();
+      G.cell.forEach(function (c, i) {
+        var s = g.st[i], px = x + c.x * q, py = y + c.y * q, pw = G.w * q, ph = G.h * q;
+        ctx.fillStyle = s[1] ? P.bad : s[0] ? P.ok : good; ctx.globalAlpha = s[1] && k === 2 ? 0.62 : 1; S.rrect(ctx, px, py, pw, ph, k === 2 ? 3 : 0.8); ctx.fill(); ctx.globalAlpha = 1;
+        if (k === 0) return;
+        ctx.fillStyle = "rgba(255,255,255,.13)"; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + pw * 0.75, py); ctx.lineTo(px, py + ph * 0.6); ctx.fill();   // 유리 반사
+        for (var t = 0; t < Math.min(s[0], NMAX); t++) {
+          var f = c.f[t], fx = px + (0.08 + 0.84 * f[0]) * pw, fy = py + (0.08 + 0.84 * f[1]) * ph, R = k === 2 ? 3 : 1.7;
+          if (f[2] < st.rr) { ctx.strokeStyle = "#fff"; ctx.lineWidth = k === 2 ? 1.6 : 1; ctx.beginPath(); ctx.arc(fx, fy, R + 0.8, 0, 6.283); ctx.stroke(); }
+          else { ctx.fillStyle = "#1b0a10"; ctx.beginPath(); ctx.arc(fx, fy, R, 0, 6.283); ctx.fill(); if (k === 2) { ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = 1; ctx.stroke(); } }
+        }
+      });
+      S.text(ctx, PROD[k][0] + " " + g.n + "장", x, y - 6, { size: 12, weight: 700, color: P.text, align: "left", baseline: "bottom" });
+      if (!nar) S.text(ctx, DB.fmt(PROD[k][1], 3) + " m²", x + w, y - 6, { size: 11, color: P.dim, align: "right", baseline: "bottom" });
+      S.text(ctx, "양품 " + (g.ok + g.fix) + (nar ? "장" : "장 (" + Math.round((g.ok + g.fix) / g.n * 100) + " %)"), x + w / 2, y + h + 7, { size: 11.5, weight: 650, color: P.text, align: "center", baseline: "top" });
+      return h;
+    }
+    var cv = DB.canvas(cvEl, function (ctx, w, h) {
+      calc();
+      var P = DB.palette(), nar = w < 460, gap = nar ? 8 : 16, gw = (w - 20 - 2 * gap) / 3, y0 = 50, gh = 0;
+      S.caption(ctx, nar ? "같은 유리 한 장(3.37 × 2.94 m)" : "같은 유리 한 장(10.5세대, 3.37 × 2.94 m)을 세 제품으로 자른 표본", 10, 9);
+      for (var k = 0; k < 3; k++) gh = glass(ctx, 10 + k * (gw + gap), y0, gw, k, P, nar);
+      var ly = y0 + gh + 34, lx = 10;
+      [[S.isDark() ? "#3f78b8" : "#8dbbe6", "결함 없음"], [P.ok, "리페어로 살림"], [P.bad, "불량"]].forEach(function (it) { S.rrect(ctx, lx, ly - 5, 14, 10, 2); ctx.fillStyle = it[0]; ctx.fill(); lx += 19 + S.text(ctx, it[1], lx + 19, ly, { size: 11.5, color: P.dim, align: "left", baseline: "middle" }) + 14; });
+      var by = ly + 32;
+      DB.chart(ctx, { x: 52, y: by, w: w - 70, h: h - by - 46 }, { x: [0.001, 4], y: [0, 100], logX: true, yTicks: 4, xLabel: "패널 면적 (m²)", yLabel: "수율 (%)",
+        series: [{ data: st.s[0], color: P.accent }, { data: st.s[1], color: P.accent2 }, { data: st.s[2], color: P.ok, dash: [6, 4] }],
+        vlines: PROD.map(function (p) { return { x: p[1], color: P.faint }; }),
+        points: PROD.map(function (p) { return { x: p[1], y: 100 * st.fR(p[1]), color: P.ok, r: 4.5 }; }),
+        after: function (c, m) { PROD.forEach(function (p) { S.text(c, p[0], m.X(p[1]), m.box.y - 6, { size: 11.5, weight: 650, color: P.dim, align: "center", baseline: "bottom" }); }); } });
+    }, { height: function (w) { return w < 460 ? 430 : 490; } });
+    function draw() { calc(); if (cv) cv.redraw(); }
   })();
 
   /* ================================================================

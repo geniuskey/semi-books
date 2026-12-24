@@ -10,7 +10,9 @@
 <meta name="description" content="폴리우레탄의 경질·연질 세그먼트와 유리 전이, 미세 기공, 경질 상부+연질 하부 적층 패드의 굽힘 길이, 그린우드–윌리엄슨 돌기 접촉, 그루브와 슬러리 체류 시간, 하이드로플레이닝, 글레이징과 패드 온도를 계산하고 3D 표면 모델로 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="CB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -177,7 +179,7 @@
         <div class="stat"><span class="k">추정 쇼어 D (T)</span><span class="v" id="dma-o-sd">—</span></div>
         <div class="stat"><span class="k">경질 도메인 연화 T<sub>h</sub></span><span class="v" id="dma-o-th">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본값(φ<sub>h</sub> 0.5, 기공률 0.35)에서 25 °C 경도가 쇼어 D 55 근처인지 확인하자. CP-300 상부 패드의 경도 범위다. ② 패드 온도를 25 → 55 °C로 올리면 탄성률이 얼마나 줄어드는가? 연마 초반과 후반의 패드는 사실상 다른 패드다. ③ φ<sub>h</sub>를 0.3으로 낮추면 연질 패드가 된다. CMP 온도 띠(초록)에서 곡선 기울기가 어떻게 바뀌는지 보자.</div>
+      <div class="sim-note">왼쪽 장면은 같은 힘으로 웨이퍼에 눌린 패드 단면이다. 돌기는 닿은 넓이(주황)가 1/E′에 비례하도록 눌리고(넓이는 과장), 기공의 몫은 φ<sub>p</sub>다. 오른쪽 원은 폴리우레탄 확대 모식도로, 벽돌 묶음이 경질 도메인(수 ∝ φ<sub>h</sub>), 물결이 연질 사슬이다. 사슬은 연질 Tg를 넘으면 출렁이고 벽돌은 T<sub>h</sub>에 다가가면 풀어진다. 해볼 것: ① 기본값(φ<sub>h</sub> 0.5, 기공률 0.35)에서 온도를 25 °C로 내려 경도가 쇼어 D 55인지 확인하자. CP-300 상부 패드의 경도 범위다. ② 패드 온도를 25 → 55 °C로 올리면 탄성률이 71 %로 줄고 돌기가 그만큼 더 눌려 닿은 넓이가 1.4배가 된다. 연마 초반과 후반의 패드는 사실상 다른 패드다. ③ φ<sub>h</sub>를 0.3으로 낮추면 25 °C 탄성률이 317 → 99 MPa인 연질 패드가 되고, 55 °C에서는 그 절반만 남는다. CMP 온도 띠(초록)에서 곡선이 더 가파르기 때문이다.</div>
     </div>
 
     <p>경질 세그먼트 비율은 패드 설계의 첫 번째 손잡이다. 비율을 높이면 탄성률과 경도가 오르고 온도에 덜 민감해지지만 부서지기 쉬워지고(파단 연신율 감소) 스크래치 위험이 커진다. 반대로 낮추면 부드럽고 질겨져 결함은 줄지만 평탄화 능력이 떨어진다. 같은 원료라도 경화 온도·시간이 미세상 분리 정도를 바꾸므로, 패드 제조사는 DMA 곡선과 경도를 로트마다 관리한다.</p>
@@ -762,39 +764,99 @@
       return Math.log10(E3) + (Math.log10(E1) - Math.log10(E2)) * s1 + (Math.log10(E2) - Math.log10(E3)) * s2;
     }
     function shore(E) { return CB.clamp(20 * Math.log10(Math.max(E, 0.1)) + 5, 0, 100); }
-    var cv = CB.canvas($("dma-cv"), function (ctx, w, h) {
-      var P = CB.palette(), ph = gPh(), pp = gPp(), tg = gTg(), T = gT();
-      var por = Math.pow(1 - pp, 2);
-      var solid = [], pad = [], slope = [], smax = 0;
+    // 장면: 같은 힘으로 누른 패드 돌기(왼쪽)와 폴리우레탄의 두 상(오른쪽 확대). 돌기는 E′(T)에 반비례하는 접촉 넓이가 될 때까지 눌린다.
+    var S = window.SimKit, tm = 0, M = null, E0 = Math.pow(10, logE(25, 0.5, -40)) * 0.4225;   // 기준: 기본 패드의 25 °C 탄성률
+    var tips = [], doms = [], pc0 = {}, r0 = S.rng(4);
+    (function () {
+      for (var i = 0; i < 15; i++) tips.push({ x: (i + 0.5 + 0.5 * (r0() - 0.5)) / 15, h: r0() });
+      for (i = 0; i < 36; i++) { var a = i * 2.39996, d = Math.sqrt((i + 0.5) / 36) * 0.93; doms.push({ x: d * Math.cos(a), y: d * Math.sin(a), a: r0() * 3.14, k: r0() }); }
+      doms.sort(function (a, b) { return a.k - b.k; });
+    })();
+    function solve() {
+      var ph = gPh(), pp = gPp(), tg = gTg(), T = gT(), key = [ph, pp, tg, T].join(); if (M && M.key === key) return M;
+      var por = Math.pow(1 - pp, 2), solid = [], pad = [], slope = [], smax = 0;
       for (var t = -60; t <= 140; t += 1) {
         var le = logE(t, ph, tg);
         solid.push([t, Math.pow(10, le)]); pad.push([t, Math.pow(10, le) * por]);
         var sl = -(logE(t + 0.5, ph, tg) - logE(t - 0.5, ph, tg)); slope.push([t, sl]); smax = Math.max(smax, sl);
       }
-      var c = CB.chart(ctx, null, {
-        x: [-60, 140], y: [1, 5000], logY: true, xLabel: "온도 (°C)", yLabel: "저장 탄성률 E′ (MPa)",
-        yFmt: function (v) { return String(v); },
-        bands: [{ x0: 25, x1: 60, color: hexA(P.ok, 0.13) }],
-        series: [{ data: solid, color: P.dim, width: 1.5, dash: [5, 4] }, { data: pad, color: P.pad, width: 3 }],
-        vlines: [{ x: T, color: P.accent2, label: "패드 " + T + " °C" }],
-        points: [{ x: T, y: Math.pow(10, logE(T, ph, tg)) * por, color: P.accent2, r: 5 }]
-      });
-      if ($("dma-tan").checked && smax > 0) {
-        ctx.save(); ctx.strokeStyle = P.accent; ctx.lineWidth = 1.6; ctx.setLineDash([2, 3]); ctx.beginPath();
-        slope.forEach(function (d, i) { var px = c.X(d[0]), py = c.box.y + c.box.h - (d[1] / smax) * c.box.h * 0.45; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
-        ctx.stroke(); ctx.restore();
+      var eT = Math.pow(10, logE(T, ph, tg)) * por, e25 = Math.pow(10, logE(25, ph, tg)) * por;
+      // 접촉 넓이 = 눌린 폭의 합 ∝ 힘/E′. 기준 패드 25 °C에서 화면 폭의 10 %로 과장
+      var need = Math.min(0.92, 0.1 * E0 / eT), a = -4, b = 1, wd = function (d) { return tips.map(function (q) { return Math.max(0, Math.min(1, (q.h - d) / 1.1)) / 15; }); }, sum = function (v) { return v.reduce(function (x, y) { return x + y; }, 0); };
+      for (var i = 0; i < 40; i++) { var m = (a + b) / 2; sum(wd(m)) > need ? (a = m) : (b = m); }
+      return (M = { key: key, ph: ph, pp: pp, tg: tg, T: T, Th: 50 + 80 * ph, solid: solid, pad: pad, slope: slope, smax: smax, eT: eT, e25: e25, w: wd(a), d: a, A: sum(wd(a)), ms: 1 / (1 + Math.exp(-(T - tg) / 12)), mh: 1 / (1 + Math.exp(-(T - (50 + 80 * ph)) / 14)) });
+    }
+    function pores(w, h) {   // 겹치지 않는 원을 넓이 50 %까지 채워 두고, 기공률은 반지름으로 맞춘다
+      var key = w + "x" + h; if (pc0[key]) return pc0[key];
+      var r = S.rng(6), L = [], area = 0; for (var i = 0; i < 9000 && area < 0.5 * w * h; i++) { var R = Math.max(3, 15 - i * 0.012) * (0.75 + 0.25 * r()), p = { x: R + r() * (w - 2 * R), y: R + r() * (h - 2 * R), r: R }; if (L.every(function (q) { return Math.hypot(q.x - p.x, q.y - p.y) > q.r + p.r + 1; })) { L.push(p); area += Math.PI * R * R; } }
+      return (pc0[key] = L);
+    }
+    function asper(ctx, x, y, w, h, m, P, t) {
+      var hot = CB.clamp((m.T - 15) / 75, 0, 1), pc = S.mix(S.mix(P.pad, P.bg, 0.45), "#ff6b3d", 0.5 * hot), yp = y + h * 0.6, rise = 34, plane = yp + 6 + rise * (0.25 + 0.75 * CB.clamp(m.d, -1.2, 1) * 0.6 + 0.2), per = w / 15;
+      ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip();
+      ctx.fillStyle = S.alpha(S.mat("water")[1], 0.35); ctx.fillRect(x, yp - 20, w, h);
+      // 돌기 윤곽: 웨이퍼 면(plane)을 넘는 부분은 눌려 평평해진다
+      var bw = per * 0.62; ctx.beginPath(); ctx.moveTo(x, y);
+      for (var px = 0; px <= w; px += 1) {
+        var ty = yp - 4; tips.forEach(function (q, i) { var u = Math.max(0, Math.abs(px - q.x * w) - m.w[i] * w / 2) / bw; if (u < 1) ty = Math.max(ty, yp - 4 + (Math.min(plane, plane + (q.h - m.d) * 28) - yp + 4) * (0.5 + 0.5 * Math.cos(Math.PI * u))); });
+        ctx.lineTo(x + px, ty);
       }
-      ctx.fillStyle = P.dim; ctx.font = "12px " + getComputedStyle(document.body).getPropertyValue("--font");
-      ctx.textAlign = "left"; ctx.fillText("CMP 온도 띠", c.X(26), c.box.y + c.box.h - 8);
-      ctx.fillText("점선: 기공 없는 고체 · 실선: 다공 패드", c.box.x + 6, c.box.y + 14);
-      var e25 = Math.pow(10, logE(25, ph, tg)) * por, eT = Math.pow(10, logE(T, ph, tg)) * por;
-      CB.stat("dma-o-e25", CB.fmt(e25, 3) + " <small>MPa</small>");
-      CB.stat("dma-o-et", CB.fmt(eT, 3) + " <small>MPa</small>");
-      CB.stat("dma-o-ratio", (eT / e25 * 100).toFixed(0) + " <small>%</small>");
-      CB.stat("dma-o-sd", shore(eT).toFixed(0));
-      CB.stat("dma-o-th", (50 + 80 * ph).toFixed(0) + " <small>°C</small>");
-    }, { aspect: 0.6, maxHeight: 420, minHeight: 280 });
+      ctx.lineTo(x + w, y); ctx.closePath(); ctx.fillStyle = pc; ctx.fill(); ctx.strokeStyle = P.pad; ctx.lineWidth = 1.3; ctx.stroke();
+      // 기공: 넓이 몫 = φ_p
+      if (m.pp > 0) pores(w, yp - 30 - (y + 28)).forEach(function (q) { var k = Math.sqrt(m.pp / 0.5) * q.r; ctx.fillStyle = S.mix(P.bg, P.pad, 0.1); ctx.beginPath(); ctx.arc(x + q.x, y + 28 + q.y, k, 0, 7); ctx.fill(); ctx.strokeStyle = S.alpha(P.pad, 0.6); ctx.lineWidth = 1; ctx.stroke(); });
+      // 웨이퍼와 접촉 자리
+      S.block(ctx, x - 1, plane, w + 2, 9, "oxide", { edge: false }); S.block(ctx, x - 1, plane + 9, w + 2, h, "si", { edge: false });
+      tips.forEach(function (q, i) { if (m.w[i] > 0) { var cx = x + q.x * w, hw = Math.max(1.5, m.w[i] * w / 2); S.glow(ctx, cx, plane, hw + 7, P.accent2, 0.35); ctx.fillStyle = P.accent2; ctx.fillRect(cx - hw, plane - 2, 2 * hw, 4); } });
+      ctx.restore();
+      S.badge(ctx, "패드 " + m.T + " °C", x + 9, y + 14, { align: "left", bg: S.alpha(P.bg, 0.88), fg: hot > 0.5 ? P.bad : P.text });
+      S.badge(ctx, "접촉 넓이 25 °C의 ×" + (m.e25 / m.eT).toFixed(2), x + w - 9, y + 14, { align: "right", bg: S.alpha(P.bg, 0.88), fg: P.accent2 });
+      t("웨이퍼 (주황 = 닿은 자리)", x + w / 2, y + h - 11, { color: S.isDark() ? "#fff" : "#1a2233" });
+    }
+    function phase(ctx, cx, cy, R, m, P, t) {   // 확대: 단단한 도메인(벽돌)과 유연한 사슬
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip(); ctx.fillStyle = S.mix(P.bg, P.pad, 0.12); ctx.fill();
+      var amp = 0.6 + 5.4 * m.ms, soft = S.mix(P.accent, P.dim, 1 - m.ms);
+      ctx.strokeStyle = S.alpha(soft, 0.75); ctx.lineWidth = 1.5;
+      for (var j = 0; j < 15; j++) { ctx.beginPath(); for (var i = 0; i <= 40; i++) { var px = cx - R + 2 * R * i / 40, py = cy - R + 2 * R * (j + 0.5) / 15 + amp * (Math.sin(i * 0.55 + j * 2.1 + tm * 2.2 * m.ms) + 0.6 * Math.sin(i * 0.97 + j * 1.3 - tm * 3.1 * m.ms)); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke(); }
+      var n = Math.round(36 * m.ph), sz = R * 0.27; doms.slice(0, n).forEach(function (q) {
+        ctx.save(); ctx.translate(cx + q.x * R, cy + q.y * R); ctx.rotate(q.a + m.mh * 0.35 * Math.sin(tm * 3 + q.k * 20)); var c = S.mix(P.pad, "#ff6b3d", 0.7 * m.mh);
+        for (var k = -1; k <= 1; k++) { S.rrect(ctx, -sz / 2 + m.mh * 3 * Math.sin(k * 2 + tm * 2.6 + q.k * 9), k * sz * 0.31 - sz * 0.12, sz, sz * 0.24, 2); ctx.fillStyle = S.alpha(c, 1 - 0.55 * m.mh); ctx.fill(); }
+        ctx.restore();
+      });
+      ctx.restore(); ctx.strokeStyle = P.dim; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+    }
+    var cv = CB.canvas($("dma-cv"), function (ctx, w, h) {
+      var P = CB.palette(), m = solve(), T = m.T, nar = w < 460, sh = nar ? 366 : 222, x0 = 8, y0 = 8, sw = w - 16, R = nar ? 66 : 76;
+      var t = function (z, x, y, o) { S.text(ctx, z, x, y, Object.assign({ size: 11, weight: 600, color: P.text, align: "center", baseline: "middle" }, o)); };
+      S.stage(ctx, x0, y0, sw, sh);
+      var aw = nar ? sw : sw - 2 * R - 40, ah = nar ? 208 : sh, cx = nar ? x0 + 18 + R : x0 + sw - 20 - R, cy = nar ? y0 + ah + 12 + R : y0 + 32 + R;
+      asper(ctx, x0, y0, aw, ah, m, P, t);
+      phase(ctx, cx, cy, R, m, P, t);
+      if (!nar) { ctx.strokeStyle = P.faint; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x0 + aw - 12, y0 + 112); ctx.lineTo(cx - R * 0.94, cy - R * 0.34); ctx.moveTo(x0 + aw - 12, y0 + 126); ctx.lineTo(cx - R * 0.94, cy + R * 0.34); ctx.stroke(); ctx.setLineDash([]); ctx.strokeStyle = P.text; ctx.strokeRect(x0 + aw - 26, y0 + 112, 14, 14); }
+      var lx = nar ? cx + R + 16 : cx, al = nar ? "left" : "center"; t("폴리우레탄 확대", lx, nar ? cy - 46 : y0 + 15, { align: al, weight: 700 });
+      var l1 = m.mh > 0.5 ? "벽돌(경질): 풀어짐" : m.mh > 0.15 ? "벽돌(경질): 무르기 시작" : "벽돌(경질): 단단함", l2 = m.ms > 0.9 ? "사슬(연질): 고무 상태" : m.ms > 0.5 ? "사슬(연질): 움직임" : "사슬(연질): 얼어붙음";
+      t(l1, lx, nar ? cy - 14 : cy + R + 14, { align: al }); t(l2, lx, nar ? cy + 6 : cy + R + 30, { align: al, color: P.accent });
+      if (nar) t("T_h = " + m.Th.toFixed(0) + " °C", lx, cy + 34, { align: al, color: P.dim });
+      var by = y0 + sh + (nar ? 48 : 32), tan = $("dma-tan").checked && m.smax > 0;
+      var c = CB.chart(ctx, { x: 60, y: by, w: w - 78, h: h - by - 44 }, {
+        x: [-60, 140], y: [1, 5000], logY: true, xLabel: "온도 (°C)", yLabel: "저장 탄성률 E′ (MPa)", yFmt: function (v) { return CB.fmt(v, 4); },
+        legend: { pos: "above", items: (tan ? [{ label: "손실 봉우리", color: P.accent, dash: [2, 3] }] : []).concat([{ label: "CMP 온도", color: P.ok, type: "box" }]) },
+        bands: [{ x0: 25, x1: 60, color: hexA(P.ok, 0.13) }],
+        series: [{ data: m.solid, color: P.dim, width: 1.5, dash: [5, 4], label: nar ? "고체" : "기공 없는 고체" }, { data: m.pad, color: P.pad, width: 3, label: "다공 패드" }],
+        vlines: [{ x: T, color: P.accent2, label: T + " °C" }],
+        points: [{ x: T, y: m.eT, color: P.accent2, r: 5 }],
+        after: function (cx2, q) {
+          if (!tan) return; cx2.strokeStyle = P.accent; cx2.lineWidth = 1.6; cx2.setLineDash([2, 3]); cx2.beginPath();
+          m.slope.forEach(function (d, i) { var px = q.X(d[0]), py = q.box.y + q.box.h - (d[1] / m.smax) * q.box.h * 0.45; i ? cx2.lineTo(px, py) : cx2.moveTo(px, py); }); cx2.stroke();
+        }
+      });
+      CB.stat("dma-o-e25", CB.fmt(m.e25, 3) + " <small>MPa</small>");
+      CB.stat("dma-o-et", CB.fmt(m.eT, 3) + " <small>MPa</small>");
+      CB.stat("dma-o-ratio", (m.eT / m.e25 * 100).toFixed(0) + " <small>%</small>");
+      CB.stat("dma-o-sd", shore(m.eT).toFixed(0));
+      CB.stat("dma-o-th", m.Th.toFixed(0) + " <small>°C</small>");
+    }, { height: function (w) { return w < 460 ? 606 : 450; } });
     function draw() { cv.redraw(); }
+    S.animate(cv, function (dt) { tm += dt; });
   })();
 
   /* =============================================================

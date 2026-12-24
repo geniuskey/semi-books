@@ -10,7 +10,9 @@
 <meta name="description" content="표류 속도와 이동도, 확산 계수와 아인슈타인 관계, 양극성 확산과 양극성 전기장, 원통 고유모드(J₀·cos)와 확산 길이·감쇠 시간, 저압 가장자리 비 h_L·h_R와 유효 길이 d_eff, 라모어 반지름·홀 파라미터·자기장 가로 확산을 PL-300 IC 챔버 조건으로 계산하는 시뮬레이터 장.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <style>
   .tr-btns { display: flex; flex-wrap: wrap; gap: 6px; }
   .tr-btns .btn { font-size: 12.5px; padding: 5px 9px; }
@@ -132,9 +134,9 @@
         <div class="stat"><span class="k">μₑ · Dₑ</span><span class="v" id="mb-e">—</span></div>
         <div class="stat"><span class="k">μᵢ · Dᵢ</span><span class="v" id="mb-i">—</span></div>
         <div class="stat"><span class="k">D_a</span><span class="v" id="mb-a">—</span></div>
-        <div class="stat"><span class="k">u_d,e · u_d,i</span><span class="v" id="mb-u">—</span></div>
+        <div class="stat"><span class="k">u<sub>d,e</sub> · u<sub>d,i</sub></span><span class="v" id="mb-u">—</span></div>
       </div>
-      <div class="sim-note">전자 \(\nu_m = K_{el}(T_e)\,n_g\)(PL-300 표의 Ar 탄성 계수), 이온 \(\mu_i = 0.116/p\) m²/(V s)(p는 Torr). 세 직선 모두 1/p에 비례한다. 해볼 것: ① IC 기준 10 mTorr, Tₑ = 2.5 eV에서 \(D_e \approx 1.4\times10^4\), \(D_a \approx 29\) m²/s — 양극성 확산이 전자 자유 확산보다 약 500배 느리다. ② Tₑ를 올리면 \(D_a\)는 Tₑ에 비례해 커지지만 \(D_i\)는 그대로다. ③ 전기장을 100 V/m로 올리면 전자 표류 속도가 수백 km/s로 열속도에 가까워진다 — 그때는 전자가 가열되어 선형 식(\(\mu\) 일정)이 무너진다. 이온은 1 km/s 남짓이다.</div>
+      <div class="sim-note">위 장면은 전기장 속 전자와 이온을 저마다의 자유 행로가 같은 길이로 보이게 확대한 것이다. 번쩍일 때마다 중성 원자와 부딪쳐 방향을 잃고, 그 사이에 전기장이 끌어 평균이 표류가 된다(열속도의 3배까지만 그린다). 동심원은 1 µs 동안 퍼지는 거리 \(\sqrt{2Dt}\)를 로그 눈금으로 그린 것이다. 자유 행로는 전자 \(\bar v_e/\nu_m\), 이온 \(1/(n_g\sigma_i)\)(\(\sigma_i = 10^{-18}\) m²)로 잡았다. 전자 \(\nu_m = K_{el}(T_e)\,n_g\)(PL-300 표의 Ar 탄성 계수), 이온 \(\mu_i = 0.116/p\) m²/(V s)(p는 Torr). 아래 세 직선 모두 1/p에 비례한다. 해볼 것: ① IC 기준 10 mTorr, Tₑ = 2.5 eV에서 \(D_e \approx 1.4\times10^4\), \(D_a \approx 29\) m²/s — 양극성 확산이 전자 자유 확산보다 약 500배 느리다. 1 µs에 전자는 혼자라면 17 cm, 이온과 묶이면 8 mm 퍼진다. ② Tₑ를 올리면 \(D_a\)는 Tₑ에 비례해 커지지만 \(D_i\)는 그대로다. ③ 전기장을 100 V/m로 올리면 전자 표류 속도가 560 km/s로 열속도의 절반을 넘고 궤적이 한쪽으로 휜다 — 그때는 전자가 가열되어 선형 식(\(\mu\) 일정)이 무너진다. 이온은 1.2 km/s로 이미 제 열속도보다 빠르다.</div>
     </div>
   </section>
 
@@ -556,25 +558,77 @@ var TR = (function () {
     var ng = TR.NG1 * pT * 1000, nu = TR.Kel(Te) * ng, mue = TR.E / (TR.ME * nu), mui = TR.MUP.Ar / pT;
     return { nu: nu, mue: mue, De: mue * Te, mui: mui, Di: mui * Ti, Da: (mui * mue * Te + mue * mui * Ti) / (mui + mue) };
   }
-  var cv = PB.canvas(document.getElementById("mb-cv"), function (ctx, w, h) {
-    var P = PB.palette(), Te = gTe(), Ti = gTi(), De = [], Da = [], Di = [];
+  // 장면: 전자와 이온 무리를 저마다의 자유 행로로 확대해 쫓는다. 충돌마다 방향을 잃고, 충돌 사이에는 전기장이 끌어 평균이 표류 속도가 된다.
+  var S = window.SimKit, rnd = S.rng(13), LT = "#c5d1ea", EL = "#8fb4ff", IO = "#ffa66b", AM = "#d59bff", LP = 24, VP = 52, LW = 360, LH = 74, M = null, gr = null;
+  function solve() {
+    var pc = Math.pow(10, gp()), Te = gTe(), Ti = gTi(), E = Math.pow(10, gE()), key = [pc, Te, Ti, E].join(); if (M && M.key === key) return M;
+    var De = [], Da = [], Di = [], C = coef(pc, Te, Ti);
     for (var l = -3; l <= 1.0001; l += 0.05) { var p = Math.pow(10, l), c = coef(p, Te, Ti); De.push([p, c.De]); Da.push([p, c.Da]); Di.push([p, c.Di]); }
-    var pc = Math.pow(10, gp()), C = coef(pc, Te, Ti), E = Math.pow(10, gE());
-    var ch = PB.chart(ctx, { x: 62, y: 14, w: w - 80, h: h - 60 }, {
-      x: [1e-3, 10], y: [1e-3, 1e7], logX: true, logY: true, xLabel: "압력 (Torr)", yLabel: "확산 계수 (m²/s)",
-      series: [{ data: De, color: P.electron, width: 2.4 }, { data: Da, color: P.accent, width: 2.8 }, { data: Di, color: P.ion, width: 2.2 }],
-      vlines: [{ x: pc, color: P.text }], points: [{ x: pc, y: C.De, color: P.electron }, { x: pc, y: C.Da, color: P.accent }, { x: pc, y: C.Di, color: P.ion }]
+    var ve = Math.sqrt(8 * TR.E * Te / (Math.PI * TR.ME)), vi = Math.sqrt(8 * TR.E * Ti / (Math.PI * TR.MAR));
+    return (M = { key: key, pc: pc, E: E, C: C, De: De, Da: Da, Di: Di,
+      g: [{ nm: "전자", col: EL, d: -1, v: ve, lam: ve / C.nu, u: C.mue * E }, { nm: "이온", col: IO, d: 1, v: vi, lam: 1 / (TR.NG1 * pc * 1000 * TR.SIGI), u: C.mui * E }] });
+  }
+  function kick(q) { var a = 6.283 * rnd(); q.vx = VP * Math.cos(a); q.vy = VP * Math.sin(a); q.f = -LP / VP * Math.log(1 - rnd()); }
+  function step(dt) {
+    var m = solve();
+    if (!gr) gr = [0, 1].map(function () { var o = { p: [], h: [] }; for (var i = 0; i < 20; i++) { var q = { x: rnd() * LW, y: rnd() * LH, t: [] }; kick(q); o.p.push(q); } return o; });
+    gr.forEach(function (o, s) {
+      var g = m.g[s], a = g.d * Math.min(3, g.u / g.v) * VP * VP / LP;   // 평균 자유 시간 LP/VP 동안 얻는 속도 = 표류 속도
+      o.p.forEach(function (q) {
+        q.t.push([q.x, q.y]); if (q.t.length > 26) q.t.shift();
+        q.vx += a * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.f -= dt;
+        if (q.y < 0 || q.y > LH) { q.vy = -q.vy; q.y = S.clamp(q.y, 0, LH); }
+        if (q.x < 0 || q.x > LW) { q.x = (q.x + LW) % LW; q.t = []; }
+        if (q.f < 0) { o.h.push({ x: q.x, y: q.y, t: 0 }); kick(q); }
+      });
+      o.h = o.h.filter(function (q) { return (q.t += dt / 0.4) < 1; });
     });
-    ctx.font = "12px " + PB.color("font"); ctx.textAlign = "left";
-    ctx.fillStyle = P.electron; ctx.fillText("Dₑ", ch.X(1.5e-3), ch.Y(De[0][1]) + 16);
-    ctx.fillStyle = P.accent; ctx.fillText("D_a", ch.X(1.5e-3), ch.Y(Da[0][1]) + 16);
-    ctx.fillStyle = P.ion; ctx.fillText("Dᵢ", ch.X(1.5e-3), ch.Y(Di[0][1]) + 16);
+  }
+  function lane(ctx, x, y, w, s, m, t) {
+    var g = m.g[s], o = gr[s], k = w / LW, X = function (v) { return x + v * k; }, Yy = function (v) { return y + 22 + v; }, r2 = S.rng(31 + s), pct = g.u / g.v;
+    t(g.nm, x, y + 9, { align: "left", color: g.col, weight: 700, size: 12 }); t("자유 행로 " + TR.len(g.lam), x + w, y + 9, { align: "right" });
+    ctx.save(); S.rrect(ctx, x, y + 18, w, LH + 8, 6); ctx.fillStyle = "rgba(255,255,255,.035)"; ctx.fill(); ctx.clip();
+    ctx.fillStyle = "rgba(190,200,220,.3)"; for (var i = 0; i < 46; i++) { ctx.beginPath(); ctx.arc(x + r2() * w, y + 20 + r2() * (LH + 4), 1.8, 0, 7); ctx.fill(); }
+    o.h.forEach(function (q) { S.glow(ctx, X(q.x), Yy(q.y), 10, "#fff2b8", 0.75 * (1 - q.t)); });
+    o.p.forEach(function (q) {
+      if (q.t.length > 1) { ctx.strokeStyle = S.alpha(g.col, 0.42); ctx.lineWidth = 1.2; ctx.beginPath(); q.t.forEach(function (p, j) { ctx[j ? "lineTo" : "moveTo"](X(p[0]), Yy(p[1])); }); ctx.lineTo(X(q.x), Yy(q.y)); ctx.stroke(); }
+      S.ball(ctx, X(q.x), Yy(q.y), s ? 3.2 : 2.3, g.col);
+    });
+    ctx.restore();
+    // 표류 화살표: 길이 = 열속도에 대한 비(1이면 60 px)
+    var ay = y + LH + 40, L = Math.min(100, 60 * pct), x1 = g.d < 0 ? x + 104 : x + 4, lb = "표류 " + spd(g.u) + (pct > 1 ? " > 열속도" : " · 열속도의 " + (pct * 100).toPrecision(2) + " %");
+    S.arrow(ctx, x1, ay, x1 + g.d * Math.max(14, L), ay, { color: pct > 1 ? "#ff8d7a" : g.col, width: 2.6 }); t(lb, x + w, ay, { align: "right", color: pct > 1 ? "#ff8d7a" : "#fff" });
+  }
+  function spd(u) { return u >= 1000 ? PB.fmt(Number((u / 1000).toPrecision(2)), 2) + " km/s" : Number(u.toPrecision(2)) + " m/s"; }
+  function rings(ctx, cx, cy, R, m, t) {   // 1 µs 동안 퍼지는 거리 √(2Dt), 로그 반지름 10 µm–10 m
+    var rr = function (L) { return R * S.clamp((Math.log10(L) + 5) / 6, 0.02, 1); }, C = m.C, ds = [[C.De, EL, "D_e"], [C.Da, AM, "D_a"], [C.Di, IO, "D_i"]];
+    ds.forEach(function (q) { var L = Math.sqrt(2 * q[0] * 1e-6); q.push(L); ctx.fillStyle = S.alpha(q[1], q[1] === EL ? 0.13 : 0.26); ctx.beginPath(); ctx.arc(cx, cy, rr(L), 0, 7); ctx.fill(); ctx.strokeStyle = q[1]; ctx.lineWidth = 2; ctx.stroke(); });
+    [[1e-4, ""], [1e-3, "1 mm"], [1e-2, ""], [0.1, "10 cm"], [1, ""], [10, "10 m"]].forEach(function (q) { ctx.strokeStyle = "rgba(200,214,240,.2)"; ctx.lineWidth = 1; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.arc(cx, cy, rr(q[0]), 0, 7); ctx.stroke(); ctx.setLineDash([]); if (q[1]) S.badge(ctx, q[1], cx, cy - rr(q[0]), { size: 11, pad: 4, r: 4, bg: "#0d1426", fg: "#b9c7e2", border: false }); });
+    return ds;
+  }
+  var cv = PB.canvas(document.getElementById("mb-cv"), function (ctx, w, h) {
+    if (!gr) for (var i = 0; i < 60; i++) step(0.03);
+    var P = PB.palette(), m = solve(), C = m.C, E = m.E, nar = w < 460, sh = nar ? 442 : 276, x0 = 8, y0 = 8, sw = w - 16, lw = nar ? sw - 24 : Math.round(sw * 0.61);
+    var t = function (z, x, y, o) { S.text(ctx, z, x, y, Object.assign({ size: 11, weight: 600, color: LT, align: "center", baseline: "middle" }, o)); };
+    S.stage(ctx, x0, y0, sw, sh, "vacuum");
+    S.arrow(ctx, x0 + 12 + lw / 2 - 40, y0 + 17, x0 + 12 + lw / 2 + 22, y0 + 17, { color: "#ffd36b", width: 2 }); t("E", x0 + 12 + lw / 2 + 34, y0 + 17, { color: "#ffd36b", weight: 700, size: 12 });
+    lane(ctx, x0 + 12, y0 + 8, lw, 0, m, t); lane(ctx, x0 + 12, y0 + 138, lw, 1, m, t);
+    var R = nar ? 74 : 82, cx = nar ? x0 + 16 + R : x0 + sw - 18 - R, cy = nar ? y0 + sh - 16 - R : y0 + 44 + R, ds = rings(ctx, cx, cy, R, m, t);
+    t("1 µs 동안 퍼지는 거리", nar ? x0 + sw - 14 : cx, nar ? cy - R + 12 : y0 + 17, { weight: 650, align: nar ? "right" : "center" });
+    ds.forEach(function (q, j) { var yy = nar ? cy - 12 + j * 24 : y0 + sh - 58 + j * 20, xl = nar ? cx + R + 22 : cx - R + 12; S.ball(ctx, xl, yy, 4, q[1]); t(q[2], xl + 11, yy, { align: "left", color: q[1], weight: 700 }); t(TR.len(q[3]), nar ? x0 + sw - 14 : cx + R - 8, yy, { align: "right", color: "#fff" }); });
+    var by = y0 + sh + 30;
+    PB.chart(ctx, { x: 60, y: by, w: w - 78, h: h - by - 44 }, {
+      x: [1e-3, 10], y: [1e-4, 1e7], logX: true, logY: true, xLabel: "압력 (Torr)", yLabel: "확산 계수 (m²/s)", legend: "above", minor: false, yTicks: [1e-3, 1, 1e3, 1e6],
+      series: [{ data: m.De, color: P.electron, width: 2.4, label: "전자 D_e" }, { data: m.Da, color: P.accent, width: 2.8, label: "양극성 D_a" }, { data: m.Di, color: P.ion, width: 2.2, label: "이온 D_i" }],
+      vlines: [{ x: m.pc, color: P.dim }], points: [{ x: m.pc, y: C.De, color: P.electron, r: 5 }, { x: m.pc, y: C.Da, color: P.accent, r: 5 }, { x: m.pc, y: C.Di, color: P.ion, r: 5 }]
+    });
     PB.stat("mb-nu", TR.sci(C.nu, 2) + " s⁻¹");
     PB.stat("mb-e", TR.sci(C.mue, 2) + " · " + TR.sci(C.De, 2));
     PB.stat("mb-i", TR.sci(C.mui, 2) + " · " + TR.sci(C.Di, 2));
     PB.stat("mb-a", TR.sci(C.Da, 2) + " m²/s (Dₑ/D_a " + Math.round(C.De / C.Da) + ")");
     PB.stat("mb-u", TR.sci(C.mue * E, 2) + " · " + TR.sci(C.mui * E, 2) + " m/s");
-  }, { aspect: 0.56, minHeight: 260, maxHeight: 400 });
+  }, { height: function (w) { return w < 460 ? 658 : 490; } });
+  S.animate(cv, step);
 })();
 
 /* ---------- 3. 양극성 확산 PDE ---------- */

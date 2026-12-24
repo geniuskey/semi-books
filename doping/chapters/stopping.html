@@ -10,7 +10,9 @@
 <meta name="description" content="이온은 원자핵과 전자에 부딪혀 멈춘다. 핵 저지와 전자 저지, 사정거리 Rp와 표준편차 ΔRp, 가우시안에서 피어슨 분포까지. 이온 종·에너지·도즈를 바꿔 농도 곡선을 그리고, 단순화한 몬테카를로로 이온 하나하나의 궤적을 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -83,7 +85,7 @@
         <div class="stat"><span class="k">교차 에너지</span><span class="v" id="sp-o-x">—</span></div>
         <div class="stat"><span class="k">멈출 때까지 핵 충돌로 잃는 몫</span><span class="v" id="sp-o-f">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 붕소의 교차 에너지는 약 13 keV다. DB-20의 0.5 keV는 그 훨씬 아래라 핵 저지가 주인이다. ② 비소로 바꾼다. 교차 에너지가 약 700 keV로 오르고, 핵 저지가 붕소보다 열 배 넘게 크다. 같은 에너지에서 비소가 훨씬 얕게 멈추고 격자를 훨씬 많이 부수는 이유다. ③ 세로선을 수백 keV로 옮겨 붕소의 두 저지를 비교한다. 전자 저지가 주인이면 이온은 곧게 가다가 끝에서야 꺾인다.</div>
+      <div class="sim-note">위 장면은 표면(왼쪽)으로 들어간 이온 일곱 개의 몬테카를로 궤적이다. 이온이 핵과 부딪힐 때마다 꺾이고, 자리에서 밀려난 실리콘 원자가 보라 점으로 남는다. 아래 띠는 이온이 멈출 때까지 잃은 에너지를 핵 충돌 몫과 전자 몫으로 나눈 것이다. 해볼 것: ① 붕소의 교차 에너지는 약 13 keV다. DB-20의 0.5 keV는 그 훨씬 아래라 핵 저지가 주인이다. ② 비소로 바꾼다. 교차 에너지가 약 700 keV로 오르고, 핵 저지가 붕소보다 열 배 넘게 크다. 같은 에너지에서 비소가 훨씬 얕게 멈추고 격자를 훨씬 많이 부수는 이유다. 장면의 길이 막대와 밀려난 원자 수를 견주어 본다. ③ 그래프의 세로선을 수백 keV로 옮겨 붕소의 두 저지를 비교한다. 전자 저지가 주인이면 이온은 곧게 가다가 끝에서야 꺾인다.</div>
       <div class="sim-note model">핵 저지는 ZBL 보편 퍼텐셜의 해석식, 전자 저지는 LSS 식(\(S_e \propto \sqrt{E}\))으로 계산한 비정질 실리콘 값이다. 수백 keV 이상에서는 실제 전자 저지가 LSS 식과 수십 % 다를 수 있다.</div>
     </div>
   </section>
@@ -223,30 +225,67 @@
 
   /* ---------------------------------------------------------- 1. 저지능 */
   (function () {
+    const S = SimKit;
     const ion = DB.seg("sp-ion", draw);
-    let E = 10, lay = null;
+    let E = 10, lay = null, sim = null, clock = 0;
+    const N = 7;
+    function solve() {
+      const r = DP.mc({ ion: ion(), E, n: N, keep: N, seed: 5 }), z = [], x = [];
+      const len = r.paths.map((p) => { let s = 0; const L = [0]; p.forEach((q, i) => { z.push(q[1]); x.push(Math.abs(q[0])); if (i) { s += Math.hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]); L.push(s); } }); return L; });
+      sim = { r, len, zm: Math.max(...z) * 1.06, xm: Math.max(...x) * 1.12, st: DP.stopping(ion(), E), X0: DP.crossover(ion()), fn: DP.nuclearFraction(ion(), E), max: Math.max(...len.map((L) => L[L.length - 1])) };
+    }
+    const nice = (v) => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return (m >= 5 ? 5 : m >= 2 ? 2 : 1) * e; };
+    const fL = (v) => (v >= 1000 ? v / 1000 + " µm" : v + " nm");
+    // 몬테카를로 궤적(가로 = 깊이). 밀려난 원자는 이온이 그 깊이를 지난 뒤에 나타난다.
+    function scene(ctx, x0, y0, w, h, P) {
+      const type = DP.ION[ion()].type, col = type === "n" ? DB.color("n-type") : DB.color("p-type"), dark = DB.isDark(), vac = 40, k = Math.min((w - vac - 22) / sim.zm, (h - 60) / 2 / sim.xm), sx = x0 + vac, cy = y0 + (h - 14) / 2, t = Math.min(1, clock / 3), front = t * sim.max;
+      S.stage(ctx, x0, y0, w, h);
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      const si = S.mat("si"), g = ctx.createLinearGradient(sx, 0, x0 + w, 0); g.addColorStop(0, S.alpha(si[1], dark ? 0.42 : 0.3)); g.addColorStop(1, S.alpha(si[1], dark ? 0.22 : 0.14)); ctx.fillStyle = g; ctx.fillRect(sx, y0, w - vac, h);
+      ctx.strokeStyle = si[2]; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(sx, y0); ctx.lineTo(sx, y0 + h); ctx.stroke();
+      S.beam(ctx, x0 - 4, cy, sx - 2, cy, col, { width: 2.4 });
+      const rd = sim.r.displaced, sz = S.clamp(26 / Math.sqrt(rd.length + 1), 1.1, 2.6);
+      ctx.fillStyle = S.alpha(P.accent, 0.75); rd.forEach((d) => { if (d[1] > front * 0.98) return; const n = Math.min(4, Math.ceil(Math.sqrt(d[2]))); for (let i = 0; i < n; i++) { const a = i * 2.4 + d[1]; ctx.beginPath(); ctx.arc(sx + d[1] * k + (i ? Math.cos(a) * sz * 2.3 : 0), cy + d[0] * k + (i ? Math.sin(a) * sz * 2.3 : 0), sz, 0, 7); ctx.fill(); } });
+      sim.r.paths.forEach((p, j) => {
+        const L = sim.len[j], end = Math.min(L[L.length - 1], front); let hx = sx, hy = cy;
+        ctx.strokeStyle = S.alpha(col, 0.85); ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(sx, cy);
+        for (let i = 1; i < p.length; i++) { if (L[i] <= end) { hx = sx + p[i][1] * k; hy = cy + p[i][0] * k; ctx.lineTo(hx, hy); } else { const f = (end - L[i - 1]) / (L[i] - L[i - 1] || 1); hx = sx + S.lerp(p[i - 1][1], p[i][1], f) * k; hy = cy + S.lerp(p[i - 1][0], p[i][0], f) * k; ctx.lineTo(hx, hy); break; } }
+        ctx.stroke(); S.ball(ctx, hx, hy, 4.2, col, t < 1 ? { glow: 0.5 } : {});
+      });
+      ctx.restore();
+      const o = { size: 11, weight: 650, baseline: "middle" }, bar = nice(sim.zm * 0.3), bx = x0 + w - 14 - bar * k, by = y0 + h - 14;
+      ctx.strokeStyle = P.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by); ctx.lineTo(bx + bar * k, by); ctx.lineTo(bx + bar * k, by - 4); ctx.stroke();
+      S.text(ctx, fL(bar), bx - 7, by - 2, Object.assign({ color: P.text, align: "right", halo: true }, o));
+      S.text(ctx, ion() + " " + fE(E) + " · 이온 " + N + "개", sx + 10, y0 + 15, Object.assign({ color: P.text, align: "left", halo: true }, o, { size: 12 }));
+      S.ball(ctx, sx + 14, by - 2, 3, P.accent); S.text(ctx, "밀려난 Si 원자 " + rd.reduce((s, d) => s + d[2], 0).toLocaleString("en-US") + "개", sx + 22, by - 2, Object.assign({ color: P.accent, align: "left", halo: true }, o));
+    }
     const cv = DB.canvas("#sp-cv", (ctx, w, h) => {
-      const P = DB.palette();
-      const bx = { x: 62, y: 16, w: w - 62 - 14, h: h - 16 - 48 };
+      if (!sim) solve();
+      const P = DB.palette(), nar = w < 460, sh = nar ? 200 : 214, s = sim.st;
+      scene(ctx, 8, 8, w - 16, sh, P);
+      // 에너지를 어디에 쓰는가: 멈출 때까지 핵 충돌과 전자에 준 몫
+      const by = sh + 18, bw = w - 16, xn = bw * sim.fn; ctx.save(); S.rrect(ctx, 8, by, bw, 20, 6); ctx.clip(); ctx.fillStyle = P.accent; ctx.fillRect(8, by, xn, 20); ctx.fillStyle = P.accent2; ctx.fillRect(8 + xn, by, bw - xn, 20); ctx.restore();
+      const o = { size: 11, weight: 700, baseline: "middle", color: DB.isDark() ? "#0b1020" : "#fff" }, a = "핵 충돌 " + (sim.fn * 100).toFixed(0) + "%", b = "전자에 " + ((1 - sim.fn) * 100).toFixed(0) + "%";
+      if (xn > 76) S.text(ctx, a, 16, by + 10.5, Object.assign({ align: "left" }, o)); if (bw - xn > 66) S.text(ctx, b, w - 16, by + 10.5, Object.assign({ align: "right" }, o));
+      const y0 = by + 48, bx = { x: 54, y: y0, w: w - 54 - 24, h: h - y0 - 52 };
       const sn = [], se = [];
-      for (let e = -1; e <= 4.01; e += 0.04) { const v = Math.pow(10, e), s = DP.stopping(ion(), v); sn.push([v, s.Sn]); se.push([v, s.Se]); }
-      const X0 = DP.crossover(ion());
-      const c = DB.chart(ctx, bx, { x: [0.1, 1e4], y: [1, 1e4], logX: true, logY: true, xLabel: "에너지 (keV)", yLabel: "저지능 (eV/nm)",
-        xTicks: [0.1, 1, 10, 100, 1000], xFmt: (v) => (v >= 1000 ? v / 1000 + " MeV" : String(v)), yTicks: [1, 10, 100, 1000, 1e4], yFmt: (v) => String(v),
-        series: [{ data: sn, color: P.accent, width: 2.4 }, { data: se, color: P.accent2, width: 2.4 }],
-        vlines: [{ x: E, color: P.text, label: fE(E) }, { x: X0, color: P.faint, label: "교차" }] });
+      for (let e = -1; e <= 4.01; e += 0.04) { const v = Math.pow(10, e), q = DP.stopping(ion(), v); sn.push([v, q.Sn]); se.push([v, q.Se]); }
+      const c = DB.chart(ctx, bx, { x: [0.1, 1e4], y: [1, 1e4], logX: true, logY: true, yLabel: "저지능 (eV/nm)", minor: false,
+        xTicks: [0.1, 1, 10, 100, 1000, 1e4], xFmt: (v) => String(v), yTicks: [1, 10, 100, 1000, 1e4],
+        series: [{ data: sn, color: P.accent, width: 2.6, label: "핵 저지 S_n" }, { data: se, color: P.accent2, width: 2.6, label: "전자 저지 S_e" }], legend: { pos: "above" },
+        vlines: [{ x: E, color: P.text }, { x: sim.X0, color: P.faint, label: "교차" }], points: [{ x: E, y: s.Sn, color: P.accent, r: 5 }, { x: E, y: s.Se, color: P.accent2, r: 5 }] });
+      S.text(ctx, "에너지 (keV)", bx.x, bx.y + bx.h + 40, { size: 12, color: P.dim, align: "left", baseline: "bottom" });
       lay = c;
-      txt(ctx, "핵 저지 Sn", c.X(0.15), c.Y(sn[3][1]) - 8, P.accent, "left", "bottom", 12, false, 700);
-      txt(ctx, "전자 저지 Se", c.X(3000), c.Y(DP.stopping(ion(), 3000).Se) + 16, P.accent2, "right", "top", 12, false, 700);
-      const s = DP.stopping(ion(), E);
       DB.stat("sp-o-e", fE(E));
       DB.stat("sp-o-n", s.Sn.toPrecision(3) + "<small>eV/nm</small>");
       DB.stat("sp-o-el", s.Se.toPrecision(3) + "<small>eV/nm</small>");
-      DB.stat("sp-o-x", fE(X0));
-      DB.stat("sp-o-f", (DP.nuclearFraction(ion(), E) * 100).toFixed(0) + "<small>%</small>");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    DB.drag(cv.canvas, { move(x) { if (!lay) return; const b = lay.box; const t = DB.clamp((x - b.x) / b.w, 0, 1); E = Math.pow(10, -1 + 5 * t); cv.redraw(); } });
-    function draw() { cv.redraw(); }
+      DB.stat("sp-o-x", fE(sim.X0));
+      DB.stat("sp-o-f", (sim.fn * 100).toFixed(0) + "<small>%</small>");
+    }, { height: (w) => (w < 460 ? 480 : 510) });
+    DB.drag(cv.canvas, { move(x, y) { if (!lay || y < lay.box.y - 20) return; const b = lay.box; const t = DB.clamp((x - b.x) / b.w, 0, 1); E = Math.pow(10, -1 + 5 * t); draw(); } });
+    function draw() { solve(); clock = 3; cv.redraw(); }
+    draw();
+    S.animate(cv, (dt) => { clock += dt; if (clock > 6.5) clock = 0; });
   })();
 
   /* ---------------------------------------------------------- 2. 몬테카를로 */

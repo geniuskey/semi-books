@@ -10,7 +10,9 @@
 <meta name="description" content="부피 평균 전역 모델로 플라즈마를 계산한다. 입자 균형이 전자 온도를, 전력 균형이 밀도를 정하는 원리, Ar 반응 속도와 h 인자로 PL-300 ICP의 Tₑ 2.5 eV·4×10¹¹ cm⁻³ 재현, 이온당 손실 에너지 분해, 압력·전력·크기 스케일링, 전기 음성 O₂·Cl₂ 플라즈마, He/Ar 혼합과 페닝 이온화, 시간 의존 전역 모델을 시뮬레이터로 다룬다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <style>
   svg .gl-lbl { fill: var(--text); font-family: var(--font); font-size: 14px; }
   svg .gl-lbl-b { fill: var(--text); font-family: var(--font); font-size: 14px; font-weight: 700; }
@@ -150,10 +152,10 @@
         <div class="stat"><span class="k">λᵢ</span><span class="v" id="hf-li">—</span></div>
         <div class="stat"><span class="k">h_L / h_R</span><span class="v" id="hf-h">—</span></div>
         <div class="stat"><span class="k">d_eff</span><span class="v" id="hf-d">—</span></div>
-        <div class="stat"><span class="k">A_eff / A_벽</span><span class="v" id="hf-a">—</span></div>
+        <div class="stat"><span class="k">A_eff / A<sub>벽</sub></span><span class="v" id="hf-a">—</span></div>
         <div class="stat"><span class="k">위·아래 벽 손실 비율</span><span class="v" id="hf-ax">—</span></div>
       </div>
-      <div class="sim-note">곡선: 압력 0.5–200 mTorr에 대한 \(h_L\)(파랑), \(h_R\)(주황), \(d_{\text{eff}}/L\)(초록 점선, 오른쪽 축). 해볼 것: ① 납작한 챔버(L ≪ R)에서는 위·아래 벽이 손실을 지배한다(기본값에서 약 85 %) — 창이 있는 위 면과 웨이퍼 전극이 놓인 아래 면이 이온 손실의 대부분을 받는다는 뜻이다(반지름 0.15 m 웨이퍼 자체는 그중 일부). ② L을 0.3 m로 늘리면 옆벽 손실 비율이 커진다. ③ 압력을 200 mTorr로 올리면 \(h\)가 0.05 아래로 떨어져, 같은 밀도와 Tₑ에서 벽 플럭스가 10 mTorr의 약 1/4, 2 mTorr의 약 1/7이 된다.</div>
+      <div class="sim-note">위 장면은 챔버 세로 단면이다(위 창, 아래 웨이퍼 전극, 가로세로 실제 비율). 색은 밀도이고, 중심 1과 가장자리 \(h_L\)·\(h_R\) 사이는 매끄러운 곡선으로 이었다. 벽으로 나가는 이온 가운데 파란 점과 주황 점의 비가 위·아래 벽과 옆벽의 손실 몫이고, 점이 많을수록 \(A_{\text{eff}}/A_{\text{벽}}\)이 크다. 아래 곡선은 압력 0.5–200 mTorr에 대한 \(h_L\)(파랑), \(h_R\)(주황), \(d_{\text{eff}}/L\)(초록 점선, 오른쪽 축). 해볼 것: ① 납작한 챔버(L ≪ R)에서는 위·아래 벽이 손실을 지배한다(기본값에서 약 85 %) — 창이 있는 위 면과 웨이퍼 전극이 놓인 아래 면이 이온 손실의 대부분을 받는다는 뜻이다(반지름 0.15 m 웨이퍼 자체는 그중 일부). ② L을 0.3 m로 늘리면 옆벽 손실 비율이 커진다. ③ 압력을 200 mTorr로 올리면 가장자리가 어두워지고 \(h\)가 0.05 아래로 떨어져, 같은 밀도와 Tₑ에서 벽 플럭스가 10 mTorr의 약 1/4, 2 mTorr의 약 1/7이 된다.</div>
     </div>
   </section>
 
@@ -579,27 +581,68 @@
     const gp = PB.range("hf-p", (v) => fmtP(Math.pow(10, v)), draw);
     const gR = PB.range("hf-R", (v) => v.toFixed(2) + " m", draw);
     const gL = PB.range("hf-L", (v) => v.toFixed(3) + " m", draw);
-    const cv = PB.canvas($("hf-cv"), (ctx, w, h) => {
-      const P = PB.palette(), p = Math.pow(10, gp()), R = gR(), L = gL();
+    // 장면: 챔버 세로 단면을 실제 R:L 비율로 맞춰 그린다. 색 = 중심 1과 가장자리 h 사이를 잇는 밀도, 벽으로 가는 이온 수 = 손실 비율.
+    const S = window.SimKit, rnd = S.rng(9), LT = "#c5d1ea", CA = "#8fb0ff", CR = "#ffb066"; let M = null, ions = [], due = 0;
+    const prof = (u, e) => 1 - (1 - e) * u * u * (0.4 + 0.6 * u * u);
+    function solve() {
+      const p = Math.pow(10, gp()), R = gR(), L = gL(), key = [p, R, L].join();
+      if (M && M.key === key) return M;
       const dL = [], dR = [], dD = [];
       for (let k = 0; k <= 100; k++) { const pp = Math.pow(10, -0.3 + 2.6 * k / 100), g = geom(pp, R, L); dL.push([pp, g.hL]); dR.push([pp, g.hR]); dD.push([pp, g.deff / L]); }
-      const dmax = Math.max(...dD.map((q) => q[1])) * 1.1;
-      const ch = PB.chart(ctx, { x: 52, y: 14, w: w - 104, h: h - 60 }, {
-        x: [0.5, 200], y: [0, 0.6], logX: true, xLabel: "압력 (mTorr)", yLabel: "h",
-        series: [{ data: dL, color: P.electron, width: 2.6 }, { data: dR, color: P.ion, width: 2.6 }, { data: dD.map(([x, y]) => [x, y / dmax * 0.6]), color: P.ok, width: 2, dash: [6, 4] }],
-        vlines: [{ x: p, color: P.bad }], yFmt: (v) => v.toFixed(1),
+      const g = geom(p, R, L), img = document.createElement("canvas"); img.width = 160; img.height = 60;
+      S.heat(img.getContext("2d"), { x: 0, y: 0, w: 160, h: 60 }, (u, v) => 0.12 + 0.8 * prof(Math.abs(2 * u - 1), g.hR) * prof(Math.abs(2 * v - 1), g.hL), { map: "inferno", nx: 160, ny: 60 });
+      return (M = { key, p, R, L, g, dL, dR, dD, dmax: ((v) => { const e = Math.pow(10, Math.floor(Math.log10(v / 3))); return 3 * e * [1, 2, 5, 10].find((q) => 3 * e * q >= v); })(Math.max(...dD.map((q) => q[1]))), img });
+    }
+    function step(dt) {
+      const m = solve(), fa = m.g.AL / m.g.Aeff;
+      due += dt * 260 * m.g.Aeff / m.g.Awall;
+      while (due > 1) { due -= 1; const ax = rnd() < fa, s = rnd() < 0.5 ? -1 : 1, c = 1.9 * rnd() - 0.95, d = 0.35 + 0.45 * rnd(); ions.push(ax ? { ax, s, x: c, y: s * d, q: 0 } : { ax, s, x: s * d, y: c, q: 0 }); }
+      ions.forEach((i) => { const v = dt * 0.55; if (i.q > 0) i.q += dt * 4; else if (i.ax) { i.y += i.s * v; if (Math.abs(i.y) >= 1) { i.y = i.s; i.q = 0.01; } } else { i.x += i.s * v; if (Math.abs(i.x) >= 1) { i.x = i.s; i.q = 0.01; } } });
+      ions = ions.filter((i) => i.q < 1).slice(-260);
+    }
+    function chamber(ctx, x0, y0, w, h, m) {
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      const nar = w < 440, ml = 20, mr = nar ? 88 : 96, mt = 76, mb = 58, k = Math.min((w - ml - mr) / (2 * m.R), (h - mt - mb) / m.L), cw = 2 * m.R * k, ch = m.L * k, cx = x0 + ml + (w - ml - mr) / 2, cy = y0 + mt + (h - mt - mb) / 2, x1 = cx - cw / 2, yt = cy - ch / 2;
+      const t = (s, x, y, o) => S.text(ctx, s, x, y, Object.assign({ size: 11, weight: 600, color: LT, align: "center", baseline: "middle" }, o));
+      // 벽: 위 창, 아래 웨이퍼 전극, 옆벽
+      S.block(ctx, x1 - 7, yt - 8, cw + 14, 8, "glass"); S.block(ctx, x1 - 7, yt + ch, cw + 14, 8, "al"); S.block(ctx, x1 - 7, yt, 7, ch, "al"); S.block(ctx, x1 + cw, yt, 7, ch, "al");
+      ctx.imageSmoothingEnabled = true; ctx.drawImage(m.img, x1, yt, cw, ch);
+      ions.forEach((i) => { const px = cx + i.x * cw / 2, py = cy + i.y * ch / 2, c = i.ax ? CA : CR; if (i.q > 0) S.glow(ctx, px, py, 9, c, 0.8 * (1 - i.q)); else { S.arrow(ctx, px - (i.ax ? 0 : i.s * 7), py - (i.ax ? i.s * 7 : 0), px, py, { color: "rgba(255,255,255,.8)", width: 1.1, head: 4 }); S.ball(ctx, px, py, 2.3, c); } });
+      // 위: 반지름 방향 밀도, 오른쪽: 높이 방향 밀도
+      const ph = 30, by = yt - 14, pw = nar ? 34 : 46, bx = x1 + cw + 13;
+      const curve = (col, pt, base) => { ctx.beginPath(); for (let i = 0; i <= 60; i++) ctx[i ? "lineTo" : "moveTo"](...pt(i / 30 - 1)); ctx.lineTo(...base[1]); ctx.lineTo(...base[0]); ctx.closePath(); ctx.fillStyle = S.alpha(col, 0.22); ctx.fill(); ctx.beginPath(); for (let i = 0; i <= 60; i++) ctx[i ? "lineTo" : "moveTo"](...pt(i / 30 - 1)); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke(); };
+      curve(CR, (u) => [cx + u * cw / 2, by - ph * prof(Math.abs(u), m.g.hR)], [[x1, by], [x1 + cw, by]]);
+      curve(CA, (u) => [bx + pw * prof(Math.abs(u), m.g.hL), cy + u * ch / 2], [[bx, yt], [bx, yt + ch]]);
+      S.ball(ctx, x1 + cw, by - ph * m.g.hR, 3.5, CR); S.ball(ctx, bx + pw * m.g.hL, yt + ch, 3.5, CA);
+      t("n(r)/n_0", cx, by - ph - 11, { color: CR }); t("h_R " + m.g.hR.toFixed(2), Math.min(x1 + cw + 6, x0 + w - 58), by - Math.max(5, ph * m.g.hR), { color: CR, align: "left" });
+      t("h_L " + m.g.hL.toFixed(2), Math.min(bx + pw * m.g.hL + 7, x0 + w - 56), yt + ch + 3, { color: CA, align: "left" });
+      if (ch > 30) t("n(z)", bx + pw + 5, cy, { color: CA, align: "left" });
+      S.caption(ctx, "챔버 단면 · 색 = 밀도", x0 + 12, y0 + 9, { color: LT });
+      const u = 0.1 * k; if (u > 0) { const sx = x0 + w - 14 - u; ctx.strokeStyle = LT; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(sx, y0 + 12); ctx.lineTo(sx, y0 + 18); ctx.lineTo(sx + u, y0 + 18); ctx.lineTo(sx + u, y0 + 12); ctx.stroke(); t("10 cm", sx - 5, y0 + 15, { align: "right" }); }
+      // 손실 몫
+      const lx = x0 + 14, lw = w - 28, ly = y0 + h - 27, fa = m.g.AL / m.g.Aeff;
+      S.rrect(ctx, lx, ly, lw, 17, 5); ctx.save(); ctx.clip(); ctx.fillStyle = S.mix(CA, "#0a1020", 0.35); ctx.fillRect(lx, ly, lw * fa, 17); ctx.fillStyle = S.mix(CR, "#0a1020", 0.3); ctx.fillRect(lx + lw * fa, ly, lw, 17); ctx.restore();
+      const la = "위·아래 벽 " + (100 * fa).toFixed(0) + " %", lb = (nar ? "옆벽 " : "옆벽 손실 ") + (100 - 100 * fa).toFixed(0) + " %";
+      t(la, lx + 8, ly + 9, { color: "#fff", align: "left" }); if (lw * (1 - fa) > S.textWidth(ctx, lb, { size: 11, weight: 600 }) + 12) t(lb, lx + lw - 8, ly + 9, { color: "#fff", align: "right" }); else t(lb, lx + lw - 2, ly - 9, { color: CR, align: "right" });
+      t(nar ? "이온 손실의 몫" : "이온 손실의 몫 (A_{eff} 비율)", lx, ly - 9, { align: "left" });
+    }
+    const cv = PB.canvas($("hf-cv"), (ctx, w, h) => {
+      const P = PB.palette(), m = solve(), g = m.g, nar = w < 460, sh = nar ? 300 : 306, by = sh + 32;
+      chamber(ctx, 8, 8, w - 16, sh, m);
+      const ch = PB.chart(ctx, { x: 48, y: by, w: w - 98, h: h - by - 44 }, {
+        x: [0.5, 200], y: [0, 0.6], logX: true, xLabel: "압력 (mTorr)", yLabel: "가장자리 비 h", yTicks: 3, legend: "above",
+        series: [{ data: m.dL, color: P.electron, width: 2.6, label: "h_L" }, { data: m.dR, color: P.ion, width: 2.6, label: "h_R" }, { data: m.dD.map(([x, y]) => [x, y / m.dmax * 0.6]), color: P.ok, width: 2, dash: [6, 4], label: "d_{eff}/L (오른쪽 축)", hover: false }],
+        vlines: [{ x: m.p, color: P.bad }], yFmt: (v) => v.toFixed(1), points: [{ x: m.p, y: g.hL, color: P.electron }, { x: m.p, y: g.hR, color: P.ion }, { x: m.p, y: g.deff / m.L / m.dmax * 0.6, color: P.ok }],
       });
-      ctx.font = font(11, true); ctx.fillStyle = P.ok; ctx.textAlign = "left";
-      for (let i = 0; i <= 4; i++) { const v = dmax * i / 4; ctx.fillText(v.toFixed(1), ch.box.x + ch.box.w + 6, ch.Y(0.6 * i / 4) + 4); }
-      ctx.save(); ctx.translate(w - 10, ch.box.y + ch.box.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.font = font(12); ctx.fillText("d_eff / L", 0, 0); ctx.restore();
-      ctx.font = font(12); ctx.fillStyle = P.electron; ctx.fillText("h_L", ch.box.x + 8, ch.box.y + 16); ctx.fillStyle = P.ion; ctx.fillText("h_R", ch.box.x + 40, ch.box.y + 16);
-      const g = geom(p, R, L);
+      for (let i = 0; i <= 3; i++) S.text(ctx, PB.fmt(m.dmax * i / 3, 2), ch.box.x + ch.box.w + 7, ch.Y(0.2 * i), { size: 11, mono: true, color: P.ok, align: "left", baseline: "middle" });
       PB.stat("hf-li", fmtL(g.li));
       PB.stat("hf-h", g.hL.toFixed(3) + " / " + g.hR.toFixed(3));
       PB.stat("hf-d", fmtL(g.deff));
       PB.stat("hf-a", (g.Aeff / g.Awall).toFixed(3));
       PB.stat("hf-ax", (g.AL / g.Aeff * 100).toFixed(0) + " %");
-    }, { aspect: 0.5, minHeight: 250, maxHeight: 380 });
+    }, { height: (w) => (w < 460 ? 545 : 520) });
+    for (let i = 0; i < 80; i++) step(0.03);
+    cv.redraw(); S.animate(cv, step);
     function draw() { cv.redraw(); }
   })();
 

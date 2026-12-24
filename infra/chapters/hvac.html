@@ -10,7 +10,9 @@
 <meta name="description" content="외기조화기(MAU)·순환 공조(DCC)·FFU 구조, 습공기선도의 냉각·제습·재열·가습, 노점과 결로, 현열·잠열 부하, ±0.1 °C 온도 안정도와 웨이퍼 열팽창, PID 제어, 실간 차압과 누설, 계절별 외기 처리 에너지를 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="IB"></script>
 <style>
   svg .lbl { fill: var(--text); font-family: var(--font); font-size: 15px; }
   svg .lbl-b { fill: var(--text); font-family: var(--font); font-size: 15px; font-weight: 700; }
@@ -533,7 +535,7 @@
         <div class="stat"><span class="k">문 통과 풍속</span><span class="v" id="dp-o-v">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v hv-verdict" id="dp-o-ver">—</span></div>
       </div>
-      <div class="sim-note">그래프: 차압에 따른 누설 유량 곡선(문 닫힘 = 실선, 열림 = 점선)과 잉여 공기량(수평선). 교차점이 운전점이다. 틈새 누설은 기준 10 Pa에서 오리피스식(C<sub>d</sub> 0.6)과 같아지도록 맞춘 멱법칙 \(Q = C_dA\sqrt{2\cdot10/\rho}\,(\Delta P/10)^n\), 열린 문은 n = 0.5 오리피스로 계산했다. 판정: 닫힘 상태 5~20 Pa 적정, 문 열림 시 문 통과 풍속 0.2 m/s 이상이면 역류 방지 유지(교육용 기준). 해볼 것: 문을 연 상태에서 0.2 m/s를 지키려면 잉여 공기량이 얼마나 필요한가? 그만큼을 늘 공급하면 닫혔을 때 차압은 얼마가 되는가?</div>
+      <div class="sim-note">장면은 클린룸과 복도 사이의 벽 단면이다. 파란 점이 공기, 갈색 점이 복도 먼지이고, 방 색이 짙을수록 압력이 높다. 그래프의 누설 곡선(문 닫힘 = 실선, 열림 = 점선)과 잉여 공기량 수평선이 만나는 곳이 운전점이다. 틈새 누설은 기준 10 Pa에서 오리피스식(C<sub>d</sub> 0.6)과 같아지도록 맞춘 멱법칙 \(Q = C_dA\sqrt{2\cdot10/\rho}\,(\Delta P/10)^n\), 열린 문은 n = 0.5 오리피스로 계산했다. 판정: 닫힘 상태 5~20 Pa 적정, 문 열림 시 문 통과 풍속 0.2 m/s 이상이면 역류 방지 유지(교육용 기준). 해볼 것: ① 유효 누설 면적을 줄이면 같은 공기량에서도 차압이 오른다. ② 문을 열면 차압이 거의 0으로 떨어지고 복도 먼지가 문으로 들어온다. ③ 문을 연 채 잉여 공기량을 올려 문 통과 풍속 0.2 m/s를 맞춰 보자. 약 1,550 m³/h가 필요한데, 그만큼을 늘 공급하면 문이 닫혔을 때 차압이 50 Pa를 넘는다.</div>
     </div>
 
     <div class="callout warn"><strong>배기 변동이 실압을 흔든다</strong>장비 PM으로 배기 댐퍼가 닫히거나, 새 장비가 배기를 연결하면 실의 공기 수지가 바뀐다. 잉여 공기량이 수백 m³/h만 달라져도 차압은 몇 Pa씩 움직인다. 그래서 실압 제어 루프는 MAU 공급량이나 리턴 댐퍼를 자동으로 조절하고, 차압 경보를 FMCS(<a href="operation.html">15장</a>)로 감시한다. 배기 계통이 멈추면 실압이 순간적으로 올라 문이 잘 열리지 않는 일도 생긴다.</div>
@@ -987,11 +989,11 @@
      ============================================================= */
   (function () {
     if (!$("dp-cv")) return;
-    var RHO = 1.2, CD = 0.6, AD = 2.1;
-    var gQ = IB.range("dp-q", function (v) { return v.toLocaleString("en-US") + " m³/h"; }, draw);
-    var gA = IB.range("dp-a", function (v) { return v + " cm²"; }, draw);
-    var gN = IB.range("dp-n", function (v) { return v.toFixed(2); }, draw);
-    var gDoor = IB.seg("dp-door", draw);
+    var S = window.SimKit, RHO = 1.2, CD = 0.6, AD = 2.1, cv = null, m = null, needle = 0, rnd = S.rng(5), air = [], dust = [];
+    var gQ = IB.range("dp-q", function (v) { return v.toLocaleString("en-US") + " m³/h"; }, upd);
+    var gA = IB.range("dp-a", function (v) { return v + " cm²"; }, upd);
+    var gN = IB.range("dp-n", function (v) { return v.toFixed(2); }, upd);
+    var gDoor = IB.seg("dp-door", upd);
     function qLeak(dp) { return CD * gA() / 1e4 * Math.sqrt(2 * 10 / RHO) * Math.pow(Math.max(0, dp) / 10, gN()); }   // m³/s
     function qDoor(dp) { return CD * AD * Math.sqrt(2 * Math.max(0, dp) / RHO); }
     function solve(Qs, open) {
@@ -999,26 +1001,97 @@
       for (var i = 0; i < 80; i++) { var mid = (lo + hi) / 2, f = qLeak(mid) + (open ? qDoor(mid) : 0) - Qs; if (f > 0) hi = mid; else lo = mid; }
       return (lo + hi) / 2;
     }
-    var cv = IB.canvas($("dp-cv"), function (ctx, w, h) {
-      var P = IB.palette(), Qs = gQ() / 3600, open = gDoor() === "1";
-      var dp = solve(Qs, open), c1 = [], c2 = [];
+    function upd() {
+      var Qs = gQ() / 3600, open = gDoor() === "1", dp = solve(Qs, open), c1 = [], c2 = [];
       for (var i = 0; i <= 150; i++) { var x = 30 * i / 150; c1.push([x, qLeak(x) * 3600]); c2.push([x, (qLeak(x) + qDoor(x)) * 3600]); }
-      var ymax = Math.max(gQ() * 1.6, qLeak(30) * 3600 * 1.05);
-      IB.chart(ctx, null, {
-        x: [0, 30], y: [0, ymax], xLabel: "실 차압 ΔP (Pa)", yLabel: "유량 (m³/h)",
-        bands: [{ x0: 5, x1: 20, color: P.ok + "1f" }],
-        series: [{ data: c1, color: P.accent, width: 2.5 }, { data: c2, color: P.warn, width: 2, dash: [6, 4] }],
-        hlines: [{ y: gQ(), color: P.accent2, label: "잉여 공기량" }],
-        points: [{ x: Math.min(dp, 30), y: gQ(), color: open ? P.bad : P.accent, r: 6, label: dp.toFixed(dp < 1 ? 3 : 1) + " Pa" }]
-      });
+      var vdoor = open ? qDoor(dp) / AD : NaN, first = !m;
+      m = { dp: dp, open: open, c1: c1, c2: c2, ymax: Math.max(gQ() * 1.6, qLeak(30) * 3600 * 1.05), v: vdoor, ql: qLeak(dp) * 3600, qd: open ? qDoor(dp) * 3600 : 0, back: open && vdoor < 0.2 };
+      if (first || S.still) needle = Math.min(31, dp);
       IB.stat("dp-o-p", (dp < 1 ? dp.toFixed(3) : dp.toFixed(1)) + " <small>Pa</small>");
       IB.stat("dp-o-req", IB.fmt(qLeak(10) * 3600, 3) + " <small>m³/h</small>");
-      var vdoor = open ? qDoor(dp) / AD : NaN;
       IB.stat("dp-o-v", open ? vdoor.toFixed(3) + " <small>m/s</small>" : "— <small>(닫힘)</small>");
       if (open) { if (vdoor >= 0.2) verdict("dp-o-ver", "ok", "역류 방지 유지"); else verdict("dp-o-ver", "bad", "역류 위험"); }
       else if (dp < 5) verdict("dp-o-ver", "warn", "차압 부족"); else if (dp > 20) verdict("dp-o-ver", "warn", "과도 (문 개폐력·누설 소음)"); else verdict("dp-o-ver", "ok", "적정 (5~20 Pa)");
-    }, { aspect: 0.56, maxHeight: 380, minHeight: 260 });
-    function draw() { cv.redraw(); }
+      cv && cv.redraw();
+    }
+    // 화면 좌표는 0~1: 방은 x 0–0.62, 벽은 0.62–0.66, 복도는 0.66–1. 공기 알갱이 수는 유량의 제곱근에 비례한다
+    var WX = 0.62, WR = 0.66, DT = 0.36;   // DT: 문 위쪽 높이(위에서부터)
+    function goal(q) { if (m.open && rnd() < m.qd / Math.max(1, m.qd + m.ql)) { q.kind = 1; q.gy = DT + 0.05 + rnd() * (0.92 - DT); } else { q.kind = 0; q.gy = [0.1, 0.24, 0.955][Math.floor(rnd() * 3)]; } }
+    function spawn() { var q = { x: 0.04 + rnd() * (WX - 0.08), y: 0.02, sp: 0.75 + 0.5 * rnd() }; goal(q); air.push(q); }
+    function step(dt) {
+      needle = S.approach(needle, Math.min(31, m.dp), dt, 0.25);
+      var want = Math.min(120, 14 + 1.55 * Math.sqrt(gQ()));
+      if (air.length < want && rnd() < dt * want) spawn();
+      air = air.filter(function (q) {
+        if (q.x < WX) {
+          var ty = q.gy, near = WX - q.x, k = S.clamp((q.y - 0.12) / 0.5, 0, 1);
+          q.x += dt * (0.05 + 0.32 * k + 0.05 / (near + 0.12)) * q.sp; q.y += dt * (q.y < ty - 0.02 && k < 1 && near > 0.12 ? 0.34 : (ty - q.y) * (near < 0.2 ? 5 : 1.2)) * q.sp;
+          if (near < 0.03) q.y = S.approach(q.y, ty, dt, 0.02);
+        } else { var vv = m.open && q.kind ? S.clamp(m.v / 0.5, 0.12, 1.2) : 0.35 + Math.sqrt(m.dp) / 9; q.x += dt * vv * 0.42 * q.sp; if (q.x > WR) q.y += (q.kind ? 0 : (0.5 - q.y) * 0.25) * dt; }
+        return q.x < 0.995;
+      });
+      // 복도 먼지: 문 통과 풍속이 0.2 m/s에 못 미치면 방 안으로 새어 든다
+      while (dust.length < 26) dust.push({ x: WR + 0.03 + rnd() * 0.3, y: 0.1 + rnd() * 0.85, a: rnd() * 6.28, on: 0 });
+      dust.forEach(function (d) {
+        d.a += (rnd() - 0.5) * dt * 6;
+        var inDoor = m.open && d.y > DT + 0.03, drift = m.back && inDoor ? -0.1 * (1 - m.v / 0.2) - 0.012 : m.open && inDoor ? 0.05 : 0.012;
+        d.x += dt * (Math.cos(d.a) * 0.03 + drift); d.y += dt * Math.sin(d.a) * 0.04;
+        if (d.x < WR + 0.012 && !(m.back && inDoor)) d.x = Math.max(d.x, d.x < WX ? d.x : WR + 0.012);
+        d.on = Math.min(1, d.on + dt * 1.5);
+        if (d.x > 0.985) { d.x = WR + 0.03 + rnd() * 0.3; d.y = 0.1 + rnd() * 0.85; d.on = 0; }   // 복도 저편으로 나간 만큼 새로 떠오른다
+        if (d.y > 0.95 || d.y < 0.06) { d.y = S.clamp(d.y, 0.06, 0.95); d.a = -d.a; }
+        if (d.x < 0.05 || (d.x < WX && !m.back && rnd() < dt * 1.5)) { d.x = 0.95; d.y = 0.1 + 0.85 * rnd(); }
+      });
+    }
+    function gauge(ctx, cx, cy, r, P) {   // 차압계 0–30 Pa
+      var A = function (p) { return Math.PI * (0.8 + 1.4 * S.clamp(p, 0, 31) / 30); };
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fillStyle = P.bg; ctx.fill(); ctx.strokeStyle = S.mat("metal")[2]; ctx.lineWidth = 3; ctx.stroke();
+      ctx.lineWidth = 6; ctx.strokeStyle = S.alpha(P.warn, 0.55); ctx.beginPath(); ctx.arc(cx, cy, r - 7, A(0), A(5)); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy, r - 7, A(20), A(30)); ctx.stroke();
+      ctx.strokeStyle = P.ok; ctx.beginPath(); ctx.arc(cx, cy, r - 7, A(5), A(20)); ctx.stroke();
+      [0, 10, 20, 30].forEach(function (p) { S.text(ctx, String(p), cx + Math.cos(A(p)) * (r - 19), cy + Math.sin(A(p)) * (r - 19), { size: 11, weight: 600, color: P.dim, align: "center", baseline: "middle" }); });
+      ctx.strokeStyle = P.bad; ctx.lineWidth = 2.4; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(A(needle)) * (r - 11), cy + Math.sin(A(needle)) * (r - 11)); ctx.stroke(); ctx.lineCap = "butt";
+      ctx.fillStyle = P.text; ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, 7); ctx.fill();
+      S.text(ctx, m.dp.toFixed(m.dp < 1 ? 2 : 1) + " Pa", cx, cy + r - 13, { size: 11.5, weight: 700, color: P.text, align: "center", baseline: "middle", halo: P.bg });
+    }
+    function room(ctx, x, y, w, h, P) {
+      var top = y + 30, H = h - 40, X = function (u) { return x + 8 + u * (w - 16); }, Y = function (v) { return top + v * H; }, nar = w < 420, tone = S.clamp(m.dp / 25, 0, 1), dark = IB.isDark(), i;
+      S.stage(ctx, x, y, w, h);
+      // 방(양압일수록 짙은 파랑)과 복도
+      ctx.fillStyle = S.alpha(P.air, 0.1 + 0.42 * tone); ctx.fillRect(X(0), Y(0), X(WX) - X(0), H);
+      ctx.fillStyle = S.alpha(P.waste, dark ? 0.16 : 0.1); ctx.fillRect(X(WR), Y(0), X(1) - X(WR), H);
+      for (i = 0; i < 6; i++) { var fx = X(0.02 + i * 0.1); S.block(ctx, fx, Y(0) - 9, (X(1) - X(0)) * 0.09, 9, "al"); }   // 천장 FFU
+      ctx.fillStyle = S.mat("metal")[1]; ctx.fillRect(X(0), Y(1), X(1) - X(0), 5);
+      // 공정 장비
+      [[0.06, 0.2, 0.36], [0.3, 0.16, 0.28]].forEach(function (t) { S.block(ctx, X(t[0]), Y(1 - t[2]), X(t[1]) - X(0), H * t[2], "metal", { r: 3 }); ctx.fillStyle = S.alpha(P.accent, 0.5); ctx.fillRect(X(t[0]) + 5, Y(1 - t[2]) + 6, X(t[1]) - X(0) - 10, 5); });
+      air.forEach(function (q) { ctx.fillStyle = S.alpha(P.water, 0.8); ctx.beginPath(); ctx.arc(X(q.x), Y(q.y), 1.9, 0, 7); ctx.fill(); });
+      // 벽: 틈의 높이가 누설 면적(제곱근 배율), 문은 열리면 비켜선다
+      var gap = 2 + Math.sqrt(gA()) * 0.22, cuts = [0.1, 0.24, 0.955], from = 0, wx = X(WX), ww = X(WR) - X(WX);
+      cuts.forEach(function (c, j) { var a = Y(c) - gap / 2, b = Y(c) + gap / 2; if (j < 2) S.block(ctx, wx, Y(0) + from, ww, a - Y(0) - from, "si"); from = b - Y(0); });
+      S.block(ctx, wx, Y(0.24) + gap / 2, ww, Y(DT) - Y(0.24) - gap / 2, "si");
+      if (m.open) { ctx.save(); ctx.translate(X(WR), Y(DT)); ctx.transform(1, 0.12, 0, 1, 0, 0); S.block(ctx, 0, 0, (X(1) - X(0)) * 0.12, Y(0.94) - Y(DT) - 6, "al", { alpha: 0.75 }); ctx.restore(); }
+      else S.block(ctx, wx + ww * 0.25, Y(DT) + 1, ww * 0.5, Y(0.955) - gap / 2 - Y(DT) - 1, "al");
+      dust.forEach(function (d) { ctx.globalAlpha = d.on; S.ball(ctx, X(d.x), Y(d.y), d.x < WX ? 3 : 2.3, d.x < WX ? "#e5484d" : "#b07a4a"); }); ctx.globalAlpha = 1;
+      S.caption(ctx, "클린룸 +" + (m.dp < 1 ? m.dp.toFixed(2) : m.dp.toFixed(1)) + " Pa", X(0) + 3, y + 5, { color: P.text });
+      S.caption(ctx, "복도 0 Pa", X(1) - 3, y + 5, { align: "right" });
+      var ly = Y(0.17);
+      S.badge(ctx, "틈새 " + Math.round(m.ql).toLocaleString("en-US") + " m³/h", X(WR) + 7, ly, { size: 11, align: "left", weight: 700, bg: P.bg, fg: P.accent });
+      if (m.open) S.badge(ctx, "문 " + m.v.toFixed(3) + " m/s", X(WR) + 7, Y(DT) + 16, { size: 11, align: "left", weight: 700, bg: P.bg, fg: m.back ? P.bad : P.ok, border: m.back ? P.bad : P.ok });
+      if (m.back) S.badge(ctx, "복도 먼지가 들어온다", X(WX) - 6, Y(0.94) - 4, { size: 11, align: "right", weight: 700, bg: P.bad, fg: dark ? "#2a0d0d" : "#fff", border: P.bad });
+      gauge(ctx, X(nar ? 0.4 : 0.44), Y(nar ? 0.34 : 0.36), nar ? 40 : 46, P);
+    }
+    upd(); for (var i0 = 0; i0 < 200; i0++) step(0.03);
+    cv = IB.canvas($("dp-cv"), function (ctx, w, h) {
+      var P = IB.palette(), nar = w < 460, sh = nar ? 250 : 270, Q = gQ();
+      room(ctx, 8, 6, w - 16, sh, P);
+      IB.chart(ctx, { x: 60, y: sh + 22, w: w - 78, h: h - sh - 22 - 44 }, {
+        x: [0, 30], y: [0, m.ymax], xLabel: "실 차압 ΔP (Pa)", yLabel: "유량 (m³/h)", yTicks: 4,
+        bands: [{ x0: 5, x1: 20, color: S.alpha(P.ok, 0.13), label: "적정 5~20 Pa", labelPos: "bottom", labelColor: P.ok }],
+        series: [{ data: m.c1, color: P.accent, width: 2.6, label: "문 닫힘" }, { data: m.c2, color: P.warn, width: 2, dash: [6, 4], label: "문 열림" }],
+        hlines: [{ y: Q, color: P.accent2, label: "잉여 공기량", labelPos: m.dp > 20 ? "below" : "above" }],
+        points: [{ x: Math.min(m.dp, 30), y: Q, color: m.open ? P.bad : P.accent, r: 6, label: m.dp.toFixed(m.dp < 1 ? 3 : 1) + " Pa" }]
+      });
+    }, { height: function (w) { return w < 460 ? 520 : 500; } });
+    S.animate(cv, step);
   })();
 
   /* =============================================================

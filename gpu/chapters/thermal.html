@@ -10,7 +10,9 @@
 <meta name="description" content="12장의 전력 760 W가 접합에서 냉각수까지 가는 열 경로를 1D 열저항과 열 퍼짐으로 계산하고, 2D 다이 열 지도, 포스터 과도 응답, 누설–온도 되먹임이 들어간 열 스로틀링 루프, 열 폭주 조건, 공랭·수냉·2상·액침 비교, HBM 온도 한계, 랙 전력과 PUE를 시뮬레이터로 다룬다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="GP"></script>
 <style>
   svg .lb { fill: var(--text); font-family: var(--font); font-size: 13px; }
   svg .lb-b { fill: var(--text); font-family: var(--font); font-size: 13px; font-weight: 700; }
@@ -474,7 +476,7 @@
         <div class="stat"><span class="k">루프 이득 R·dP/dT</span><span class="v" id="rw-g">—</span></div>
         <div class="stat"><span class="k">폭주 경계 R</span><span class="v" id="rw-cr">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본(GX-1, 0.05 K/W)은 안정점 약 76.8 °C, 불안정점 약 194 °C, 루프 이득 약 0.13으로 여유가 크다. ② R을 밀어 0.085 K/W를 넘기면 교점이 사라진다. 스로틀이 없다면 공랭 수준의 열저항에서 760 W급 칩은 폭주한다. ③ 누설을 300 W(높은 전압이나 누설이 큰 코너)로 올리면 경계 R이 약 0.057 K/W로 줄어든다. 누설이 큰 칩일수록 냉각 여유가 작다.</div>
+      <div class="sim-note">장면은 냉각판 아래 칩이 온도와 전력을 번갈아 고쳐 가는 과정이다. 칩 색은 온도, 흘러내리는 점은 누설 전류이고, 만드는 열과 빠지는 열이 같아지면 멈춘다. 해볼 것: ① 기본(GX-1, 0.05 K/W)은 안정점 약 76.8 °C, 불안정점 약 194 °C, 루프 이득 약 0.13으로 여유가 크다. ② R을 밀어 0.085 K/W를 넘기면 교점이 사라진다. 스로틀이 없다면 공랭 수준의 열저항에서 760 W급 칩은 폭주한다. ③ 누설을 300 W(높은 전압이나 누설이 큰 코너)로 올리면 경계 R이 약 0.057 K/W로 줄어든다. 누설이 큰 칩일수록 냉각 여유가 작다.</div>
     </div>
     <p><b>왜 이렇게 설계하는가.</b> 실제 GPU는 스로틀과 105 °C 비상 차단이 있어 폭주까지 가지 않지만, 그 루프가 안정하려면 열 회로 자체의 루프 이득이 1보다 충분히 작아야 한다. 이득이 1에 가까우면 작은 온도 상승에도 전력이 크게 늘어 스로틀이 자주 깊게 걸린다. 공정 선택(누설이 적은 문턱 전압 소자 비율), 전압 상한, 냉각 열저항이 함께 이 이득을 정한다. 칩마다 누설이 다르므로(공정 산포) 누설이 큰 다이를 낮은 전압 등급으로 분류하는 것(<a href="../../test/chapters/binning.html">TestBook 비닝 장</a>)도 같은 이유다.</p>
   </section>
@@ -1110,7 +1112,7 @@ function heatColor(u) {
 
 /* ---------- 6. 열 폭주 */
 (function () {
-  var cv, o = {}, r = null, cr = 0;
+  var S = window.SimKit, cv, o = {}, r = null, cr = 0, gd = [], x0 = 40, x1 = 260, step = 1.2, hold = 0, flow = 0;
   function upd() {
     o = { R: gR(), Tf: gF(), Pdyn: gD(), Pl: gL(), Td: gT() };
     r = rwSolve(o); cr = rwCritR(o);
@@ -1118,21 +1120,70 @@ function heatColor(u) {
     GP.stat("rw-un", r.runaway ? "—" : isFinite(r.unstable) ? degC(r.unstable) : "&gt; 600 °C");
     GP.stat("rw-g", r.runaway ? "—" : (r.gain > 0.5 ? "<span class='warn-t'>" : "<span>") + r.gain.toFixed(3) + "</span>");
     GP.stat("rw-cr", fmt(cr, 3) + " <small>K/W</small>");
+    x0 = Math.floor(o.Tf / 10) * 10; x1 = r.runaway || !isFinite(r.unstable) ? 260 : Math.max(160, Math.ceil((r.unstable + 30) / 20) * 20);
+    gd = []; for (var T = x0; T <= x1; T += (x1 - x0) / 200) gd.push([T, rwG(T, o)]);
+    step = Math.min(step, r.cob.length); if (S.still) step = r.cob.length;
     cv && cv.redraw();
   }
   var gR = GP.range("rw-r", function (v) { return v.toFixed(3) + " K/W"; }, upd), gF = GP.range("rw-tf", function (v) { return v + " °C"; }, upd);
   var gD = GP.range("rw-pd", function (v) { return v + " W"; }, upd), gL = GP.range("rw-pl", function (v) { return v + " W"; }, upd), gT = GP.range("rw-td", function (v) { return v + " K"; }, upd);
   upd();
+  // 반복 k번째의 온도: 지금 온도로 전력을 구하고, 그 전력이 만든 새 온도로 옮겨 간다
+  function now() { var c = r.cob, k = Math.min(c.length - 1, Math.floor(step)), f = S.clamp(step - k, 0, 1); return { k: k, T: c.length ? S.lerp(c[k][0], Math.min(c[k][1], 900), S.ease(f)) : o.Tf }; }
+  function chip(ctx, x, y, w, h, T, P) {
+    var leak = o.Pl * Math.pow(2, (Math.min(T, 900) - 85) / o.Td), tot = o.Pdyn + leak, nar = w > 300, t = S.clamp((T - 25) / 175, 0, 1), dark = GP.isDark();
+    S.stage(ctx, x, y, w, h);
+    S.caption(ctx, "냉각판 아래의 칩", x + 10, y + 7);
+    var mx = x + 14, mw = w - 28, plT = y + 30, plH = nar ? 46 : 58, dieY = plT + plH + (nar ? 40 : 58), dieH = nar ? 52 : 100, dx = mx + mw * 0.12, dw = mw * 0.76, i;
+    // 냉각판과 물길
+    S.block(ctx, mx, plT, mw, plH, "cu", { r: 4 });
+    for (i = 0; i < 6; i++) {
+      var cx = mx + 8 + i * (mw - 16) / 6, cw = (mw - 16) / 6 - 6; S.block(ctx, cx + 3, plT + 9, cw, plH - 20, "water", { r: 3 });
+      for (var q = 0; q < 3; q++) { ctx.fillStyle = dark ? "rgba(210,240,255,.7)" : "rgba(20,90,140,.55)"; ctx.beginPath(); ctx.arc(cx + 6 + ((flow * 0.6 + q / 3 + i * 0.13) % 1) * (cw - 6), plT + 15 + q * (plH - 32) / 2, 1.7, 0, 7); ctx.fill(); }
+    }
+    S.badge(ctx, "냉각수 " + o.Tf + " °C", mx + mw / 2, plT + plH / 2 - 1, { size: 11, bg: S.alpha(P.bg, 0.9) });
+    // 위로 빠지는 열: 굵기 = 전력
+    var aw = S.clamp(tot / 130, 1.5, 11);
+    for (i = 0; i < 4; i++) { var ax = dx + dw * (i + 0.5) / 4, off = ((flow * 0.8 + i * 0.27) % 1) * 5; S.arrow(ctx, ax, dieY - 3 - off * 0.3, ax, plT + plH + 4, { color: S.alpha(P.heat, 0.8), width: aw, head: Math.min(17, 7 + aw) }); }
+    // 다이: 색 = 온도, 흘러내리는 점 = 누설 전류
+    ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip(); S.glow(ctx, dx + dw / 2, dieY + dieH / 2, dw * (0.45 + 0.35 * t), P.heat, 0.15 + 0.5 * t); ctx.restore();
+    var c1 = "rgb(" + S.cmap("inferno", 0.18 + 0.72 * t) + ")", c0 = "rgb(" + S.cmap("inferno", 0.1 + 0.62 * t) + ")", g = ctx.createLinearGradient(0, dieY, 0, dieY + dieH);
+    g.addColorStop(0, c0); g.addColorStop(1, c1); S.rrect(ctx, dx, dieY, dw, dieH, 4); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = P.text; ctx.lineWidth = 1; ctx.stroke();
+    var n = Math.round(S.clamp(leak / 4, 3, 130)), hash = function (j) { var v = Math.sin(j * 12.9898 + 1.7) * 43758.5453; return v - Math.floor(v); };
+    for (i = 0; i < n; i++) { ctx.fillStyle = "rgba(190,235,255,.9)"; ctx.beginPath(); ctx.arc(dx + 5 + hash(i) * (dw - 10), dieY + 4 + ((hash(i + 99) + flow * 0.9) % 1) * (dieH - 8), 1.5, 0, 7); ctx.fill(); }
+    var lt = t > 0.62 ? "#1a1020" : "#fff";
+    S.text(ctx, T > 600 ? "600 °C 넘음" : T.toFixed(1) + " °C", dx + dw / 2, dieY + dieH / 2 + 0.5, { size: 19, weight: 750, color: lt, align: "center", baseline: "middle", halo: t > 0.62 ? "rgba(255,240,200,.75)" : "rgba(20,8,30,.6)" });
+    // 기판
+    var sy = dieY + dieH; for (i = 0; i < 12; i++) S.ball(ctx, dx + dw * (i + 0.5) / 12, sy + 5, 4, dark ? "#8b97ad" : "#a7b1c2"); S.block(ctx, mx, sy + 10, mw, 13, "nitride", { r: 2 });
+    // 열 수지: 지금 온도에서 만드는 열과 냉각이 빼내는 열
+    var by = sy + (nar ? 42 : 48), bw = mw, rem = Math.max(0, (T - o.Tf) / o.R), mxp = Math.max(1000, (o.Pdyn + o.Pl) * 1.5, tot, rem), sc = function (v) { return bw * Math.min(v, mxp) / mxp; };
+    S.text(ctx, "만드는 열 " + (tot > 9999 ? "> 1만" : Math.round(tot).toLocaleString("en-US")) + " W", mx, by, { size: 11.5, weight: 700, color: P.text, align: "left", baseline: "bottom" });
+    S.text(ctx, "누설 " + (leak > 9999 ? "> 1만" : Math.round(leak).toLocaleString("en-US")), mx + mw, by, { size: 11, weight: 700, color: P.heat, align: "right", baseline: "bottom" });
+    ctx.fillStyle = S.alpha(P.text, 0.08); ctx.fillRect(mx, by + 2, bw, 13); ctx.fillRect(mx, by + 36, bw, 13);
+    ctx.fillStyle = P.volt; ctx.fillRect(mx, by + 2, sc(o.Pdyn), 13); ctx.fillStyle = P.heat; ctx.fillRect(mx + sc(o.Pdyn), by + 2, sc(tot) - sc(o.Pdyn), 13);
+    S.text(ctx, "빠지는 열 " + Math.round(rem).toLocaleString("en-US") + " W", mx, by + 34, { size: 11.5, weight: 700, color: P.text, align: "left", baseline: "bottom" });
+    ctx.fillStyle = P.data; ctx.fillRect(mx, by + 36, sc(rem), 13);
+    var bal = Math.abs(tot - rem) < 4, bad = r.runaway;
+    S.badge(ctx, bal ? "두 열이 같다: 안정" : bad ? "빠지는 열이 못 따라간다: 폭주" : tot > rem ? "만드는 열이 더 크다: 더워진다" : "식는다", x + w / 2, by + 66, { size: 11.5, weight: 700, bg: P.bg, fg: bal ? P.ok : bad ? P.bad : P.warn, border: bal ? P.ok : bad ? P.bad : P.warn });
+  }
   cv = GP.canvas("#rw-cv", function (ctx, w, h) {
-    var P = GP.palette(), x0 = Math.floor(o.Tf / 10) * 10, x1 = r.runaway || !isFinite(r.unstable) ? 260 : Math.max(160, Math.ceil((r.unstable + 30) / 20) * 20);
-    var gd = [], ln = [[x0, x0], [x1, x1]];
-    for (var T = x0; T <= x1; T += (x1 - x0) / 200) gd.push([T, rwG(T, o)]);
-    var cob = [], c = r.cob; if (c.length) { cob.push([c[0][0], x0]); c.forEach(function (p) { cob.push([p[0], p[1]]); cob.push([p[1], p[1]]); }); }
-    var pts = []; if (!r.runaway) { pts.push({ x: r.stable, y: r.stable, color: P.ok, r: 5, label: "안정 " + r.stable.toFixed(1) + " °C" }); if (isFinite(r.unstable) && r.unstable < x1) pts.push({ x: r.unstable, y: r.unstable, color: P.bad, r: 5, ring: true, label: "불안정 " + r.unstable.toFixed(0) + " °C" }); }
-    GP.chart(ctx, { x: 60, y: 30, w: w - 76, h: h - 78 }, { x: [x0, x1], y: [x0, x1], xLabel: "온도 T (°C)", yLabel: "g(T) (°C)",
-      series: [{ data: ln, color: P.dim, width: 1.4, dash: [5, 4], label: "y = T" }, { data: gd, color: P.heat, width: 2.4, label: "g(T) = T_f + R·P(T)" }, { data: cob, color: P.accent, width: 1.3, label: "고정점 반복" }],
-      points: pts, legend: "above" });
-  }, { height: 320 });
+    var P = GP.palette(), nar = w < 460, n = now(), cw = nar ? w - 16 : 248, ch = nar ? 292 : h - 12, cob = [], c = r.cob, j;
+    chip(ctx, 8, 6, cw, ch, n.T, P);
+    if (c.length) { cob.push([c[0][0], x0]); for (j = 0; j <= Math.min(n.k, c.length - 1); j++) { cob.push([c[j][0], c[j][1]]); if (j < n.k) cob.push([c[j][1], c[j][1]]); } }
+    var pts = []; if (!r.runaway) { pts.push({ x: r.stable, y: r.stable, color: P.ok, r: 5 }); if (isFinite(r.unstable) && r.unstable < x1) pts.push({ x: r.unstable, y: r.unstable, color: P.bad, r: 5, ring: true }); }
+    if (n.T <= x1) pts.push({ x: n.T, y: n.T, color: P.accent, r: 4 });
+    var bx = nar ? 60 : cw + 66, by = nar ? ch + 46 : 48;
+    GP.chart(ctx, { x: bx, y: by, w: w - bx - 16, h: h - by - 44 }, { x: [x0, x1], y: [x0, x1], xLabel: "온도 T (°C)", yLabel: "그 전력이 만드는 온도 g(T) (°C)",
+      series: [{ data: [[x0, x0], [x1, x1]], color: P.dim, width: 1.4, dash: [5, 4], label: "y = T" }, { data: gd, color: P.heat, width: 2.6, label: "T_f + R·P(T)" }, { data: cob, color: P.accent, width: 1.6, label: "반복" }],
+      points: pts, legend: "above",
+      after: function (c2, ch2) { if (!r.runaway) GP.text(c2, "안정 " + r.stable.toFixed(1) + " °C", ch2.X(r.stable) + 9, ch2.Y(r.stable) + 7, { size: 11.5, weight: 600, color: P.ok, align: "left", baseline: "top", halo: true }); if (!r.runaway && isFinite(r.unstable) && r.unstable < x1) GP.text(c2, "불안정 " + r.unstable.toFixed(0) + " °C", ch2.X(r.unstable) - 9, ch2.Y(r.unstable) - 8, { size: 11.5, weight: 600, color: P.bad, align: "right", baseline: "bottom", halo: true }); } });
+  }, { height: function (w) { return w < 460 ? 640 : 420; } });
+  S.animate(cv, function (dt) {
+    flow += dt; var c = r.cob, k = Math.min(c.length - 1, Math.floor(step));
+    if (hold > 0) { hold -= dt; if (hold <= 0) { step = 0; hold = 0; } return; }
+    step += dt / 0.7;
+    if (k >= c.length - 1 && step >= c.length || (k > 1 && c.length && Math.abs(c[k][1] - c[k][0]) < 0.08)) { step = Math.min(step, c.length); hold = 2.4; }
+  });
 })();
 
 /* ---------- 7. 냉각 방식 비교 */

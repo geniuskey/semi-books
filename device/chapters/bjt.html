@@ -10,7 +10,9 @@
 <meta name="description" content="npn 바이폴라 트랜지스터의 밴드 다이어그램과 소수 캐리어 주입, 네 가지 동작 영역, 이미터 효율·베이스 수송 인자와 전류 이득, 거멜 플롯, 얼리 효과, 에버스–몰 모델, 커크 효과와 fT, SiGe HBT를 애니메이션과 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="../js/semi.js"></script>
 <style>
   /* 그림 11-1·11-4: 도핑과 과잉 캐리어 곡선·면 */
@@ -441,7 +443,7 @@
           <label class="ctrl"><span><span>τ<sub>B</sub> 바꿔 보기</span> <output id="pr-tau-out"></output></span><input type="range" id="pr-tau" min="-10" max="-6" step="0.05" value="-6.5" disabled></label>
         </div>
       </div>
-      <div class="sim-note">답을 고른 뒤 τ<sub>B</sub>를 0.1 ns까지 줄이면 이 예제의 이득 배율이 약 4배로 바뀐다. 베이스가 확산 길이보다 짧고 재결합 손실이 지배할 때 1/β의 주된 항이 W<sub>B</sub>²에 비례하기 때문이다.</div>
+      <div class="sim-note">위 장면은 W<sub>B</sub>가 0.4 µm인 트랜지스터와 0.2 µm인 트랜지스터를 같은 자로 그린 단면이다. 파란 점은 이미터에서 컬렉터로 확산하는 전자, 빨간 고리는 베이스에서 이미터로 새는 정공(실제의 20배로 늘려 그림), 노란 번쩍임은 베이스 안의 재결합이다. 막대는 전자 1,000개를 모을 때 베이스가 대야 하는 정공 수이고, 1,000을 이 수로 나눈 값이 β다. 해볼 것: ① 먼저 예측을 고른 뒤 두 막대에서 역주입과 재결합의 몫을 비교한다. ② τ<sub>B</sub>를 0.1 ns까지 줄이면 재결합이 막대를 채우고 β는 2.25와 9.1, 배율은 약 4배가 된다. 베이스가 확산 길이보다 짧고 재결합 손실이 지배할 때 1/β의 주된 항이 W<sub>B</sub>²에 비례하기 때문이다.</div>
     </div>
   </section>
 
@@ -1074,34 +1076,98 @@
       memo = { tau, sb, sg, sT, a: betaOf(0.4e-4, tau), c: betaOf(0.2e-4, tau) };
       return memo;
     }
+    // 장면: 두 트랜지스터의 E–B–C 단면을 같은 자(px/µm)로. 전자는 확산 속도 D/(L tanh((W−x)/L))로 가고 수명 τ_B로 사라진다.
+    const S = window.SimKit, rnd = S.rng(23), KD = 0.036, WEum = 0.25, SPAN = 1.0, HX = 20, DnB0 = SC.diff(SC.mobility("Si", NB, T, "n"));
+    const ROWS = [{ W: 0.4, e: [], h: [], z: [], de: 0, dh: 0 }, { W: 0.2, e: [], h: [], z: [], de: 0, dh: 0 }];
+    let key = null;
+    function setRows() {
+      const tau = Math.pow(10, gT());
+      if (key === tau) return;
+      key = tau;
+      const L = Math.sqrt(DnB0 * tau) * 1e4;
+      ROWS.forEach((r) => {
+        const m = betaOf(r.W * 1e-4, tau), aT = m.bT / (1 + m.bT);
+        r.L = L; r.b = m.b; r.inj = 1000 / m.bg / aT; r.rec = 1000 / m.bT;             // 모은 전자 1,000개당 베이스가 대는 정공
+        r.fe = 6.6 / (L * Math.tanh(r.W / L)); r.fh = (HX * r.fe) / m.bg;               // 초당 점: 전자 흐름 ∝ 1/(L tanh(W/L)), 정공은 HX배
+        r.e = []; r.h = []; r.z = [];
+      });
+      for (let i = 0; i < 160; i++) step(0.04);
+    }
+    function step(dt) {
+      ROWS.forEach((r) => {
+        r.de += r.fe * dt; while (r.de > 1) { r.de -= 1; r.e.push({ x: 0, y: 0.1 + 0.8 * rnd() }); }
+        r.dh += r.fh * dt; while (r.dh > 1) { r.dh -= 1; r.h.push({ x: 0.03, y: 0.1 + 0.8 * rnd() }); }
+        r.e = r.e.filter((q) => {
+          if (q.x < r.W) {
+            if (rnd() < (KD / (r.L * r.L)) * dt) { r.z.push({ x: q.x, y: q.y, t: 0 }); return false; }
+            q.x += Math.min(0.03, (KD * dt) / (r.L * Math.tanh(Math.max(0.012, r.W - q.x) / r.L)));
+          } else q.x += 0.55 * dt;
+          q.y = PB.clamp(q.y + (rnd() - 0.5) * 0.05, 0.06, 0.94);
+          return q.x < SPAN - WEum;
+        });
+        r.h = r.h.filter((q) => { q.x -= 0.16 * dt; return q.x > -WEum + 0.01; });
+        r.z = r.z.filter((q) => (q.t += dt / 0.6) < 1);
+      });
+    }
+    function device(ctx, r, x, y, w, h, P, col) {
+      const k = w / SPAN, xb = x + WEum * k, xc = xb + r.W * k, H = h - 2, dark = PB.isDark();
+      PB.matRect(ctx, x, y, xb - x, H, "np"); PB.matRect(ctx, xb, y, xc - xb, H, "pm"); PB.matRect(ctx, xc, y, x + w - xc, H, "nm");
+      // 베이스에 쌓인 전자 n(x)/n(0): 이미터 끝에서 1, 컬렉터 끝에서 0
+      ctx.beginPath(); ctx.moveTo(xb, y + H);
+      for (let i = 0; i <= 40; i++) ctx.lineTo(xb + ((xc - xb) * i) / 40, y + H - H * 0.86 * (Math.sinh((r.W * (1 - i / 40)) / r.L) / Math.sinh(r.W / r.L)));
+      ctx.closePath(); ctx.fillStyle = PB.alpha(P.e, dark ? 0.34 : 0.26); ctx.fill(); ctx.strokeStyle = P.e; ctx.lineWidth = 1.8; ctx.stroke();
+      juncLine(ctx, xb, y, y + H); juncLine(ctx, xc, y, y + H);
+      r.z.forEach((q) => { S.glow(ctx, xb + q.x * k, y + q.y * H, 7 + 13 * q.t, P.warn, 1 - q.t); });
+      r.e.forEach((q) => SC.dot(ctx, xb + q.x * k, y + q.y * H, "e", 2.75));
+      r.h.forEach((q) => { const px = xb + q.x * k, py = y + q.y * H; ctx.strokeStyle = PB.alpha(P.h, 0.55); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(px + 5, py); ctx.lineTo(px + 17, py); ctx.stroke(); SC.dot(ctx, px, py, "h", 4); });
+      const o = { size: 12.5, weight: 700, align: "center", color: P.text, halo: true };
+      say(ctx, "E", x + 13, y + 12, o); say(ctx, "B", (xb + xc) / 2, y + 12, o); say(ctx, "C", x + w - 13, y + 12, o);
+      PB.arrow(ctx, xb, y + h + 7, xc, y + h + 7, { color: col, width: 1.6, both: true, head: 6 });
+      say(ctx, "W_B " + r.W + " µm", xc + 8, y + h + 7, { size: 11.5, weight: 700, color: col });
+    }
+    function ledger(ctx, r, x, y, w, mx, P, col) {   // 베이스 전류의 내역: 전자 1,000개를 모으는 값
+      const tot = r.inj + r.rec;
+      say(ctx, "전자 1,000개당 정공", x, y + 8, { size: 11.5, color: P.dim });
+      PB.rrect(ctx, x, y + 21, w, 16, 4); ctx.fillStyle = P.surface; ctx.fill();
+      if (!answered) { say(ctx, "?", x + w / 2, y + 29, { size: 14, weight: 800, color: P.dim, align: "center" }); say(ctx, "β = ?", x, y + 54, { size: 17, weight: 800, color: col }); return; }
+      const a = (w * r.inj) / mx, b = (w * r.rec) / mx;
+      ctx.save(); PB.rrect(ctx, x, y + 21, Math.max(3, a + b), 16, 4); ctx.clip(); ctx.fillStyle = P.h; ctx.fillRect(x, y + 21, a, 16); ctx.fillStyle = P.warn; ctx.fillRect(x + a, y + 21, b + 1, 16); ctx.restore();
+      say(ctx, PB.fmt(tot, 3) + "개", x, y + 48, { size: 12, weight: 700, color: P.text });
+      say(ctx, "β " + PB.fmt(r.b, 3), x + w, y + 49, { size: 17, weight: 800, color: col, align: "right" });
+      say(ctx, "역주입 " + PB.fmt(r.inj, 3), x, y + 67, { size: 11.5, color: P.h }); say(ctx, "재결합 " + PB.fmt(r.rec, 3), x + w, y + 67, { size: 11.5, color: P.warn, align: "right" });
+    }
     cv = PB.canvas(el, (ctx, w, h) => {
-      const P = PB.palette();
-      const box = { x: 58, y: 12, w: w - 74, h: h - 56 };
+      const P = PB.palette(), narrow = w < 460;
+      setRows();
+      const lw = narrow ? w - 24 : Math.round(w * 0.66), rh = narrow ? 84 : 92, pitch = narrow ? 200 : 126, mx = Math.max(ROWS[0].inj + ROWS[0].rec, ROWS[1].inj + ROWS[1].rec);
+      say(ctx, narrow ? "같은 자로 그린 두 베이스" : "같은 자로 그린 두 베이스 · 파란 넓이 = 쌓인 전자", 12, 14, { size: 12, weight: 700, color: P.dim });
+      ROWS.forEach((r, i) => {
+        const y = 28 + i * pitch, col = i ? P.accent : P.text;
+        device(ctx, r, 12, y, lw, rh, P, col);
+        if (narrow) ledger(ctx, r, 12, y + rh + 20, w - 24, mx, P, col); else ledger(ctx, r, lw + 30, y + 4, w - lw - 44, mx, P, col);
+      });
+      const cy = narrow ? 28 + 2 * pitch + 18 : 28 + 2 * pitch + 20;
+      const box = { x: 58, y: cy, w: w - 74, h: h - cy - 44 };
       const base = { x: [0.05, 5], y: [1, 1e5], logX: true, logY: true, xLabel: "베이스 폭 W_B (µm)", yLabel: "전류 이득 β" };
       if (!answered) {
         PB.chart(ctx, box, Object.assign({ series: [] }, base));
-        say(ctx, "?", box.x + box.w / 2, box.y + box.h / 2 - 8, { size: 64, weight: 800, color: P.faint, align: "center" });
-        say(ctx, "먼저 예측을 고르세요", box.x + box.w / 2, box.y + box.h / 2 + 40, { size: 13, color: P.dim, align: "center" });
+        say(ctx, "먼저 예측을 고르세요", box.x + box.w / 2, box.y + box.h / 2, { size: 14, weight: 700, color: P.dim, align: "center", halo: true });
         return;
       }
       const c = curves(Math.pow(10, gT()));
       base.y[0] = Math.min(1, 10 ** Math.floor(Math.log10(c.sb.at(-1)[1])));
       const ch = PB.chart(ctx, box, Object.assign({}, base, {
         series: [
-          { data: c.sg, color: P.warn, width: 1.8, dash: [6, 4], label: "β_γ (주입 효율)" },
-          { data: c.sT, color: P.bad, width: 1.8, dash: [6, 4], label: "β_T (베이스 수송)" },
-          { data: c.sb, color: P.accent, width: 3, label: "β (전체)" },
+          { data: c.sg, color: P.h, width: 1.8, dash: [6, 4], label: "β_γ (역주입만)" },
+          { data: c.sT, color: P.warn, width: 1.8, dash: [6, 4], label: "β_T (재결합만)" },
+          { data: c.sb, color: P.accent, width: 3, label: "β" },
         ],
         points: [{ x: 0.4, y: c.a.b, color: P.text, r: 5 }, { x: 0.2, y: c.c.b, color: P.accent, r: 6 }],
-        legend: true, hover: { xLabel: "W_B = ", xFmt: (v) => PB.fmt(v, 3) + " µm", yFmt: (v) => PB.fmt(v, 3) },
+        legend: "above", hover: { xLabel: "W_B = ", xFmt: (v) => PB.fmt(v, 3) + " µm", yFmt: (v) => PB.fmt(v, 3) },
       }));
-      // 두 점(0.4 → 0.2 µm)과 배율
-      const x1 = ch.X(0.4), y1 = ch.Y(c.a.b), x2 = ch.X(0.2), y2 = ch.Y(c.c.b);
-      say(ctx, "0.4 µm", x1, y1 + 10, { size: 11.5, color: P.dim, align: "center", baseline: "top", halo: true });
-      say(ctx, "0.2 µm", x2, y2 + 10, { size: 11.5, color: P.accent, align: "center", baseline: "top", halo: true });
-      PB.arrow(ctx, x1 - 4, Math.min(y1, y2) - 16, x2 + 4, Math.min(y1, y2) - 16, { color: P.accent, width: 1.6 });
-      PB.badge(ctx, "β ×" + (c.c.b / c.a.b).toFixed(2), (x1 + x2) / 2, Math.min(y1, y2) - 32, { bg: PB.alpha(P.accent, 0.14), fg: P.accent, border: P.accent, size: 12, weight: 700 });
-    }, { aspect: 0.62, minHeight: 300, maxHeight: 420, hover: true });
+      PB.badge(ctx, "β ×" + (c.c.b / c.a.b).toFixed(2), ch.X(0.28), Math.max(ch.box.y + 12, Math.min(ch.Y(c.a.b), ch.Y(c.c.b)) - 20), { bg: P.bg, fg: P.accent, border: P.accent, size: 12, weight: 700 });
+    }, { height: (w) => (w < 460 ? 690 : 480), hover: true });
+    S.animate(cv, step);
   })();
 
   /* ================= 5. 거멜 플롯 ================= */

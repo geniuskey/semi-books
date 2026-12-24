@@ -9,7 +9,9 @@
 <title>HDR 감마와 톤 매핑: EOTF·PQ·HLG·비트 심도 · DisplayBook</title>
 <meta name="description" content="지각의 비선형과 감마, OETF·EOTF, 명암비, PQ·HLG와 바텐 문턱, 비트 심도와 디더링, 톤 매핑과 메타데이터, 피크 휘도와 ABL까지 HDR 영상의 모든 것.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <style>
 .sim-view canvas.px { image-rendering: pixelated; }
 .sim-view canvas.cross { cursor: crosshair; touch-action: none; }
@@ -214,7 +216,7 @@ sRGB 곡선은 저계조(부호 0~10% 부근)에서 순수 2.2보다 밝다. 같
 <div class="stat"><span class="k">SDR 휘도</span><span class="v" id="pq-o3">—</span></div>
 <div class="stat"><span class="k">목표 휘도의 PQ 부호</span><span class="v" id="pq-o4">—</span></div>
 </div>
-<div class="sim-note">로그 축으로 보면 PQ는 0.001~10,000 nits를 거의 직선에 가깝게 고르게 덮는다. 부호 10비트 중 절반(0~512)이 이미 0~100 nits, 즉 SDR 전체 범위에 쓰인다는 점에 주목하자. 100 nits 이상 하이라이트에는 나머지 절반만 남는다. HLG 피크를 바꾸면 시스템 감마가 달라져 같은 부호값의 휘도가 비례 이상으로 변한다.</div>
+<div class="sim-note">위 세 화면은 부호값으로 적힌 그림 한 장을 PQ, HLG, SDR 곡선으로 풀어 본 것이다. 가운데 회색 띠는 부호 0~1023을 차례로 띄운 밝기이고, 초록 선이 띠와 그래프를 함께 지난다. 이 페이지가 낼 수 없는 밝기는 눌러 그렸으므로 화면끼리의 차이만 견줘 본다. 해볼 것: ① 부호값을 512로 내리면 PQ가 93 nits다. 10비트 부호의 절반이 이미 0~100 nits, 곧 SDR 전체 범위에 쓰이고 하이라이트에는 나머지 절반만 남는다. ② 부호값을 1023으로 올리면 초록 화소가 해로 옮겨 간다. PQ는 10,000 nits, SDR은 100 nits다. ③ 부호값 769에서 HLG 피크를 1000에서 2000 nits로 올리면 HLG 휘도는 205에서 347 nits로 는다. 시스템 감마가 1.20에서 1.33으로 커져 두 배까지는 늘지 않는다.</div>
 </div>
 <div class="callout deep"><strong>왜 하필 10,000 nits인가</strong>
 돌비 연구진은 시청자 실험에서 "가장 마음에 드는" 피크 휘도를 조사했고, 90% 시청자를 만족시키려면 하이라이트 약 10,000 nits, 흑 0.005 nits 이하가 필요하다는 결과를 얻었다. 한낮의 흰 구름이 약 10,000 nits, 맑은 하늘이 5,000~8,000 nits다. 지금의 HDR 마스터링 모니터는 1000~4000 nits이므로 PQ의 위쪽 범위는 미래를 위한 여유다.</div>
@@ -761,32 +763,81 @@ DB.stat("cr-o4", Math.log2(cr1).toFixed(1) + " stops <small>(" + (20 * Math.log1
 
 /* ================================================ 4) PQ / HLG / SDR curves */
 (function () {
-var ax = DB.seg("pq-ax", function () { cv.redraw(); });
-var code = DB.range("pq-c", function (v) { return v + " (" + (v / 1023 * 100).toFixed(1) + "%)"; }, function () { cv.redraw(); });
-var hp = DB.range("pq-h", function (v) { return v + " nits"; }, function () { cv.redraw(); });
-var tn = DB.range("pq-n", function (v) { return nits(logv(v, 0.001, 10000)); }, function () { cv.redraw(); });
+var S = window.SimKit, ax = DB.seg("pq-ax", draw);
+var code = DB.range("pq-c", function (v) { return v + " (" + (v / 1023 * 100).toFixed(1) + "%)"; }, draw);
+var hp = DB.range("pq-h", function (v) { return v + " nits"; }, draw);
+var tn = DB.range("pq-n", function (v) { return nits(logv(v, 0.001, 10000)); }, draw);
 function sdr(V) { var Lw = 100, Lb = 0.05, gm = 2.4, a1 = Math.pow(Lw, 1 / gm), b1 = Math.pow(Lb, 1 / gm), a = Math.pow(a1 - b1, gm), b = b1 / (a1 - b1); return a * Math.pow(Math.max(V + b, 0), gm); }
+// 장면: 부호값으로 적힌 그림 한 장(해 질 녘 호수)을 세 곡선으로 풀어 세 모니터에 띄운다. 이 페이지가 낼 수 없는 밝기는 L/(L+203)으로 눌러 그린다.
+var NX = 320, NY = 180, EV = new Float32Array(NX * NY), TINT = new Float32Array(NX * NY * 3), key = "", pic = [0, 1, 2].map(function () { var c = document.createElement("canvas"); c.width = NX; c.height = NY; return c; });
+var TC = [0, [0.66, 0.66, 1], 0, [0.8, 0.85, 1], [1, 0.76, 0.42]];
+function paint() {
+var ridge = function (u, a, b, c) { return a + b * Math.sin(u * 7 + c) + b * 0.55 * Math.sin(u * 17 + c * 2.3) + b * 0.25 * Math.sin(u * 41 + c); }, rnd = S.rng(6), win = [];
+for (var k = 0; k < 7; k++) win.push([0.055 + 0.026 * (k % 4), 0.765 + 0.05 * Math.floor(k / 4)]);
+for (var j = 0; j < NY; j++) for (var i = 0; i < NX; i++) {
+var u = (i + 0.5) / NX, v = (j + 0.5) / NY, q = j * NX + i, dx = (u - 0.68) * 1.78, dy = v - 0.36, r = Math.hypot(dx, dy), e, t = 0, hz = 0.63;
+if (v < hz) { e = 0.36 + 0.26 * v / hz + 0.42 * Math.exp(-r / 0.17); if (r < 0.052) e = 1; var cl = Math.exp(-Math.pow((v - 0.2 - 0.02 * Math.sin(u * 9)) / 0.03, 2)) * (0.5 + 0.5 * Math.sin(u * 13 + 1)); e += 0.09 * cl; if (v > ridge(u, 0.5, 0.035, 0.6)) { e = 0.3 + 0.05 * (v - 0.5) / 0.13 + 0.1 * Math.exp(-r / 0.2); t = 1; } }
+else { var m = 2 * hz - v, w = 0.5 + 0.5 * Math.sin(v * 230 + 6 * Math.sin(u * 23)); e = 0.24 + 0.1 * (v - hz) + 0.4 * w * Math.exp(-Math.abs(dx) / (0.05 + 0.25 * (v - hz))) * (1 - 0.7 * (v - hz) / 0.37); t = 2; }
+if (v > ridge(u, 0.93 - 0.1 * Math.exp(-u * 5), 0.02, 2)) { e = 0.06 + 0.03 * Math.sin(u * 90 + v * 60); t = 3; }
+if (u > 0.035 && u < 0.17 && v > 0.73 - 0.55 * Math.max(0, 0.0675 - Math.abs(u - 0.1025)) && v < 0.92) { e = 0.09; t = 3; if (win.some(function (p) { return u > p[0] && u < p[0] + 0.016 && v > p[1] && v < p[1] + 0.032; })) { e = 0.72; t = 4; } }
+EV[q] = DB.clamp(e, 0, 1);
+var wm = DB.clamp(0.15 + 0.75 * v / hz + 0.5 * Math.exp(-r / 0.25), 0, 1), c = t === 0 ? [S.lerp(0.55, 1, wm), S.lerp(0.68, 0.7, wm), S.lerp(1, 0.42, wm)] : t === 2 ? [S.lerp(0.5, 1, Math.exp(-Math.abs(dx) / 0.16)), 0.74, S.lerp(1, 0.55, Math.exp(-Math.abs(dx) / 0.16))] : TC[t]; TINT.set(c, 3 * q);
+}
+}
+paint();
+function show(L) { return Math.pow(L / (L + 203) * 1.02, 1 / 2.2); }
+function render(fs) {
+fs.forEach(function (f, k) {
+var c = pic[k].getContext("2d"), im = c.createImageData(NX, NY), lut = []; for (var i = 0; i < 512; i++) lut.push(show(f(i / 511)));
+for (var q = 0; q < NX * NY; q++) { var g = lut[Math.round(EV[q] * 511)], wh = Math.pow(g, 5); for (var z = 0; z < 3; z++) im.data[4 * q + z] = Math.min(255, 255 * g * (TINT[3 * q + z] + (1 - TINT[3 * q + z]) * wh)); im.data[4 * q + 3] = 255; }
+c.putImageData(im, 0, 0);
+});
+}
+var band = document.createElement("canvas"); band.width = NX; band.height = NY; var bandV = -1;
+function mark(V) {   // 지금 부호값(±12)을 가진 화소
+if (bandV === V) return; bandV = V; var c = band.getContext("2d"), im = c.createImageData(NX, NY);
+for (var q = 0; q < NX * NY; q++) if (Math.abs(EV[q] - V) < 0.012) { im.data[4 * q] = 60; im.data[4 * q + 1] = 255; im.data[4 * q + 2] = 210; im.data[4 * q + 3] = 235; }
+c.putImageData(im, 0, 0);
+}
 var cv = DB.canvas("#cv-pq", function (ctx, w, h) {
-var P = DB.palette(), lg = ax() === "log", Lh = hp();
-var pq = [], hl = [], sd = [], hl1k = [];
-for (var i = 0; i <= 300; i++) { var E = i / 300; pq.push([E, PQ(E)]); hl.push([E, hlgEOTF(E, Lh)]); sd.push([E, sdr(E)]); }
-var V = code() / 1023, tgt = logv(tn(), 0.001, 10000), tc = PQi(tgt);
-var opts = { x: [0, 1], y: lg ? [0.001, 10000] : [0, 1200], logY: lg, xLabel: "10비트 부호값 (정규화 E′ = 부호/1023)", yLabel: "휘도 (nits)",
-xTicks: [0, 0.25, 0.5, 0.75, 1], xFmt: function (v) { return String(Math.round(v * 1023)); },
-yFmt: function (v) { return v >= 1 ? String(v) : String(v); },
-series: [{ data: sd, color: P.warn, width: 2 }, { data: hl, color: P.accent2, width: 2 }, { data: pq, color: P.accent, width: 2.6 }],
-vlines: [{ x: V, color: P.dim, dash: [3, 3] }],
-hlines: [{ y: 203, color: P.faint, label: "기준 백색 203", dash: [2, 4] }],
-points: [{ x: V, y: PQ(V), color: P.accent }, { x: V, y: hlgEOTF(V, Lh), color: P.accent2 }, { x: V, y: sdr(V), color: P.warn }, { x: tc, y: tgt, color: P.text, r: 5 }] };
-var ch = DB.chart(ctx, { x: 60, y: 14, w: w - 60 - 16, h: h - 14 - 50 }, opts);
-// target marker
+var P = DB.palette(), nar = w < 460, lg = ax() === "log", Lh = hp(), V = code() / 1023, tgt = logv(tn(), 0.001, 10000), tc = PQi(tgt);
+var F = [PQ, function (E) { return hlgEOTF(E, Lh); }, sdr], nm = ["PQ", "HLG " + Lh, "SDR 100"], col = [P.accent, P.accent2, P.warn];
+if (key !== String(Lh)) { key = String(Lh); render(F); } mark(V);
+// 세 모니터
+var gap = nar ? 6 : 14, mw = (w - 16 - 2 * gap) / 3, mh = Math.round((mw - 8) * NY / NX), y0 = 28;
+S.caption(ctx, nar ? "같은 부호값 그림 · 초록: 지금 부호값" : "같은 부호값 그림을 세 곡선으로 푼 화면 · 초록 화소가 지금 고른 부호값", 10, 7);
+F.forEach(function (f, k) {
+var x = 8 + k * (mw + gap), L = f(V);
+S.rrect(ctx, x, y0, mw, mh + 8, 5); ctx.fillStyle = "#10141d"; ctx.fill(); ctx.strokeStyle = col[k]; ctx.lineWidth = 1.6; ctx.stroke();
+ctx.imageSmoothingQuality = "high"; ctx.drawImage(pic[k], x + 4, y0 + 4, mw - 8, mh); ctx.drawImage(band, x + 4, y0 + 4, mw - 8, mh);
+var pk = f(1), sx = x + 4 + 0.68 * (mw - 8), sy = y0 + 4 + 0.36 * mh; ctx.save(); ctx.beginPath(); ctx.rect(x + 4, y0 + 4, mw - 8, mh); ctx.clip(); S.glow(ctx, sx, sy, mh * (0.12 + 0.16 * Math.log10(pk / 100 + 1)), "#fff3d6", 0.85); ctx.restore();
+S.text(ctx, nm[k], x + 2, y0 + mh + 15, { size: 11.5, weight: 700, color: col[k], align: "left", baseline: "top" });
+S.text(ctx, nits(L), x + mw - 2, y0 + mh + (nar ? 30 : 15), { size: 11.5, weight: 650, color: P.text, align: nar ? "right" : "right", baseline: "top" });
+});
+// 부호값 띠: 그래프와 같은 가로축
+var bx = nar ? 52 : 60, bw = w - bx - 16, sy0 = y0 + mh + (nar ? 52 : 40), sh = nar ? 11 : 13;
+F.forEach(function (f, k) {
+var y = sy0 + k * (sh + 3), g = ctx.createLinearGradient(bx, 0, bx + bw, 0); for (var i = 0; i <= 40; i++) { var c = Math.round(255 * Math.min(1, show(f(i / 40)))); g.addColorStop(i / 40, "rgb(" + c + "," + c + "," + c + ")"); }
+S.rrect(ctx, bx, y, bw, sh, 2); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.stroke();
+S.text(ctx, ["PQ", "HLG", "SDR"][k], bx - 7, y + sh / 2, { size: 11, weight: 700, color: col[k], align: "right", baseline: "middle" });
+});
+var by = sy0 + 3 * (sh + 3) + (nar ? 20 : 10), D = F.map(function (f) { var d = []; for (var i = 0; i <= 300; i++) d.push([i / 300, f(i / 300)]); return d; });
+var ch = DB.chart(ctx, { x: bx, y: by, w: bw, h: h - by - 46 }, { x: [0, 1], y: lg ? [0.001, 10000] : [0, 1200], logY: lg, xLabel: "10비트 부호값", yLabel: "휘도 (nits)",
+xTicks: [0, 0.25, 0.5, 0.75, 1], xFmt: function (v) { return String(Math.round(v * 1023)); }, yFmt: function (v) { return String(v); },
+series: [{ data: D[2], color: P.warn, width: 2 }, { data: D[1], color: P.accent2, width: 2 }, { data: D[0], color: P.accent, width: 2.6 }],
+hlines: [{ y: 203, color: P.faint, label: "기준 백색 203", dash: [2, 4], align: "left" }],
+points: [{ x: V, y: PQ(V), color: P.accent }, { x: V, y: F[1](V), color: P.accent2 }, { x: V, y: sdr(V), color: P.warn }, { x: tc, y: tgt, color: P.text, r: 5 }] });
+// 부호값 선은 띠와 그래프를 함께 지난다
+ctx.strokeStyle = S.isDark() ? "#3cffd2" : "#0a9c80"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(ch.X(V), sy0 - 4); ctx.lineTo(ch.X(V), by + ch.box.h); ctx.stroke();
 var px = ch.X(tc), py = ch.Y(lg ? tgt : Math.min(tgt, 1200));
-ctx.strokeStyle = P.text; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(ch.box.x, py); ctx.lineTo(px, py); ctx.lineTo(px, ch.box.y + ch.box.h); ctx.stroke(); ctx.setLineDash([]);
+ctx.strokeStyle = P.text; ctx.lineWidth = 1; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(ch.box.x, py); ctx.lineTo(px, py); ctx.lineTo(px, ch.box.y + ch.box.h); ctx.stroke(); ctx.setLineDash([]);
+S.text(ctx, "목표 " + nits(tgt), DB.clamp(px, bx + 50, bx + bw - 50), ch.box.y + ch.box.h - 6, { size: 11, weight: 650, color: P.text, align: px > bx + bw * 0.7 ? "right" : "left", baseline: "bottom", halo: true });
 DB.stat("pq-o1", nits(PQ(V)));
 DB.stat("pq-o2", nits(hlgEOTF(V, Lh)) + " <small>(γ " + hlgGamma(Lh).toFixed(2) + ")</small>");
 DB.stat("pq-o3", nits(sdr(V)));
 DB.stat("pq-o4", tc.toFixed(3) + " <small>(10비트 " + Math.round(tc * 1023) + ", 12비트 " + Math.round(tc * 4095) + ")</small>");
-}, { aspect: 0.62, minHeight: 300, maxHeight: 440 });
+}, { height: function (w) { return w < 460 ? 450 : 500; } });
+function draw() { if (cv) cv.redraw(); }
 })();
 
 /* ================================================ 5) Barten vs quantization */

@@ -10,7 +10,9 @@
 <meta name="description" content="13.5 nm 빛은 공기에도 유리에도 흡수된다. 주석 플라스마 광원, 몰리브덴·실리콘 다층막 거울, 거울 열 장을 지나는 광학계, 반사형 마스크의 그림자 효과, 펠리클과 오염을 직접 끌고 바꿔 보며 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="LB"></script>
 <script src="../js/litho.js"></script>
 <style>
   .stat.wide { grid-column: 1 / -1; }
@@ -131,7 +133,7 @@
         <div class="stat"><span class="k">웨이퍼에 닿는 출력</span><span class="v" id="wph-o-pw">—</span></div>
         <div class="stat"><span class="k">하루 처리량(24시간)</span><span class="v" id="wph-o-day">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 250 W, 30 mJ/cm²에서 시작한다. 약 160장이다. ② 노광량을 60 mJ/cm²로 올린다. <a href="stochastic.html">14장</a>에서 볼 이유로 미세한 층은 노광량을 올려야 한다. ③ 출력을 40 W로 낮춘다. 초기 장비가 양산에 쓰이지 못한 이유다. ④ 출력을 600 W까지 올려도 곡선이 평평해진다. 고정 시간이 남기 때문이다. (모형: 고정 시간 12초, 웨이퍼의 노광 면적 824 cm², 웨이퍼에 닿는 출력은 중간 초점 출력의 1%로 가정.)</div>
+      <div class="sim-note">왼쪽은 주석 플라스마의 빛이 중간 초점을 지나 거울과 마스크에 열 번 반사되며 1%만 남는 길이고, 오른쪽은 그 빛으로 필드 96개를 하나씩 찍는 웨이퍼다(실제보다 6배 빠르게 재생). 아래 상자는 한 시간에 채우는 25장들이 FOUP다. 해볼 것: ① 250 W, 30 mJ/cm²에서 시작한다. 고정 시간 12초에 노광 9.9초가 붙어 164장이다. ② 노광량을 60 mJ/cm²로 올리면 113장으로 준다. <a href="stochastic.html">14장</a>에서 볼 이유로 미세한 층은 노광량을 올려야 한다. ③ 30 mJ/cm²에서 출력을 40 W로 낮추면 49장이다. 초기 장비가 양산에 쓰이지 못한 이유다. ④ 출력을 600 W까지 올려도 223장이다. 노광은 4.1초로 줄지만 고정 시간이 남기 때문이다. (모형: 고정 시간 12초, 웨이퍼의 노광 면적 824 cm², 웨이퍼에 닿는 출력은 중간 초점 출력의 1%로 가정.)</div>
     </div>
 
     <p>ArF 액침 스캐너는 시간당 약 275장 이상을 찍는다. EUV는 250 W, 30 mJ/cm² 조건에서 160장 안팎이고, 노광량을 올리면 그만큼 느려진다. 위 모형에서 출력을 600 W로 올리면 약 220장이 나오는데, 500 W 이상의 광원을 쓰는 NXE:3800E의 공개 처리량(30 mJ/cm²에서 시간당 약 220장)과 같은 자릿수다. 광원 출력을 올리는 일이 지난 20년 동안 EUV 개발의 가장 큰 과제였던 까닭이다. 그런데 250 W로 들어온 빛 가운데 웨이퍼에 닿는 것이 1%뿐이라는 가정은 어디서 나왔는가. 거울 때문이다.</p>
@@ -692,22 +694,100 @@
 
   /* ------------------------------------------------------------ 3. 처리량 */
   (function () {
-    const pw = LB.range("wph-p", (v) => v + " W", () => cv.redraw());
-    const ds = LB.range("wph-d", (v) => v + " mJ/cm²", () => cv.redraw());
-    const cv = LB.canvas("#wph-cv", (ctx, w, h) => {
-      const P = LB.palette(), p = pw(), d = ds(), r = wphModel(p, d);
-      const cur = [], ref = [];
-      for (let x = 10; x <= 100; x += 2) { cur.push([x, wphModel(p, x).wph]); ref.push([x, wphModel(250, x).wph]); }
-      LB.chart(ctx, null, { x: [10, 100], y: [0, 300], xLabel: "노광량 (mJ/cm²)", yLabel: "시간당 웨이퍼 (장)",
-        series: [{ data: ref, color: P.faint, dash: [5, 4], width: 1.5 }, { data: cur, color: P.accent, width: 2.5 }],
-        hlines: [{ y: 275, color: P.accent2, label: "ArF 액침 약 275" }],
-        points: [{ x: d, y: r.wph, color: r.wph < 60 ? P.bad : P.accent, r: 6, label: r.wph.toFixed(0) }] });
-      if (r.wph < 60) txt(ctx, "양산하기에는 너무 느리다", w - 24, 34, P.bad, "right", LB.font(12, false, 600));
+    const S = SimKit, SPEED = 6, EUVC = "#b79cff";
+    const pw = LB.range("wph-p", (v) => v + " W", upd), ds = LB.range("wph-d", (v) => v + " mJ/cm²", upd);
+    let m = null, clock = null;
+    /* 26 × 33 mm 필드 가운데 웨이퍼에 걸치는 것을 안쪽부터 96개: 96 × 8.58 cm² ≈ 824 cm². 지그재그로 찍는다 */
+    const FLD = (function () {
+      const a = [];
+      for (let j = -6; j <= 6; j++) for (let i = -7; i <= 7; i++) { const x = i * 26, y = (j + 0.5) * 33; a.push({ x, y, i, j, r: Math.hypot(Math.max(0, Math.abs(x) - 13), Math.max(0, Math.abs(y) - 16.5)) }); }
+      return a.sort((p, q) => p.r - q.r || Math.abs(p.x) - Math.abs(q.x)).slice(0, 96).sort((p, q) => p.j - q.j || (p.j % 2 ? q.i - p.i : p.i - q.i));
+    })();
+    function upd() {
+      const p = pw(), d = ds(), r = (m = wphModel(p, d));
+      if (clock == null || clock > 12 + r.texp) clock = 12 + r.texp * (S.still ? 0.42 : 0.06);
       LB.stat("wph-o-w", '<span class="' + (r.wph < 60 ? "bad-t" : "") + '">' + r.wph.toFixed(0) + "</span><small>장</small>");
       LB.stat("wph-o-t", r.texp.toFixed(1) + " s");
       LB.stat("wph-o-pw", r.pw.toFixed(1) + " W");
       LB.stat("wph-o-day", Math.round(r.wph * 24).toLocaleString("en-US") + "<small>장</small>");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 360 });
+      if (cv) cv.redraw();
+    }
+    /* 광원 → 중간 초점 → 조명 거울 3장 → 마스크 → 투영 거울 6장 → 웨이퍼. 반사 10번을 지나 1%가 남는다고 둔 세기로 빛줄기를 그린다 */
+    const PATH = [[0.335, 0.6], [0.545, 0.5], [0.42, 0.29], [0.57, 0.33], [0.72, 0.12], [0.93, 0.3], [0.71, 0.38], [0.93, 0.5], [0.71, 0.58], [0.93, 0.7], [0.74, 0.74], [0.84, 0.93]];
+    function train(ctx, x, y, w, h, on, t, P) {
+      const p = pw(), Q = PATH.map(([a, b]) => [x + a * w, y + b * h]), R = h * 0.22, pl = [x + R + 2, y + 0.62 * h], IF = Q[0];
+      S.stage(ctx, x, y, w, h, "vacuum");
+      // 집광 거울과 플라스마
+      const a0 = 1.02;
+      ctx.lineWidth = 6; ctx.strokeStyle = "#7f8da8"; ctx.beginPath(); ctx.arc(pl[0] + 6, pl[1], R, Math.PI - a0, Math.PI - 0.13); ctx.stroke(); ctx.beginPath(); ctx.arc(pl[0] + 6, pl[1], R, Math.PI + 0.13, Math.PI + a0); ctx.stroke();
+      ctx.lineWidth = 1.6; ctx.strokeStyle = "#d7dfef"; ctx.beginPath(); ctx.arc(pl[0] + 6, pl[1], R - 3, Math.PI - a0, Math.PI - 0.13); ctx.stroke(); ctx.beginPath(); ctx.arc(pl[0] + 6, pl[1], R - 3, Math.PI + 0.13, Math.PI + a0); ctx.stroke();
+      const f = (P0) => Math.pow(P0 / 600, 0.25), al = on ? 1 : 0.22;
+      const e1 = [pl[0] + 6 + (R - 4) * Math.cos(Math.PI + a0), pl[1] + (R - 4) * Math.sin(Math.PI + a0)], e2 = [e1[0], 2 * pl[1] - e1[1]];
+      const g = ctx.createLinearGradient(e1[0], 0, IF[0], 0); g.addColorStop(0, S.alpha(EUVC, 0.1 * f(p) * al)); g.addColorStop(1, S.alpha(EUVC, 0.75 * f(p) * al));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(e1[0], e1[1]); ctx.lineTo(IF[0], IF[1]); ctx.lineTo(e2[0], e2[1]); ctx.closePath(); ctx.fill();
+      S.beam(ctx, x + 6, pl[1], pl[0] - 4, pl[1], "#ff7043", { width: 1.8, alpha: al });
+      const ph = (t * 5) % 1;
+      for (let i = 0; i < 6; i++) { const yy = y + 26 + (i + ph) * (pl[1] - y - 26) / 6; ctx.fillStyle = "#cfd8ea"; ctx.beginPath(); ctx.arc(pl[0], yy, 2, 0, TAU); ctx.fill(); }
+      if (on) S.glow(ctx, pl[0], pl[1], 12 + 16 * f(p) * (1 - 0.45 * ph), "#ffe3b8", 0.95); else S.glow(ctx, pl[0], pl[1], 7, "#ffe3b8", 0.4);
+      // 빛줄기: 한 번 반사할 때마다 같은 비율로 줄어 끝에서 1%
+      for (let i = 0; i < Q.length - 1; i++) { const Pi = p * Math.pow(0.01, i / 10); S.beam(ctx, Q[i][0], Q[i][1], Q[i + 1][0], Q[i + 1][1], EUVC, { width: 0.8 + 4.6 * Math.sqrt(Pi / 600), alpha: al * (0.28 + 0.72 * f(Pi)) }); }
+      for (let i = 1; i < Q.length - 1; i++) {
+        const c = Q[i], u = (a) => { const l = Math.hypot(a[0] - c[0], a[1] - c[1]); return [(a[0] - c[0]) / l, (a[1] - c[1]) / l]; }, a = u(Q[i - 1]), b = u(Q[i + 1]), l = Math.hypot(a[0] + b[0], a[1] + b[1]) || 1, nx = (a[0] + b[0]) / l, ny = (a[1] + b[1]) / l, half = i === 4 ? 17 : 11;
+        ctx.lineCap = "round"; ctx.lineWidth = 5; ctx.strokeStyle = i === 4 ? "#ffc078" : "#8f9db8"; ctx.beginPath(); ctx.moveTo(c[0] - nx * 3.4 - ny * half, c[1] - ny * 3.4 + nx * half); ctx.lineTo(c[0] - nx * 3.4 + ny * half, c[1] - ny * 3.4 - nx * half); ctx.stroke(); ctx.lineCap = "butt";
+      }
+      const W = Q[Q.length - 1], sl = (on ? Math.sin(t * 2.2) : 0.6) * 7;
+      ctx.fillStyle = "#4b5872"; ctx.fillRect(W[0] - 34 + sl, W[1] + 4, 68, 5); ctx.fillStyle = "#b9c4d8"; ctx.fillRect(W[0] - 27 + sl, W[1] + 1, 54, 3);
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(IF[0], IF[1], 2.6, 0, TAU); ctx.fill();
+      const L = (s, a, b, o) => S.text(ctx, s, a, b, Object.assign({ size: 11, color: "#aab8d2", align: "center", baseline: "middle" }, o));
+      L("주석 방울", pl[0] + 8, y + 17); L("CO₂ 레이저", x + 8, y + h - 14, { align: "left" });
+      L("중간 초점", IF[0], IF[1] + 19); L(p + " W", IF[0], IF[1] + 34, { color: "#fff", weight: 700, size: 13 });
+      L("조명 거울 3", x + 0.4 * w, y + 0.13 * h); L("마스크", Q[4][0], y + 0.045 * h + 2, { color: "#ffc078" }); L("투영 거울 6", x + 0.6 * w, y + 0.66 * h, {});
+      L(m.pw.toFixed(1) + " W", W[0] - 44, W[1] - 5, { color: "#fff", weight: 700, size: 13, align: "right" });
+    }
+    /* 위에서 본 웨이퍼: 필드가 노광 순서대로 채워진다 */
+    function wafer(ctx, x, y, w, h, P) {
+      const T = 12 + m.texp, fr = clock < 12 ? 0 : (clock - 12) / m.texp * 96, n = Math.floor(fr), r = Math.min(w / 2 - 10, (h - 74) / 2), cx = x + w / 2, cy = y + 28 + r, k = r / 150;
+      S.stage(ctx, x, y, w, h);
+      S.text(ctx, clock < 12 ? "교환·정렬·이동" : "노광 " + Math.min(96, n + 1) + " / 96 필드", cx, y + 8, { size: 12, weight: 700, color: P.text, align: "center", baseline: "top" });
+      S.wafer(ctx, cx, cy, r, {});
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r - 1, 0, TAU); ctx.clip();
+      FLD.forEach((f, i) => {
+        const X = cx + (f.x - 13) * k + 0.5, Y = cy + (f.y - 16.5) * k + 0.5, fw = 26 * k - 1, fh = 33 * k - 1;
+        ctx.fillStyle = i < n ? S.alpha(P.accent, 0.35 + 0.55 * ds() / 100) : "rgba(255,255,255,.28)"; ctx.fillRect(X, Y, fw, fh);
+        if (i === n && clock >= 12) { const q = fr - n; ctx.fillStyle = S.alpha(P.accent, 0.35 + 0.55 * ds() / 100); ctx.fillRect(X, Y, fw, fh * q); ctx.fillStyle = "#fff"; ctx.fillRect(X - 1, Y + fh * q - 1.5, fw + 2, 3); ctx.strokeStyle = P.accent2; ctx.lineWidth = 1.8; ctx.strokeRect(X - 1, Y - 1, fw + 2, fh + 2); }
+      });
+      ctx.restore();
+      // 한 장에 쓰는 시간
+      const bx = x + 12, bw = w - 24, by = y + h - 32, xf = bw * 12 / T;
+      ctx.fillStyle = S.alpha(P.text, 0.28); ctx.fillRect(bx, by, xf, 10); ctx.fillStyle = P.accent; ctx.fillRect(bx + xf, by, bw - xf, 10);
+      ctx.fillStyle = P.text; ctx.beginPath(); const c = bx + bw * Math.min(1, clock / T); ctx.moveTo(c, by - 1); ctx.lineTo(c - 4, by - 8); ctx.lineTo(c + 4, by - 8); ctx.closePath(); ctx.fill();
+      S.text(ctx, "고정 12 s", bx, by + 14, { size: 11, color: P.dim, align: "left", baseline: "top" }); S.text(ctx, "노광 " + m.texp.toFixed(1) + " s", bx + bw, by + 14, { size: 11, weight: 650, color: P.accent, align: "right", baseline: "top" });
+    }
+    /* 한 시간 생산량: 25장들이 FOUP */
+    function foups(ctx, x, y, w, h, P) {
+      const n = Math.round(m.wph), cols = 4, rows = 3, gx = 7, gy = 7, cw = (w - gx * (cols - 1)) / cols, ch = (h - 20 - gy * (rows - 1)) / rows;
+      S.text(ctx, "한 시간에 " + n + "장 = FOUP " + (n / 25).toFixed(1) + "개", x, y, { size: 11.5, weight: 700, color: m.wph < 60 ? P.bad : P.text, align: "left", baseline: "top" });
+      for (let i = 0; i < 12; i++) {
+        const X = x + (i % cols) * (cw + gx), Y = y + 20 + Math.floor(i / cols) * (ch + gy), k = S.clamp(n - i * 25, 0, 25);
+        S.rrect(ctx, X, Y, cw, ch, 4); ctx.fillStyle = S.alpha(P.accent2, k ? 0.1 : 0.03); ctx.fill(); ctx.strokeStyle = k ? P.accent2 : P.border; ctx.lineWidth = 1.2; ctx.stroke();
+        const p = (ch - 8) / 25; for (let j = 0; j < k; j++) { ctx.fillStyle = P.accent; ctx.fillRect(X + 4, Y + ch - 4 - (j + 1) * p, cw - 8, Math.max(0.7, p * 0.62)); }
+      }
+    }
+    const cv = LB.canvas("#wph-cv", (ctx, w, h) => {
+      if (!m) return;
+      const P = LB.palette(), p = pw(), d = ds(), narrow = w < 460, on = clock >= 12, tw = narrow ? w - 16 : 388, th = narrow ? 206 : 248;
+      train(ctx, 8, 8, tw, th, on, clock / SPEED, P);
+      if (narrow) wafer(ctx, 8, th + 16, 158, 196, P); else wafer(ctx, tw + 16, 8, w - tw - 24, th, P);
+      if (narrow) foups(ctx, 178, th + 20, w - 188, 188, P); else foups(ctx, w - 206, th + 26, 194, h - th - 40, P);
+      const cur = [], ref = []; for (let x = 10; x <= 100; x += 2) { cur.push([x, wphModel(p, x).wph]); ref.push([x, wphModel(250, x).wph]); }
+      const by = narrow ? th + 230 : th + 28;
+      LB.chart(ctx, { x: 48, y: by, w: (narrow ? w : w - 218) - 66, h: h - by - 44 }, { x: [10, 100], y: [0, 300], xLabel: "노광량 (mJ/cm²)", yLabel: "시간당 웨이퍼 (장)", yTicks: [0, 100, 200, 300],
+        series: [{ data: ref, color: P.faint, dash: [5, 4], width: 1.5, label: "250 W" }, { data: cur, color: P.accent, width: 2.5, label: p + " W" }],
+        hlines: [{ y: 275, color: P.accent2, label: "ArF 액침 약 275" }],
+        points: [{ x: d, y: m.wph, color: m.wph < 60 ? P.bad : P.accent, r: 6, label: m.wph.toFixed(0) + "장" + (m.wph < 60 ? " · 양산에는 너무 느리다" : "") }] });
+    }, { height: (w) => (w < 460 ? 650 : 508) });
+    upd();
+    S.animate(cv, (dt) => { clock += dt * SPEED; if (clock > 12 + m.texp) clock = 0; });
   })();
 
   /* ------------------------------------------------------------ 4. 다층막: 쌍의 수 */

@@ -9,7 +9,9 @@
 <title>폴더블 디스플레이와 터치: 중립면·UTG·인셀 터치 · DisplayBook</title>
 <meta name="description" content="폴리이미드 기판과 LLO, 굽힘 변형률과 중립면, 폴더블 힌지와 UTG 커버 윈도, 정전용량 터치와 인셀 통합, 언더 디스플레이 카메라의 회절을 시뮬레이터로 익힌다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -325,7 +327,7 @@
         <div class="stat"><span class="k">20만 회 후 주름 (CPI / UTG)</span><span class="v" id="cr-o-d">—</span></div>
         <div class="stat"><span class="k">UTG 예상 수명</span><span class="v" id="cr-o-life">—</span></div>
       </div>
-      <div class="sim-note">교육용 경험 모델: 주름 깊이 \(d \propto \varepsilon^{1.5}\log(1+N/N_0)\), UTG는 굽힘 강도 1.2 GPa에서 시작해 반복 하중에 따라 허용 응력이 로그로 줄어드는 정적 피로 모델을 썼다. 해볼 것: UTG를 50 µm로 두껍게 하면 R = 1.5 mm에서 곧바로 파손된다. 반경을 키우면 두꺼운 유리도 견딘다. 업계 내구 규격은 보통 20만 회(하루 100번씩 5년 남짓) 접힘이다.</div>
+      <div class="sim-note">위 그림은 CPI와 UTG를 같은 반경으로 접었다 펴는 옆모습이고(두께는 과장, 붉은 쪽은 늘어나고 파란 쪽은 눌린다), 그 아래 검은 띠는 다시 편 화면에 비친 형광등이다. 주름이 깊을수록 비친 선이 크게 휜다. 접은 횟수는 10회에서 100만 회까지 로그로 흐른다. 해볼 것: ① 기본값에서 20만 회 뒤 주름은 CPI 22.7 µm, UTG 1.2 µm다. ② UTG를 50 µm로 두껍게 하면 R = 1.5 mm에서 곧바로 파손된다(굽힘 응력 1226 MPa). ③ 그대로 반경을 3 mm로 키우면 같은 유리가 10⁷회 넘게 견딘다. ④ 고온 고습 보관을 켜면 CPI 주름이 1.8배로 깊어진다. (교육용 경험 모델: 주름 깊이는 변형률의 1.5제곱과 접힘 횟수의 로그에 비례한다. UTG는 굽힘 강도 1.2 GPa에서 시작해 반복 하중에 따라 허용 응력이 로그로 줄어드는 정적 피로 모델을 썼다. 업계 내구 규격은 보통 20만 회, 하루 100번씩 5년 남짓이다)</div>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>특성</th><th>CPI (+하드코팅)</th><th>UTG (+보호 필름)</th></tr></thead>
@@ -1139,14 +1141,15 @@
 
   /* ================================================ 4) crease / fatigue */
   (function () {
-    const gR = DB.range("cr-R", (v) => v.toFixed(1) + " mm", () => cv.redraw());
-    const gC = DB.range("cr-tc", (v) => v + " µm", () => cv.redraw());
-    const gU = DB.range("cr-tu", (v) => v + " µm", () => cv.redraw());
-    $("cr-hot").addEventListener("change", () => cv.redraw());
+    const S = window.SimKit;
+    const gR = DB.range("cr-R", (v) => v.toFixed(1) + " mm", draw);
+    const gC = DB.range("cr-tc", (v) => v + " µm", draw);
+    const gU = DB.range("cr-tu", (v) => v + " µm", draw);
+    $("cr-hot").addEventListener("change", draw);
     const SF = 1200, SLOPE = 0.05;
-    const cv = DB.canvas($("cr-cv"), (ctx, w, h) => {
-      const P = DB.palette();
-      const R = gR() * 1000, hot = $("cr-hot").checked ? 1.8 : 1;
+    let st = null, prog = 0.86, hold = 0, clock = 0.95;   // prog: 접힘 횟수 10 → 10⁶(로그)
+    function calc() {
+      const R = gR() * 1000, hot = $("cr-hot").checked ? 1.8 : 1, key = [R, hot, gC(), gU()].join(); if (st && st.key === key) return;
       const eC = gC() / 2 / R * 100, eU = gU() / 2 / R * 100;
       const sU = 70e3 * (eU / 100) / (1 - 0.22 * 0.22);
       const dC = (N) => 3.2 * Math.pow(eC, 1.5) * Math.log10(1 + N / 100) * hot;
@@ -1155,23 +1158,76 @@
       const Nf = ratio >= 1 ? 1 : Math.pow(10, (1 - ratio) / SLOPE);
       const sC = [], sUd = [];
       for (let lg = 1; lg <= 6.001; lg += 0.05) { const N = Math.pow(10, lg); sC.push([N, dC(N)]); if (N <= Nf) sUd.push([N, dU(N)]); }
-      const ymax = Math.max(10, Math.ceil(dC(1e6) / 10) * 10);
-      const ch = DB.chart(ctx, null, { x: [10, 1e6], y: [0, ymax], logX: true, xLabel: "접힘 횟수 N", yLabel: "주름 깊이 (µm)",
-        series: [{ data: sC, color: P.warn, width: 2.5 }, { data: sUd, color: P.accent2, width: 2.5 }],
-        vlines: [{ x: 2e5, color: P.dim, label: "20만 회" }] });
-      ctx.font = "12px " + font(); ctx.textAlign = "left";
-      ctx.fillStyle = P.warn; ctx.fillText("CPI " + gC() + " µm", ch.box.x + 8, ch.box.y + 14);
-      ctx.fillStyle = P.accent2; ctx.fillText("UTG " + gU() + " µm", ch.box.x + 8, ch.box.y + 30);
-      if (Nf < 1e6) {
-        const fx = ch.X(Math.max(10, Nf)), fy = ch.Y(dU(Math.max(10, Nf)));
-        ctx.strokeStyle = P.bad; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(fx - 7, fy - 7); ctx.lineTo(fx + 7, fy + 7); ctx.moveTo(fx + 7, fy - 7); ctx.lineTo(fx - 7, fy + 7); ctx.stroke();
-        ctx.fillStyle = P.bad; ctx.fillText(Nf <= 10 ? "UTG 즉시 파손" : "UTG 파손", Math.min(fx + 10, w - 90), fy - 8);
-      }
+      st = { key, R: gR(), eC, eU, tC: gC(), tU: gU(), dC, dU, Nf, sC, sUd, ymax: Math.max(10, Math.ceil(dC(1e6) / 10) * 10) };
       DB.stat("cr-o-ec", eC.toFixed(2) + "<small>%</small>");
       DB.stat("cr-o-su", sU.toFixed(0) + "<small>MPa (" + (ratio * 100).toFixed(0) + "%)</small>");
       DB.stat("cr-o-d", dC(2e5).toFixed(1) + " / " + (Nf > 2e5 ? dU(2e5).toFixed(1) : "✕") + "<small>µm</small>");
       DB.stat("cr-o-life", ratio >= 1 ? "즉시 파손" : Nf > 1e7 ? "> 10⁷ 회" : Nf.toExponential(1).replace("e+", "×10^") + "<small>회</small>");
-    }, { aspect: 0.55, minHeight: 240, maxHeight: 400 });
+    }
+    const Nnow = () => Math.pow(10, 1 + 5 * prog);
+    const P0c = () => DB.color("bad");
+    function step(dt) { clock += dt; if (prog >= 1) { hold += dt; if (hold > 2) { prog = 0; hold = 0; } } else prog = Math.min(1, prog + dt / 11); }
+    // 접히는 판의 옆모습. 굽는 구간의 길이 πR은 그대로 두고 각도 φ만 바꾼다. 색은 두께 방향의 변형률(붉음: 늘어남, 파랑: 눌림).
+    function fold(ctx, cx, yb, half, k, t, tk, e, mat, phi, broken) {
+      const [m0] = S.mat(mat), rp = st.R * k + t * tk / 2, arc = Math.PI * rp / 2, n = 56, lay = 7, kap = phi / (2 * arc);
+      const pt = []; let x = 0, y = 0; pt.push([0, 0, 0]);
+      for (let i = 1; i <= n; i++) { const s = half * i / n, th0 = kap * Math.min(s - half / n / 2, arc); x += Math.cos(th0) * half / n; y += Math.sin(th0) * half / n; pt.push([x, y, kap * Math.min(s, arc), s]); }
+      [-1, 1].forEach((sd) => { for (let i = 0; i < n; i++) { const a = pt[i], b = pt[i + 1], bend = (a[3] || 0) < arc ? phi / Math.PI : 0;
+        for (let q = 0; q < lay; q++) {
+          const z0 = (q / lay - 0.5) * t * tk, z1 = ((q + 1.12) / lay - 0.5) * t * tk, str = (q + 0.5 - lay / 2) / (lay / 2) * e * bend;   // +: 바깥(아래) 면
+          const c = Math.abs(str) < 0.02 ? m0 : S.mix(m0, str > 0 ? "#e0344a" : "#2f6fe0", Math.min(0.95, 0.2 + Math.abs(str) / 1.3));
+          const P0 = (p, z) => [cx + sd * (p[0] + Math.sin(p[2]) * z), yb - p[1] + Math.cos(p[2]) * z], A = P0(a, z0), B = P0(b, z0), C = P0(b, z1), D = P0(a, z1);
+          ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.lineTo(C[0], C[1]); ctx.lineTo(D[0], D[1]); ctx.closePath(); ctx.fill(); ctx.stroke();
+        } } });
+      ctx.strokeStyle = S.mat(mat)[2]; ctx.lineWidth = 1.1;   // 위아래 면의 윤곽
+      [-0.5, 0.5].forEach((f) => { ctx.beginPath(); for (let i = -n; i <= n; i++) { const p = pt[Math.abs(i)], sd = i < 0 ? -1 : 1, z = f * t * tk, X = cx + sd * (p[0] + Math.sin(p[2]) * z), Y = yb - p[1] + Math.cos(p[2]) * z; i > -n ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); } ctx.stroke(); });
+      if (broken) { ctx.strokeStyle = P0c(); ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(cx + 1, yb - t * tk / 2 - 2); ctx.lineTo(cx - 3, yb - t * tk * 0.1); ctx.lineTo(cx + 3, yb + t * tk * 0.12); ctx.lineTo(cx - 1, yb + t * tk / 2 + 2); ctx.stroke(); }
+    }
+    // 다시 편 화면: 가로로 비친 형광등이 주름에서 휜다. 휨과 골의 깊이는 주름 깊이에 비례
+    function sheet(ctx, x, y, w, h, dep, broken, wide) {
+      ctx.save(); S.rrect(ctx, x, y, w, h, 6); ctx.clip();
+      const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, "#1d2a45"); g.addColorStop(1, "#0a1020"); ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+      const cx = x + w / 2, sg = wide, f = (u) => Math.exp(-u * u / 2), amp = Math.min(h * 0.42, dep * 0.62);
+      [0.18, 0.5].forEach((v, i) => {
+        [[9, 0.1], [4.5, 0.32], [2, 0.95]].forEach(([lw, al]) => { ctx.strokeStyle = "rgba(214,232,255," + al * (i ? 0.75 : 1) + ")"; ctx.lineWidth = lw; ctx.beginPath(); for (let px = 0; px <= w; px += 2) { const u = (x + px - cx) / sg, yy = y + h * v + amp * f(u); px ? ctx.lineTo(x + px, yy) : ctx.moveTo(x, yy); } ctx.stroke(); });
+      });
+      const sh = Math.min(0.6, dep / 45), sl = ctx.createLinearGradient(cx - 2.4 * sg, 0, cx + 2.4 * sg, 0);
+      sl.addColorStop(0, "rgba(0,0,0,0)"); sl.addColorStop(0.32, "rgba(0,0,0," + sh + ")"); sl.addColorStop(0.5, "rgba(120,150,200," + sh * 0.35 + ")"); sl.addColorStop(0.68, "rgba(200,220,255," + sh * 0.7 + ")"); sl.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = sl; ctx.fillRect(x, y, w, h);
+      if (broken) { const r = S.rng(4); ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 1.2;
+        for (let i = 0; i < 9; i++) { let a = r() * 6.283, X = cx + (r() - 0.5) * 6, Y = y + h * (0.15 + 0.7 * r()); ctx.beginPath(); ctx.moveTo(X, Y); for (let q = 0; q < 6; q++) { a += (r() - 0.5) * 0.9; X += Math.cos(a) * 9; Y += Math.sin(a) * 9; ctx.lineTo(X, Y); } ctx.stroke(); }
+        ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, y); for (let q = 1; q <= 8; q++) ctx.lineTo(cx + (r() - 0.5) * 7, y + h * q / 8); ctx.stroke(); }
+      ctx.restore();
+    }
+    const cv = DB.canvas($("cr-cv"), (ctx, w, h) => {
+      calc();
+      const P = DB.palette(), nar = w < 460, gap = nar ? 8 : 14, cw = (w - 16 - gap) / 2, fh = nar ? 148 : 158, sh = nar ? 46 : 56, y0 = 8, N = Nnow(), half = cw / 2 - 12;
+      const k = Math.min(13, half * 0.6 / 5.4), tk = nar ? 0.11 : 0.15, phi = Math.PI * (S.still ? 1 : 0.5 - 0.5 * Math.cos(clock * 1.5));
+      [["CPI", st.tC, st.eC, "resist", P.warn, st.dC(N), false], ["UTG", st.tU, st.eU, "glass", P.accent2, st.dU(Math.min(N, st.Nf)), N >= st.Nf]].forEach((m, i) => {
+        const x = 8 + i * (cw + gap);
+        S.stage(ctx, x, y0, cw, fh + sh + 34);
+        S.caption(ctx, m[0] + " " + m[1] + " µm", x + 10, y0 + 8, { color: m[4], size: 12.5, weight: 750 });
+        S.text(ctx, "표면 변형률 " + m[2].toFixed(2) + " %", x + cw - 10, y0 + (nar ? 25 : 9), { size: 11, color: P.dim, align: "right", baseline: "top" });
+        fold(ctx, x + cw / 2, y0 + fh - 12, half, k, m[1], tk, m[2], m[3], m[6] ? Math.min(phi, 1.2) : phi, m[6]);
+        sheet(ctx, x + 8, y0 + fh + 4, cw - 16, sh, m[5], m[6], Math.max(8, st.R * k * 1.1));
+        S.text(ctx, m[6] ? "파손" : "주름 " + m[5].toFixed(1) + " µm", x + cw / 2, y0 + fh + sh + 19, { size: 11.5, weight: 700, color: m[6] ? P.bad : P.text, align: "center", baseline: "middle" });
+      });
+      const by = y0 + fh + sh + 34 + 36, nT = N >= 1e5 ? (N / 1e4).toFixed(0) + "만 회" : N >= 1e4 ? (N / 1e4).toFixed(1) + "만 회" : Math.round(N) + "회";
+      S.text(ctx, "접은 횟수 " + nT, 10, by - 19, { size: 12.5, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      S.text(ctx, "두께 ×" + Math.round(tk * 1000 / k) + " 과장" + (nar ? "" : " · 붉음 늘어남, 파랑 눌림"), w - 10, by - 19, { size: 11, color: P.dim, align: "right", baseline: "middle" });
+      const ch = DB.chart(ctx, { x: 48, y: by, w: w - 64, h: h - by - 46 }, { x: [10, 1e6], y: [0, st.ymax], logX: true, yTicks: 4, xLabel: "접힘 횟수 N", yLabel: "주름 깊이 (µm)",
+        series: [{ data: st.sC, color: P.warn, width: 2.5 }, { data: st.sUd, color: P.accent2, width: 2.5 }],
+        vlines: [{ x: 2e5, color: P.dim }], points: [{ x: N, y: st.dC(N), color: P.warn, r: 5 }].concat(N < st.Nf ? [{ x: N, y: st.dU(N), color: P.accent2, r: 5 }] : []) });
+      S.text(ctx, "20만 회", ch.X(2e5) - 5, ch.box.y + 6, { size: 11.5, weight: 600, color: P.dim, align: "right", baseline: "top", halo: true });
+      S.text(ctx, "CPI", ch.X(3e3) - 4, ch.Y(st.dC(3e3)) - 6, { size: 11.5, weight: 700, color: P.warn, align: "right", baseline: "bottom", halo: true });
+      if (st.Nf < 1e6) {
+        const fx = ch.X(Math.max(10, st.Nf)), fy = ch.Y(st.dU(Math.max(10, Math.min(st.Nf, 1e6)))), rt = fx > ch.box.x + ch.box.w * 0.72;
+        ctx.strokeStyle = P.bad; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(fx - 6, fy - 6); ctx.lineTo(fx + 6, fy + 6); ctx.moveTo(fx + 6, fy - 6); ctx.lineTo(fx - 6, fy + 6); ctx.stroke();
+        S.text(ctx, st.Nf <= 10 ? "UTG 즉시 파손" : "UTG 파손", fx + (rt ? -10 : 10), fy - 8, { size: 11.5, weight: 700, color: P.bad, align: rt ? "right" : "left", baseline: "bottom", halo: true });
+      } else S.text(ctx, "UTG", ch.X(400), ch.Y(st.dU(400)) - 5, { size: 11.5, weight: 700, color: P.accent2, align: "left", baseline: "bottom", halo: true });
+    }, { height: (w) => (w < 460 ? 460 : 500) });
+    function draw() { calc(); if (cv) cv.redraw(); }
+    S.animate(cv, step);
   })();
 
   /* ================================================ 5) stretchable */

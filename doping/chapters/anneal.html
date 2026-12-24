@@ -10,7 +10,9 @@
 <meta name="description" content="열로 손상을 고치고 도펀트를 격자 자리에 넣는다. 퍼니스, RTA, 스파이크, 플래시, 레이저 어닐의 온도 이력, 고용 한계와 준안정 활성화, 고체상 에피 재성장을 온도와 시간 슬라이더로 직접 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -78,7 +80,7 @@
         <div class="stat"><span class="k">붕소 고용 한계</span><span class="v" id="sol-o-b">—</span></div>
         <div class="stat"><span class="k">첨두에서 활성일 수 있는 몫</span><span class="v" id="sol-o-f">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 첨두 농도를 DB-20의 약 1.9×10²¹ cm⁻³에 두고 온도를 1050 °C로 옮긴다. 첨두의 8% 남짓만 활성일 수 있다. ② 1300 °C로 옮긴다. 고용 한계가 세 배 가까이 오른다. 플래시 어닐이 노리는 곳이다. ③ 첨두를 10¹⁹ cm⁻³로 낮추면 어느 온도에서나 다 활성화된다. 문제는 진한 접합에서만 생긴다.</div>
+      <div class="sim-note">위 장면은 붕소를 넣은 실리콘 조각을 실제 원자 간격으로 그린 것이다. 빨간 붕소는 격자 자리에 앉아 정공을 내놓고, 노란 붕소는 고용 한계를 넘어 뭉친 것이다. 개수는 아래 그래프의 농도에 조각의 부피를 곱해 정했다. 해볼 것: ① 첨두 농도를 DB-20의 첨두와 비슷한 2×10²¹ cm⁻³에 두고 온도를 1050 °C로 옮긴다. 붕소 958개 가운데 73개, 첨두의 8% 남짓만 활성일 수 있다. ② 1300 °C로 옮긴다. 뭉치가 녹아 고용 한계가 세 배 가까이 오른다. 플래시 어닐이 노리는 곳이다. ③ 첨두를 10¹⁹ cm⁻³로 낮추면 이 조각에 든 붕소는 다섯 개뿐이고, 어느 온도에서나 다 격자 자리에 앉는다. 문제는 진한 접합에서만 생긴다.</div>
       <div class="sim-note model">고용 한계는 공개 문헌의 경향을 따르는 아레니우스 근사식 C₀exp(−E<sub>a</sub>/kT)다(붕소 1000 °C 약 1.2×10²⁰, 1100 °C 약 1.9×10²⁰ cm⁻³). 실제 값은 측정 방법과 문헌에 따라 몇십 % 다르다.</div>
     </div>
   </section>
@@ -198,26 +200,86 @@
 
   /* ---------------------------------------------------------- 1. 고용 한계 */
   (function () {
+    const S = SimKit;
     const sC = DB.range("sol-c", (v) => DP.sci(Math.pow(10, v)) + " cm⁻³", draw);
-    let T = 1050, lay = null;
+    // 장면: 가로 16 × 세로 7.5 × 두께 4 nm 실리콘 조각을 ⟨110⟩ 방향에서 본 실제 비율의 격자
+    const BW = 16, BH = 7.5, BD = 4, A = 0.5431, AX = A / Math.SQRT2, VOL = BW * BH * BD * 1e-21, GRP = 45;
+    const rnd = DB.rng(5), sites = [];
+    for (let i = 0; i * AX < BW + AX; i++) for (let j = 0; j * A < BH + A; j++) [[0, 0], [0, 0.25], [0.5, 0.5], [0.5, 0.75]].forEach((q) => { const x = (i + q[0]) * AX, y = (j + q[1]) * A; if (x < BW && y < BH) sites.push([x, y]); });
+    // 뭉치의 자리: 성긴 격자에서 흔든 점을 섞어 쓴다
+    const seats = []; for (let i = 0; i < 9; i++) for (let j = 0; j < 4; j++) seats.push([(i + 0.5 + (rnd() - 0.5) * 0.2) * BW / 9, (j + 0.5 + (rnd() - 0.5) * 0.24) * BH / 4]);
+    for (let i = seats.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [seats[i], seats[j]] = [seats[j], seats[i]]; }
+    const NMAX = Math.ceil(Math.pow(10, 21.5) * VOL) + 2;
+    const home = Array.from({ length: NMAX }, () => { let s; do s = sites[Math.floor(rnd() * sites.length)]; while (s[0] < 0.2 || s[0] > BW - 0.2 || s[1] < 0.2 || s[1] > BH - 0.2 || seats.slice(0, 20).some((q) => Math.hypot(q[0] - s[0], q[1] - s[1]) < 0.74)); return s; });
+    const px = Float64Array.from(home, (s) => s[0]), py = Float64Array.from(home, (s) => s[1]);
+    let T = 1050, lay = null, bg = null, sim = null, first = true;
+    function solve() {
+      const Cs = DP.solubility("B", T), C = Math.pow(10, sC()), n = Math.round(C * VOL), act = Math.round(n * Math.min(1, Cs / C));
+      sim = { Cs, C, n, act, f: Math.min(1, Cs / C) };
+    }
+    const target = (i) => {
+      if (i < sim.act || i >= sim.n) return home[i];
+      const j = sim.n - 1 - i, k = j % GRP, s = seats[Math.floor(j / GRP) % seats.length], r = 0.088 * Math.sqrt(k + 0.4), a = k * 2.39996;
+      return [s[0] + r * Math.cos(a), s[1] + r * Math.sin(a)];
+    };
+    function step(dt) {
+      let far = 0;
+      for (let i = 0; i < NMAX; i++) { const t = target(i); px[i] = S.approach(px[i], t[0], dt, 0.16); py[i] = S.approach(py[i], t[1], dt, 0.16); if (i < sim.n) far = Math.max(far, Math.abs(px[i] - t[0]) + Math.abs(py[i] - t[1])); }
+      if (far < 0.004) loop.stop();
+    }
+    function dot(col, r, k) { const c = document.createElement("canvas"), n = Math.ceil(r * 2 + 4); c.width = c.height = n * k; const x = c.getContext("2d"); x.scale(k, k); S.ball(x, n / 2, n / 2, r, col); return { c, n }; }
+    // 바탕 격자는 화면 폭·테마가 바뀔 때만 다시 그린다
+    function lattice(w, h, m, key) {
+      if (bg && bg.key === key) return bg;
+      const k = Math.min(2, window.devicePixelRatio || 1), c = document.createElement("canvas"); c.width = w * k; c.height = h * k;
+      const x = c.getContext("2d"), si = S.mat("si"); x.scale(k, k);
+      x.strokeStyle = S.alpha(si[2], 0.5); x.lineWidth = Math.max(0.8, m * 0.026); x.beginPath();
+      sites.forEach((s) => { const q = Math.round((s[1] / A) * 4) % 4; if (q % 2 === 0) { x.moveTo(s[0] * m, s[1] * m); x.lineTo(s[0] * m, (s[1] + A / 4) * m); } else [-1, 1].forEach((d) => { x.moveTo(s[0] * m, s[1] * m); x.lineTo((s[0] + d * AX / 2) * m, (s[1] + A / 4) * m); }); });
+      x.stroke();
+      const d = dot(si[0], Math.max(1.3, m * 0.052), k);
+      sites.forEach((s) => x.drawImage(d.c, s[0] * m - d.n / 2, s[1] * m - d.n / 2, d.n, d.n));
+      const r = Math.max(1.9, m * 0.082);
+      return (bg = { key, c, r, act: dot(DB.color("p-type"), r, k), clu: dot(DB.palette().warn, r, k) });
+    }
     const cv = DB.canvas("#sol-cv", (ctx, w, h) => {
-      const P = DB.palette();
-      const bx = { x: 62, y: 16, w: w - 62 - 14, h: h - 16 - 48 };
+      if (!sim) solve();
+      const P = DB.palette(), m = (w - 16) / BW, sh = Math.round(BH * m), sy = 28;
+      S.caption(ctx, w < 460 ? "Si 조각 16 × 7.5 × 4 nm³" : "실리콘 조각 16 × 7.5 × 4 nm³ (⟨110⟩에서 본 실제 간격)", 8, 8);
+      const L = lattice(w - 16, sh, m, w + "|" + DB.isDark());
+      ctx.save(); S.rrect(ctx, 8, sy, w - 16, sh, 10); ctx.clip();
+      S.stage(ctx, 8, sy, w - 16, sh);
+      ctx.drawImage(L.c, 8, sy, w - 16, sh);
+      const rest = sim.n - sim.act;
+      for (let k = 0; k * GRP < rest; k++) { const s = seats[k % seats.length], n = Math.min(GRP, rest - k * GRP); const R = (0.088 * Math.sqrt(n) + 0.12) * m; ctx.fillStyle = S.alpha(P.bg, 0.72); ctx.beginPath(); ctx.arc(8 + s[0] * m, sy + s[1] * m, R, 0, 7); ctx.fill(); ctx.strokeStyle = S.alpha(P.warn, 0.7); ctx.lineWidth = 1.2; ctx.stroke(); }
+      const big = sim.n < 80 ? 1.7 : 1;   // 몇 개 안 되면 눈에 띄게 키운다
+      if (big > 1) for (let i = 0; i < sim.act; i++) S.glow(ctx, 8 + px[i] * m, sy + py[i] * m, L.r * 6, DB.color("p-type"), 0.35);
+      for (let i = sim.n - 1; i >= 0; i--) { const d = i < sim.act ? L.act : L.clu; const q = d.n * big; ctx.drawImage(d.c, 8 + px[i] * m - q / 2, sy + py[i] * m - q / 2, q, q); }
+      ctx.restore();
+      // 개수 띠: 격자 자리에 앉은 몫과 뭉친 몫
+      const by = sy + sh + 10, bw = w - 16, x1 = bw * (sim.n ? sim.act / sim.n : 0);
+      ctx.save(); S.rrect(ctx, 8, by, bw, 9, 4.5); ctx.clip(); ctx.fillStyle = S.alpha(P.warn, 0.75); ctx.fillRect(8, by, bw, 9); ctx.fillStyle = DB.color("p-type"); ctx.fillRect(8, by, x1, 9); ctx.restore();
+      S.text(ctx, "격자 자리(활성) " + sim.act + "개", 8, by + 24, { size: 11.5, weight: 650, color: DB.color("p-type"), align: "left", baseline: "middle" });
+      S.text(ctx, "뭉쳐서 비활성 " + rest + "개", w - 8, by + 24, { size: 11.5, weight: 650, color: P.warn, align: "right", baseline: "middle" });
+      const y0 = by + 66, bx = { x: 58, y: y0, w: w - 58 - 20, h: h - y0 - 52 };
       const mk = (d) => { const a = []; for (let t = 700; t <= 1400; t += 5) a.push([t, DP.solubility(d, t)]); return a; };
-      const c = DB.chart(ctx, bx, { x: [700, 1400], y: [1e18, 1e22], logY: true, xLabel: "온도 (°C)", yLabel: "농도 (cm⁻³)", yTicks: [1e18, 1e19, 1e20, 1e21, 1e22], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))),
-        series: [{ data: mk("B"), color: DB.color("p-type"), width: 2.6 }, { data: mk("P"), color: DB.color("n-type"), width: 1.6, dash: [5, 4] }, { data: mk("As"), color: P.accent2, width: 1.6, dash: [2, 3] }],
-        hlines: [{ y: Math.pow(10, sC()), color: P.text, label: "붕소 첨두" }], vlines: [{ x: T, color: P.faint, label: T + " °C" }] });
+      const c = DB.chart(ctx, bx, { x: [700, 1400], y: [1e19, 1e22], logY: true, yLabel: "농도 (cm^{−3})", yTicks: [1e19, 1e20, 1e21, 1e22],
+        series: [{ data: mk("B"), color: DB.color("p-type"), width: 2.8, label: "B" }, { data: mk("P"), color: DB.color("n-type"), width: 1.6, dash: [5, 4], label: "P" }, { data: mk("As"), color: P.accent2, width: 1.6, dash: [2, 3], label: "As(활성 한계)" }],
+        legend: { pos: "above" },
+        hlines: sim.C >= 1e19 ? [{ y: sim.C, color: P.text, label: "붕소 첨두" }] : [], vlines: [{ x: T, color: P.faint }], points: [{ x: T, y: sim.Cs, color: DB.color("p-type"), r: 5.5, label: T + " °C" }] });
       lay = c;
-      txt(ctx, "B", c.X(1380), c.Y(DP.solubility("B", 1380)) + 14, DB.color("p-type"), "right", "top", 12, false, 700);
-      txt(ctx, "P", c.X(1380), c.Y(DP.solubility("P", 1380)) - 6, DB.color("n-type"), "right", "bottom", 12, false, 700);
-      txt(ctx, "As (활성 한계)", c.X(1380), c.Y(DP.solubility("As", 1380)) - 6, P.accent2, "right", "bottom", 11);
-      const Cs = DP.solubility("B", T), C = Math.pow(10, sC());
+      S.text(ctx, "온도 (°C)", bx.x, bx.y + bx.h + 40, { size: 12, color: P.dim, align: "left", baseline: "bottom" });
       DB.stat("sol-o-t", T + "<small>°C</small>");
-      DB.stat("sol-o-b", DP.sci(Cs) + "<small>cm⁻³</small>");
-      DB.stat("sol-o-f", (Math.min(1, Cs / C) * 100).toFixed(0) + "<small>%</small>");
-    }, { aspect: 0.5, minHeight: 240, maxHeight: 340 });
-    DB.drag(cv.canvas, { move(x) { if (!lay) return; const b = lay.box; T = Math.round(700 + DB.clamp((x - b.x) / b.w, 0, 1) * 700); cv.redraw(); } });
-    function draw() { cv.redraw(); }
+      DB.stat("sol-o-b", DP.sci(sim.Cs) + "<small>cm⁻³</small>");
+      DB.stat("sol-o-f", (sim.f * 100).toFixed(0) + "<small>%</small>");
+    }, { height: (w) => (w < 460 ? 440 : 540) });
+    const loop = S.animate(cv, step);
+    DB.drag(cv.canvas, { move(x) { if (!lay) return; const b = lay.box; T = Math.round(700 + DB.clamp((x - b.x) / b.w, 0, 1) * 700); draw(); } });
+    function draw() {
+      solve();
+      if (first || S.still) { first = false; for (let i = 0; i < NMAX; i++) { const t = target(i); px[i] = t[0]; py[i] = t[1]; } } else loop.start();
+      cv.redraw();
+    }
+    draw();
   })();
 
   /* ---------------------------------------------------------- 2. SPER */

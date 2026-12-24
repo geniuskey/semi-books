@@ -10,7 +10,9 @@
 <meta name="description" content="로렌츠-로렌츠 식으로 본 밀도와 굴절률, 증착 온도와 수소 함량, 습식 식각률, 열·고유 응력과 스토니 웨이퍼 휨, 파울러-노르트하임·풀-프렌켈 누설, TDDB 와이블 분포를 장비 조건과 연결해 계산하는 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TF"></script>
 <style>
   svg .lbl { fill: var(--text); font-family: var(--font); font-size: 15px; }
   svg .lbl-b { fill: var(--text); font-family: var(--font); font-size: 15px; font-weight: 700; }
@@ -152,7 +154,7 @@
         <div class="stat"><span class="k">비굴절 K</span><span class="v" id="ll-k">—</span></div>
         <div class="stat"><span class="k">같은 n을 주는 순수 막의 기공률</span><span class="v" id="ll-eq">—</span></div>
       </div>
-      <div class="sim-note">모델: \(K\)는 화학량론 막의 값에서 Si 과잉분만큼 a-Si(\(K \approx 0.375\))쪽으로 선형 보간, \(\rho = \rho_b(1-p)\)(Si 과잉이면 \(\rho_b\)도 a-Si 2.2 g/cm³ 쪽으로 보간). 실선은 현재 조성에서 기공률을 0→30 %로 바꾼 궤적, 점선은 화학량론 막의 궤적이다. 해볼 것: SiOₓ에서 기공률 8 %, Si 과잉 0.025로 두면 n이 열산화막과 거의 같아진다. 마지막 칸이 “n만 보면 기공 0 %로 착각한다”는 뜻이다.</div>
+      <div class="sim-note">633 nm 빛이 두께가 같은 두 막을 나란히 지난다. 위는 지금 막(검은 점 기공, 주황 점 과잉 Si), 아래는 기공 없는 화학량론 막이다. 굴절률이 낮으면 막 안의 파면 간격이 넓어져 빛이 먼저 빠져나온다. 그래프의 실선은 현재 조성에서 기공률을 0→30 %로 바꾼 궤적, 비스듬한 점선은 화학량론 막의 궤적, 수평 점선은 기공 없는 화학량론 막의 n이다. 해볼 것: ① SiOₓ에서 기공률 5 %면 n이 1.457에서 1.431로 내려가고 파면이 0.13 λ 앞선다. ② 기공률 8 %, Si 과잉 0.025로 두면 n = 1.459로 열산화막과 거의 같아져 파면이 나란해진다. 마지막 칸이 “n만 보면 기공 0 %로 착각한다”는 뜻이다. 밀도 2.09 g/cm³를 함께 봐야 가려낸다. 모델: \(K\)는 화학량론 막의 값에서 Si 과잉분만큼 a-Si(\(K \approx 0.375\))쪽으로 선형 보간, \(\rho = \rho_b(1-p)\)(Si 과잉이면 \(\rho_b\)도 a-Si 2.2 g/cm³ 쪽으로 보간).</div>
     </div>
   </section>
 
@@ -683,28 +685,73 @@
       var rho = rb * (1 - p);
       return { K: K, rho: rho, n: nFromLL(K * rho) };
     }
+    // 장면: 633 nm 빛이 두 막(지금 막 / 기공 없는 화학량론 막)을 나란히 지난다. 막 안 파장은 λ/n, 막 두께는 5λ.
+    var S = window.SimKit, NW = 5, phase = 0.2, rnd = S.rng(41), holes = null, dots = [];
+    for (var i = 0; i < 160; i++) dots.push([rnd(), rnd(), 1.6 + 1.6 * rnd()]);
+    function pores(W, H) {   // 겹치지 않는 기공을 넓이 비율 30 %까지 미리 뿌려 두고, p만큼만 연다
+      if (holes && holes.W === W && holes.H === H) return holes.list;
+      var L = [], area = 0, tries = 0;
+      while (area < 0.3 * W * H && tries++ < 60000) {
+        var r = 3.2 + 4.8 * rnd() * rnd(), x = r + rnd() * (W - 2 * r), y = r + rnd() * (H - 2 * r);
+        if (L.some(function (q) { return Math.hypot(q[0] - x, q[1] - y) < q[2] + r + 1.2; })) continue;
+        area += Math.PI * r * r; L.push([x, y, r, area / (W * H)]);
+      }
+      holes = { W: W, H: H, list: L }; return L;
+    }
+    function lane(ctx, x0, y0, w, h, fx, fw, lam, n, m, p, x, name, nTxt) {
+      var mat = gMat() === "ox" ? "oxide" : "nitride", red = "#ff4a38", c = S.mat(mat);
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+      var g = ctx.createLinearGradient(0, y0, 0, y0 + h); g.addColorStop(0, S.alpha(S.isDark() ? c[0] : c[1], S.isDark() ? 0.95 : 0.55)); g.addColorStop(1, S.alpha(c[1], S.isDark() ? 0.95 : 0.42)); ctx.fillStyle = g; ctx.fillRect(fx, y0, fw, h);
+      if (x > 0) { var nd = Math.round(dots.length * x / 0.15); for (var i = 0; i < nd; i++) S.ball(ctx, fx + 5 + dots[i][0] * (fw - 10), y0 + 5 + dots[i][1] * (h - 10), dots[i][2], "#f0a040"); }
+      if (p > 0) pores(Math.round(fw), Math.round(h)).forEach(function (q) { if (q[3] > p) return; ctx.fillStyle = "#0a1020"; ctx.beginPath(); ctx.arc(fx + q[0], y0 + q[1], q[2], 0, 6.283); ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 0.8; ctx.stroke(); });
+      // 파면: 공기 λ, 막 λ/n
+      var k0 = 2 * Math.PI / lam, ph0 = phase * 2 * Math.PI, wave = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+      for (var X = x0; X <= x0 + w; X += 2.5) {
+        var d = X - x0 < fx - x0 ? (X - x0) : (X < fx + fw ? (fx - x0) + (X - fx) * n : (fx - x0) + fw * n + (X - fx - fw));
+        var s = 0.5 + 0.5 * Math.cos(k0 * d - ph0), a = s * s * s;
+        wave.addColorStop(Math.min(1, (X - x0) / w), S.alpha(red, (0.8 * a).toFixed(3)));
+      }
+      ctx.fillStyle = wave; ctx.fillRect(x0, y0, w, h);
+      ctx.restore();
+      S.badge(ctx, name, fx + 7, y0 + 14, { align: "left", size: 11.5, weight: 700, bg: "rgba(8,12,24,.82)", fg: "#fff", border: false });
+      S.badge(ctx, nTxt, fx + fw - 7, y0 + 14, { align: "right", size: 11.5, weight: 700, bg: "rgba(8,12,24,.82)", fg: "#ffd9a8", border: false });
+    }
+    function step(dt) { phase += dt * 0.45; }
     var cv = TF.canvas($("ll-cv"), function (ctx, w, h) {
-      var P = TF.palette(), m = MAT[gMat()], p = gP() / 100, x = gX();
-      var cur = props(m, x, p), A = [], B = [];
-      for (var q = 0; q <= 30; q += 1) { var a = props(m, x, q / 100), b = props(m, 0, q / 100); A.push([a.rho, a.n]); B.push([b.rho, b.n]); }
-      var ox = gMat() === "ox";
+      var P = TF.palette(), nar = w < 460, m = MAT[gMat()], p = gP() / 100, x = gX(), cur = props(m, x, p), sh = nar ? 240 : 262;
+      var sx = 8, sw = w - 16, ax = nar ? 40 : 86, bx = nar ? 62 : 128, fx = sx + ax, fw = sw - ax - bx, lam = fw / NW, ly = 38, lh = (sh - ly - 34) / 2;
+      S.stage(ctx, sx, 8, sw, sh - 8, "vacuum");
+      S.caption(ctx, "633 nm 빛 →", sx + 12, 16, { color: "#ffb4a8" });
+      S.caption(ctx, nar ? "막 두께 5λ" : "두 막의 두께는 똑같이 5λ (3.2 µm)", fx + fw, 16, { color: "#c5d1ea", align: "right" });
+      var same = p === 0 && x === 0;
+      lane(ctx, sx + 1, ly, sw - 2, lh, fx, fw, lam, cur.n, m, p, x, nar ? "지금 막" : "지금 막: 기공 " + (p * 100).toFixed(1) + " %" + (x > 0 ? " · Si 과잉 " + x.toFixed(3) : ""), "n = " + cur.n.toFixed(3));
+      lane(ctx, sx + 1, ly + lh + 2, sw - 2, lh, fx, fw, lam, m.nb, m, 0, 0, nar ? "치밀 막" : "치밀한 화학량론 " + m.name, "n = " + m.nb.toFixed(3));
+      // 막을 나온 뒤 파면 어긋남
+      var dl = (cur.n - m.nb) * NW, xc = function (n) { var o = (fx - sx) + fw * n, u = Math.ceil((o + lam * 0.35 - (phase % 1) * lam) / lam); return fx + fw + u * lam + (phase % 1) * lam - o; };
+      var x1 = xc(cur.n), y1 = ly + lh, col = Math.abs(dl) < 0.02 ? "#5fd6a2" : "#ffd27a", x2 = x1 + dl * lam;
+      if (Math.abs(dl) <= 1.4 && x1 < sx + sw && x2 < sx + sw && x2 > fx + fw) { ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x1, ly + 4); ctx.lineTo(x1, y1); ctx.lineTo(x2, y1 + 2); ctx.lineTo(x2, y1 + lh - 2); ctx.stroke(); }
+      S.text(ctx, (same ? "두 막이 같다: 파면이 나란하다" : Math.abs(dl) < 0.02 ? "파면이 거의 나란하다: n만으로는 두 막을 가르지 못한다" : (nar ? "" : "막을 지난 뒤 ") + "파면 차이 " + Math.abs(dl).toFixed(2) + " λ (지금 막이 " + (dl < 0 ? "앞섬" : "뒤짐") + ")"), sx + sw / 2, sh - 15, { size: nar ? 11 : 12, weight: 650, color: col, align: "center", baseline: "middle" });
+      // ρ–n 궤적
+      var A = [], B = []; for (var q = 0; q <= 30; q += 1) { var a = props(m, x, q / 100), b = props(m, 0, q / 100); A.push([a.rho, a.n]); B.push([b.rho, b.n]); }
+      var ox = gMat() === "ox", c2 = ox ? P.accent2 : P.ok;
       var refs = ox ? [{ x: 2.27, y: 1.457, label: "열산화" }, { x: 2.20, y: 1.445, label: "TEOS" }, { x: 2.15, y: 1.465, label: "PECVD" }]
                     : [{ x: 3.10, y: 2.01, label: "LPCVD" }, { x: 2.65, y: 1.95, label: "PECVD" }];
-      var col = ox ? P.oxide : P.nitride;
-      TF.chart(ctx, { x: 58, y: 14, w: w - 76, h: h - 62 }, {
+      TF.chart(ctx, { x: 58, y: sh + 32, w: w - 76, h: h - sh - 78 }, {
         x: ox ? [1.5, 2.4] : [2.0, 3.3], y: ox ? [1.30, 1.60] : [1.60, 2.40],
-        xLabel: "밀도 ρ (g/cm³)", yLabel: "굴절률 n",
-        series: [{ data: B, color: P.dim, width: 1.4, dash: [5, 4] }, { data: A, color: col, width: 2.4 }],
-        points: refs.map(function (r) { return { x: r.x, y: r.y, color: P.faint, r: 4, label: r.label }; }).concat([{ x: cur.rho, y: cur.n, color: P.accent, r: 6 }]),
-        hlines: [{ y: m.nb, color: P.faint }]
+        xLabel: "밀도 ρ (g/cm³)", yLabel: "굴절률 n", yTicks: 4,
+        series: [{ data: B, color: P.dim, width: 1.6, dash: [5, 4], label: "화학량론 막 (기공 0→30 %)" }, { data: A, color: c2, width: 2.6, label: "현재 조성" }],
+        points: refs.map(function (r) { return { x: r.x, y: r.y, color: P.faint, r: 3.6 }; }).concat([{ x: cur.rho, y: cur.n, color: P.accent, r: 6.5 }]),
+        hlines: [{ y: m.nb, color: P.faint }], legend: "above",
+        after: function (c, q) { refs.forEach(function (r, i) { var up = r.label === "PECVD"; S.text(c, r.label, q.X(r.x) + (up ? -6 : 7), q.Y(r.y) + (up ? -7 : r.label === "TEOS" ? 20 : 8), { size: 11.5, weight: 600, color: P.dim, align: up ? "right" : "left", baseline: up ? "bottom" : "top", halo: true }); }); }
       });
       TF.stat("ll-n", cur.n.toFixed(3));
       TF.stat("ll-rho", cur.rho.toFixed(2) + " <small>g/cm³</small>");
       TF.stat("ll-k", cur.K.toFixed(3) + " <small>cm³/g</small>");
       var peq = 1 - LLf(cur.n) / LLf(m.nb);
       TF.stat("ll-eq", peq < 0 ? "0 % (n이 더 큼)" : (peq * 100).toFixed(1) + " <small>%</small>");
-    }, { aspect: 0.62, maxHeight: 400, minHeight: 280 });
+    }, { height: function (w) { return w < 460 ? 480 : 480; } });
     function draw() { cv.redraw(); }
+    S.animate(cv, step);
   })();
 
   /* =============================================================

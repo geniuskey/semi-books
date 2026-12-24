@@ -7,7 +7,9 @@
 <meta name="description" content="선폭(CD)을 재고 고르게 만드는 법. 레지스트 단면과 CD의 정의, CD-SEM의 문턱과 수축, 산란 계측, CD 균일도 예산과 노광량 보정, 선 가장자리 거칠기의 PSD, 런투런 제어를 직접 조작하며 배운다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="LB"></script>
 <script src="../js/litho.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; }
@@ -401,7 +403,7 @@
         <div class="stat"><span class="k">잡음 증폭 (이론)</span><span class="v" id="ap-o-a">—</span></div>
         <div class="stat"><span class="k">표류 지연 오차 (이론)</span><span class="v" id="ap-o-l">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 게인을 0.04로 내린다. 잡음에는 둔감하지만 표류를 따라가지 못해 계속 뒤처지고, 계단 변화에서 회복이 느리다. ② 게인을 1로 올린다. 계단은 한 로트 만에 잡지만 잡음이 √2배로 커진다. ③ 1.5를 넘기면 보정이 지그재그로 진동하고, 1.9에서는 제어 3σ가 잡음 자체의 몇 배로 커져 규격을 넘는다. (목표 14 nm, 80로트. 측정 지연 없음, 계측 잡음은 로트 간 잡음에 포함)</div>
+      <div class="sim-note">로트 80개가 스캐너에서 CD-SEM으로 흘러가는 모습이다. 제어기가 잰 값을 λ만큼 믿고 다음 로트를 보정하며, 오른쪽 두 화면은 같은 로트를 제어 없이, 또 제어하며 찍은 선이다. 띠의 색은 로트마다 목표 14 nm에서 벗어난 정도다. 해볼 것: ① 게인을 0.04로 내린다. 잡음에는 둔감하지만 표류를 따라가지 못해 제어 3σ가 0.85 → 2.72 nm로 커지고, 정비 뒤 계단에서 회복이 느리다. ② 게인을 1로 올린다. 계단은 한 로트 만에 잡지만 잡음이 √2배(×1.41)로 커진다. ③ 1.5를 넘기면 보정이 지그재그로 진동하고, 1.9에서는 제어 3σ가 1.65 nm로 잡음 자체의 세 배 가까이 되어 규격을 넘는다. (목표 14 nm, 80로트. 측정 지연 없음, 계측 잡음은 로트 간 잡음에 포함)</div>
     </div>
 
     <p>이론값 두 개가 절충을 요약한다. 흰 잡음에 대해 EWMA 제어의 출력 분산은 \(\sigma^2 \cdot 2/(2-\lambda)\)로 커지고, 로트당 \(s\)씩 표류하는 공정에서 남는 지연 오차는 \(s/\lambda\)다. 게인을 올리면 앞의 것이 커지고 뒤의 것이 작아진다. 실제 공장에서 게인은 보통 0.2~0.5 사이에 놓인다. 표류가 뚜렷한 공정에는 표류 속도까지 추정하는 이중 EWMA를 쓴다.</p>
@@ -1004,31 +1006,99 @@
 
   /* ------------------------------------------------------------ 10. EWMA 런투런 제어 */
   (function () {
-    const NL = 80, T = 14, E = gaussArr(NL, 21);
-    const rd = () => cv.redraw();
-    const gain = LB.range("ap-g", (v) => fx(v, 2), rd), drift = LB.range("ap-d", (v) => fx(v, 3) + " nm/로트", rd), noise = LB.range("ap-n", (v) => fx(v, 2) + " nm", rd);
-    const cv = LB.canvas("#ap-cv", (ctx, w, h) => {
-      const P = LB.palette(), lam = gain(), sg = noise() / 3, y0 = [], y1 = [], cc = [];
+    const S = SimKit, NL = 80, T = 14, E = gaussArr(NL, 21), LOT = 0.95;   // 장면에서 로트 하나 = 0.95초
+    let run = null, clock = 38.55 * LOT;
+    const gain = LB.range("ap-g", (v) => fx(v, 2), calc), drift = LB.range("ap-d", (v) => fx(v, 3) + " nm/로트", calc), noise = LB.range("ap-n", (v) => fx(v, 2) + " nm", calc);
+    const sgn = (v, d) => (v < 0 ? "−" : "+") + Math.abs(v).toFixed(d == null ? 2 : d);
+    function calc() {
+      const lam = gain(), sg = noise() / 3, y0 = [], y1 = [], cc = [], dd = [];
       let dh = 0, c = 0, s0 = 0, s1 = 0;
       for (let k = 0; k < NL; k++) {
         const d = drift() * k + (k >= 40 ? 1 : 0), e = sg * E[k], y = T + d + c + e;
-        y0.push([k + 1, T + d + e]); y1.push([k + 1, y]); cc.push([k + 1, T + c]);
+        y0.push(T + d + e); y1.push(y); cc.push(c);
         s0 += (d + e) * (d + e); s1 += (y - T) * (y - T);
-        dh = lam * (y - T - c) + (1 - lam) * dh; c = -dh;
+        dh = lam * (y - T - c) + (1 - lam) * dh; c = -dh; dd.push(dh);
       }
-      const clampS = (a) => a.map((p) => [p[0], LB.clamp(p[1], 9.6, 18.4)]);
-      LB.chart(ctx, { x: 46, y: 14, w: w - 62, h: h - 14 - 46 }, {
-        x: [1, NL], y: [9.5, 18.5], xLabel: "로트 번호", yTicks: [10, 12, 14, 16, 18],
-        series: [{ data: clampS(y0), color: P.faint, width: 1.4 }, { data: clampS(cc), color: P.accent2, width: 1.2, dash: [4, 3] }, { data: clampS(y1), color: P.accent, width: 2 }],
-        hlines: [{ y: 15.4, color: P.bad, label: "규격 +1.4" }, { y: 12.6, color: P.bad }, { y: 14, color: P.dim }], vlines: [{ x: 41, color: P.warn, label: "정비" }],
-      });
+      run = { lam, y0, y1, cc, dd };
       const r0 = 3 * Math.sqrt(s0 / NL), r1 = 3 * Math.sqrt(s1 / NL), amp = Math.sqrt(2 / (2 - lam));
       LB.stat("ap-o-0", nm(r0, 2));
       LB.stat("ap-o-1", '<span class="' + (r1 > 1.4 ? "bad-t" : "ok-t") + '">' + fx(r1, 2) + "</span><small>nm</small>");
       LB.stat("ap-o-n", nm(noise(), 2));
       LB.stat("ap-o-a", '<span class="' + (amp > 1.6 ? "bad-t" : "") + '">×' + fx(amp, 2) + "</span>");
       LB.stat("ap-o-l", nm(drift() / lam, 2));
-    }, { aspect: 0.6, minHeight: 280, maxHeight: 380 });
+      if (cv) cv.redraw();
+    }
+    const tint = (dev) => `rgb(${S.cmap("diverge", 0.5 + dev / 6)})`;   // ±3 nm에서 끝색
+    const grain = document.createElement("canvas");
+    (function () { grain.width = 120; grain.height = 90; const g = grain.getContext("2d"), im = g.createImageData(120, 90), r = S.rng(4); for (let i = 0; i < 10800; i++) { const v = r() * 255; im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = v; im.data[4 * i + 3] = 46; } g.putImageData(im, 0, 0); })();
+    /* 위에서 본 선 두 줄(피치 28 nm, 폭 = 그 로트의 CD) */
+    function semView(ctx, x, y, w, h, cd, name, col) {
+      const k = w / 56, bad = Math.abs(cd - T) > 1.4;
+      ctx.save(); S.rrect(ctx, x, y, w, h, 6); ctx.clip(); ctx.fillStyle = "#23272f"; ctx.fillRect(x, y, w, h);
+      [14, 42].forEach((c) => {
+        const a = x + (c - Math.max(0.5, cd) / 2) * k, b = x + (c + Math.max(0.5, cd) / 2) * k, g = ctx.createLinearGradient(a - 4, 0, b + 4, 0), e = Math.min(0.4, 6 / (b - a + 8));
+        g.addColorStop(0, "rgba(120,128,142,0)"); g.addColorStop(e * 0.75, "#eef1f6"); g.addColorStop(e * 1.5, "#878f9d"); g.addColorStop(1 - e * 1.5, "#878f9d"); g.addColorStop(1 - e * 0.75, "#eef1f6"); g.addColorStop(1, "rgba(120,128,142,0)");
+        ctx.fillStyle = g; ctx.fillRect(a - 4, y, b - a + 8, h);
+      });
+      ctx.drawImage(grain, x, y, w, h);
+      ctx.strokeStyle = "#ffd43b"; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+      [14, 42].forEach((c) => [-7, 7].forEach((o) => { ctx.beginPath(); ctx.moveTo(x + (c + o) * k, y + 24); ctx.lineTo(x + (c + o) * k, y + h - 22); ctx.stroke(); }));
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(10,13,20,.78)"; ctx.fillRect(x, y, w, 20); ctx.fillRect(x, y + h - 20, w, 20); ctx.restore();
+      S.text(ctx, name, x + 7, y + 10.5, { size: 11.5, weight: 650, color: "#e7ecf5", align: "left", baseline: "middle" });
+      S.text(ctx, "CD " + cd.toFixed(2) + " nm", x + w - 7, y + h - 9.5, { size: 11.5, weight: 700, color: bad ? "#ff8787" : "#8ce99a", align: "right", baseline: "middle" });
+      S.rrect(ctx, x, y, w, h, 6); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+    }
+    /* 로트 한 바퀴: 노광 → 이동 → 계측 → 제어기 → 다음 로트의 노광량 */
+    function loopView(ctx, x, y, w, h, k, u, P) {
+      S.stage(ctx, x, y, w, h);
+      const xs = x + 52, xm = x + w - 52, yt = y + 96, yc = y + h - 29, xc = (xs + xm) / 2, dev = run.y1[k] - T;
+      S.text(ctx, "로트 " + (k + 1) + " / " + NL + (k === 40 ? " · 정비 직후 +1 nm" : ""), x + 12, y + 9, { size: 12, weight: 700, color: k === 40 ? P.warn : P.text, align: "left", baseline: "top" });
+      // 레일
+      ctx.fillStyle = S.alpha(P.text, 0.13); ctx.fillRect(xs - 34, yt + 9, xm - xs + 68, 4);
+      // 스캐너(투영 렌즈)와 CD-SEM(전자총)
+      S.block(ctx, xs - 23, y + 30, 46, 30, "al", { r: 4 }); S.block(ctx, xs - 14, y + 60, 28, 10, "metal", { r: 2 });
+      S.block(ctx, xm - 15, y + 30, 30, 34, "mold", { r: 4 }); S.block(ctx, xm - 7, y + 64, 14, 8, "metal", { r: 2 });
+      S.text(ctx, "스캐너", xs + 29, y + 45, { size: 11.5, weight: 650, color: P.dim, align: "left", baseline: "middle" });
+      S.text(ctx, "CD-SEM", xm - 21, y + 45, { size: 11.5, weight: 650, color: P.dim, align: "right", baseline: "middle" });
+      const mv = S.ease(S.clamp((u - 0.32) / 0.26, 0, 1)), wx = S.lerp(xs, xm, mv), shown = u > 0.62;
+      if (u < 0.32) { ctx.save(); ctx.beginPath(); ctx.moveTo(xs - 9, y + 70); ctx.lineTo(xs + 9, y + 70); ctx.lineTo(xs + 15, yt); ctx.lineTo(xs - 15, yt); ctx.closePath(); ctx.fillStyle = S.alpha("#8b5cf6", 0.45); ctx.fill(); ctx.restore(); }
+      ctx.save(); ctx.translate(wx, yt); ctx.scale(1, 0.36); S.wafer(ctx, 0, 0, 29, { die: [8, 8], fill: () => (mv > 0 || u > 0.16 ? (shown ? tint(dev) : S.alpha(P.accent, 0.55)) : null) }); ctx.restore();
+      if (u > 0.6 && u < 0.8) S.beam(ctx, xm, y + 72, xm, yt - 2, P.ok, { width: 1.6 });
+      // 되먹임 길
+      const pul = S.clamp((u - 0.74) / 0.26, 0, 1), bw = Math.min(94, w * 0.32), wire = (a) => { ctx.strokeStyle = S.alpha(P.accent2, 0.75); ctx.lineWidth = 1.7; ctx.beginPath(); a.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.stroke(); };
+      wire([[xm, yt + 22], [xm, yc]]); S.arrow(ctx, xm, yc, xc + bw / 2, yc, { color: P.accent2, width: 1.7 });
+      wire([[xc - bw / 2, yc], [xs, yc]]); S.arrow(ctx, xs, yc, xs, yt + 18, { color: P.accent2, width: 1.7 });
+      S.rrect(ctx, xc - bw / 2, yc - 17, bw, 34, 8); ctx.fillStyle = P.bg; ctx.fill(); ctx.strokeStyle = P.accent2; ctx.lineWidth = 1.6; ctx.stroke();
+      S.text(ctx, "제어기 λ = " + fx(run.lam, 2), xc, yc - 7, { size: 11, weight: 700, color: P.text, align: "center", baseline: "middle" });
+      S.text(ctx, "추정 " + sgn(run.dd[shown ? k : Math.max(0, k - 1)]) + " nm", xc, yc + 8, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+      if (pul > 0) { const L = [[xm, yt + 22], [xm, yc], [xs, yc], [xs, yt + 20]], len = [yc - yt - 22, xm - xs, yc - yt - 20], tot = len[0] + len[1] + len[2]; let s = pul * tot, i = 0; while (i < 2 && s > len[i]) { s -= len[i]; i++; } const q = s / len[i], px = S.lerp(L[i][0], L[i + 1][0], q), py = S.lerp(L[i][1], L[i + 1][1], q); if (Math.abs(px - xc) > bw / 2 || i !== 1) S.ball(ctx, px, py, 4.5, P.accent2, { glow: true }); }
+      S.text(ctx, "잰 값 " + (shown ? sgn(dev) : "…"), xm - 7, yt + 30, { size: 11, weight: 650, color: shown ? P.text : P.faint, align: "right", baseline: "middle" });
+      S.text(ctx, "보정 " + sgn(run.cc[k]), xs + 8, yt + 30, { size: 11, weight: 650, color: P.accent2, align: "left", baseline: "middle" });
+    }
+    const cv = LB.canvas("#ap-cv", (ctx, w, h) => {
+      if (!run) return;
+      const P = LB.palette(), narrow = w < 460, kf = clock / LOT, k = Math.min(NL - 1, Math.floor(kf)), u = kf - k, { y0, y1, cc } = run;
+      const lh = 184, lw = narrow ? w - 16 : 300, sw = narrow ? (w - 24) / 2 : (w - lw - 32) / 2, sx = narrow ? 8 : lw + 16, sy = narrow ? lh + 16 : 8, sh = narrow ? 112 : lh;
+      loopView(ctx, 8, 8, lw, lh, k, u, P);
+      semView(ctx, sx, sy, sw, sh, y0[k], "제어 없음", P.faint); semView(ctx, sx + sw + 8, sy, sw, sh, y1[k], "EWMA 제어", P.accent);
+      const top = sy + sh + 14, bx = 46, bw = w - bx - 16, X = (i) => bx + (i / (NL - 1)) * bw, cw = bw / (NL - 1);
+      // 로트 80개의 CD 색 띠
+      [["없음", y0], ["제어", y1]].forEach(([n, a], r) => {
+        const y = top + r * 17; S.text(ctx, n, bx - 8, y + 7, { size: 11, weight: 650, color: P.dim, align: "right", baseline: "middle" });
+        a.forEach((v, i) => { ctx.fillStyle = tint(v - T); ctx.fillRect(X(i) - cw / 2 + 0.4, y, cw - 0.8, 14); });
+      });
+      S.rrect(ctx, X(k) - cw / 2 - 2, top - 3, cw + 4, 37, 3); ctx.strokeStyle = P.text; ctx.lineWidth = 1.6; ctx.stroke();
+      const pt = (a, o) => a.map((v, i) => [i + 1, LB.clamp(v + o, 9.6, 18.4)]), by = top + 46;
+      LB.chart(ctx, { x: bx, y: by, w: bw, h: h - by - 42 }, {
+        x: [1, NL], y: [9.5, 18.5], xLabel: "로트 번호", yTicks: [10, 12, 14, 16, 18],
+        series: [{ data: pt(y0, 0), color: P.faint, width: 1.4, label: "제어 없음 (nm)" }, { data: pt(cc, T), color: P.accent2, width: 1.2, dash: [4, 3], label: "14 + 보정량" }, { data: pt(y1, 0), color: P.accent, width: 2, label: "EWMA 제어" }],
+        hlines: [{ y: 15.4, color: P.bad, label: "규격 +1.4" }, { y: 12.6, color: P.bad }, { y: 14, color: P.dim }], vlines: [{ x: 41, color: P.warn, label: "정비" }],
+        points: [{ x: k + 1, y: LB.clamp(y0[k], 9.6, 18.4), color: P.faint, r: 3.5 }, { x: k + 1, y: LB.clamp(y1[k], 9.6, 18.4), color: P.accent, r: 5 }],
+      });
+    }, { height: (w) => (w < 460 ? 620 : 512) });
+    calc();
+    S.animate(cv, (dt) => { clock += dt; if (clock >= NL * LOT) clock = 0; });
   })();
 })();
 </script>

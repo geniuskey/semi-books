@@ -10,7 +10,9 @@
 <meta name="description" content="용액은 모든 방향으로 녹인다. 등방성 언더컷, 확산 제한과 반응 제한, 아레니우스 온도 의존, HF·BOE·인산·KOH의 선택비, 결정 방향을 따르는 KOH 식각, 희생막 제거를 시간에 따라 깎이는 단면으로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="EB"></script>
 <script src="../js/etch.js"></script>
 <style>
   .legend i.sq { width: 11px; height: 11px; border-radius: 2px; }
@@ -155,7 +157,7 @@
         <div class="stat"><span class="k">교반 두 배(δ 절반)일 때</span><span class="v" id="ar-o-g">—</span></div>
         <div class="stat"><span class="k">영역</span><span class="v s" id="ar-o-st">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 25 °C에서 "1 °C 오를 때"를 읽는다. E<sub>a</sub> 0.6 eV면 약 7.5%다(순수한 반응 제한이면 8%). ② 점을 왼쪽(뜨거운 쪽)으로 끈다. 70 °C 근처에서 실선이 반응 직선(점선)을 떠나 확산 직선에 붙는다. 그 뒤로는 1 °C에 2% 안팎씩만 늘고, 교반의 효과가 커진다. ③ δ를 줄이면 꺾이는 온도가 왼쪽으로 밀려 반응 제한 구간이 넓어진다. ④ E<sub>a</sub>를 0.15 eV로 내리면 두 직선이 나란해져 구분이 사라진다. (모델: 25 °C에서 반응 속도 100 nm/분, 확산 속도 = 1000 nm/분 × 50 µm/δ, 확산의 겉보기 활성화 에너지 0.15 eV.)</div>
+      <div class="sim-note">왼쪽은 산화막 위의 식각액 단면이다. 노란 점이 식각제 분자, 점선 아래가 흐르지 않는 경계층이고, 오른쪽 띠는 높이에 따른 농도다. 반응이 빠르면 표면의 식각제가 바닥나 점이 드물어진다. 표면 농도는 그래프의 두 속도에서 나온 값이다. 해볼 것: ① 25 °C에서 "1 °C 오를 때"를 읽는다. E<sub>a</sub> 0.6 eV면 약 7.5%다(순수한 반응 제한이면 8%). ② 점을 왼쪽(뜨거운 쪽)으로 끈다. 70 °C 근처에서 실선이 반응 직선(점선)을 떠나 확산 직선에 붙는다. 그 뒤로는 1 °C에 2% 안팎씩만 늘고, 교반의 효과가 커진다. ③ δ를 줄이면 꺾이는 온도가 왼쪽으로 밀려 반응 제한 구간이 넓어진다. ④ E<sub>a</sub>를 0.15 eV로 내리면 두 직선이 나란해져 구분이 사라진다. (모델: 25 °C에서 반응 속도 100 nm/분, 확산 속도 = 1000 nm/분 × 50 µm/δ, 확산의 겉보기 활성화 에너지 0.15 eV. 표면 농도 비 = 확산 속도 ÷ (반응 속도 + 확산 속도).)</div>
     </div>
 
     <p>실제 값 몇 가지를 적어 둔다. 묽은 HF·BOE의 산화막 식각은 겉보기 활성화 에너지가 약 0.3~0.4 eV이고, KOH의 실리콘(100) 식각은 약 0.6 eV다. 0.6 eV면 25 °C 근처에서 1 °C마다 속도가 약 8% 오르고, 10 °C 오르면 두 배쯤 된다. KOH를 80 °C 안팎에서 쓰는 이유가 이것이다. 실온에서는 너무 느리다. 확산 제한 식각의 대표는 질산과 불산을 섞은 HNA 용액의 실리콘 식각이다. 실리콘을 산화시키는 반응과 그 산화막을 녹이는 반응이 모두 빨라 교반이 속도를 정한다.</p>
@@ -476,30 +478,74 @@
 
   /* ---------------------------------------------------------- 3. 아레니우스 */
   (function () {
-    const kB = EB.kB, T0 = 298.15, R0 = 100, ED = 0.15;
-    let TC = 25, geo = null;
+    const S = window.SimKit, rnd = S.rng(53), kB = EB.kB, T0 = 298.15, R0 = 100, ED = 0.15, MOL = "#ffd166";
+    let TC = 25, geo = null, cv = null, clock = 0, grab = false, hits = [], due = 0;
     const E = EB.range("ar-e", (v) => v.toFixed(2) + " eV", () => cv.redraw());
     const Dd = EB.range("ar-d", (v) => v.toFixed(0) + " µm", () => cv.redraw());
     const rr = (T) => R0 * Math.exp((-E() / kB) * (1 / T - 1 / T0));
     const rd = (T) => 1000 * (50 / Dd()) * Math.exp((-ED / kB) * (1 / T - 1 / T0));
     const rt = (T) => 1 / (1 / rr(T) + 1 / rd(T));
-    const cv = EB.canvas("#ar-cv", (ctx, w, h) => {
-      const P = EB.palette();
+    const M = Array.from({ length: 330 }, () => ({ x: rnd(), y: rnd(), u: rnd(), a: rnd() * 6.3, b: rnd() * 6.3, s: 0.6 + 0.8 * rnd() }));
+    // 직렬 저항에서 나오는 표면 농도: C표면/C본체 = R확산/(R반응 + R확산). 경계층 안에서는 직선이다.
+    const cs = () => { const T = TC + 273.15, a = rr(T), b = rd(T); return b / (a + b); };
+    function tank(ctx, x, y, w, h) {
+      const c0 = cs(), dpx = Dd() * 0.95, bot = y + h - 74, liq = y + 30, H = bot - liq, yb = bot - dpx, hot = EB.clamp((TC - 10) / 120, 0, 1), spd = 0.5 + 1.3 * hot;
+      ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip(); ctx.fillStyle = "#081a2b"; ctx.fillRect(x, y, w, h);
+      const conc = (yy) => (yy <= yb ? 1 : 1 - (1 - c0) * ((yy - yb) / Math.max(1, dpx)));
+      const g = ctx.createLinearGradient(0, liq, 0, bot), col = (c) => S.mix("#0b2238", "#2b7fa8", c), q = EB.clamp((yb - liq) / H, 0, 1); g.addColorStop(0, col(1)); g.addColorStop(q, col(1)); g.addColorStop(1, col(c0)); ctx.fillStyle = g; ctx.fillRect(x, liq, w, H);
+      ctx.strokeStyle = "rgba(200,235,255,.5)"; ctx.lineWidth = 1.3; ctx.beginPath(); for (let i = 0; i <= 30; i++) { const px = x + (w * i) / 30; ctx[i ? "lineTo" : "moveTo"](px, liq + 1.6 * Math.sin(i * 0.9 + clock * 2)); } ctx.stroke();
+      // 교반: 경계층이 얇을수록 흐름이 세다
+      const st = EB.clamp(Math.sqrt(50 / Dd()), 0.5, 3); ctx.save(); ctx.beginPath(); ctx.rect(x, liq + 6, w, Math.max(0, yb - liq - 8)); ctx.clip();
+      for (let k = 0; k < 3; k++) { const yy = liq + 30 + ((yb - liq - 30) * k) / 3; for (let i = -1; i < 4; i++) { const px = x + ((((i * 80 + k * 37 + clock * 26 * st) % 320) + 320) % 320) - 50; S.arrow(ctx, px, yy, px + 20 + 9 * st, yy, { color: "rgba(210,238,255,.38)", width: 1.3, head: 6 }); } } ctx.restore();
+      M.forEach((m) => {
+        const y0 = liq + 6 + m.y * (H - 9), c = conc(y0); if (m.u > c) return;
+        const bulk = y0 < yb, jx = bulk ? (m.x + clock * 0.03 * st * m.s) % 1 : m.x + 0.025 * Math.sin(m.a + clock * m.s * 2.4 * spd), jy = y0 + 4 * Math.sin(m.b + clock * m.s * 2.1 * spd);
+        S.ball(ctx, x + EB.clamp(jx, 0.01, 0.99) * w, Math.min(bot - 3, jy), 2.4, MOL);
+      });
+      hits.forEach((k) => S.glow(ctx, x + k.x * w, bot, 11, "#ff9d5c", k.t));
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = "#e9f6ff"; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(x, yb); ctx.lineTo(x + w, yb); ctx.stroke(); ctx.setLineDash([]);
+      // 농도 옆모습
+      const gx = x + w - 66, gw = 54; ctx.fillStyle = "rgba(6,18,32,.55)"; ctx.fillRect(gx - 2, liq + 8, gw + 4, H - 8);
+      ctx.beginPath(); ctx.moveTo(gx, liq + 10); ctx.lineTo(gx + gw, liq + 10); ctx.lineTo(gx + gw, Math.max(liq + 10, yb)); ctx.lineTo(gx + gw * c0, bot); ctx.lineTo(gx, bot); ctx.closePath(); ctx.fillStyle = "rgba(255,209,102,.24)"; ctx.fill();
+      ctx.strokeStyle = MOL; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(gx + gw, liq + 10); ctx.lineTo(gx + gw, Math.max(liq + 10, yb)); ctx.lineTo(gx + gw * c0, bot); ctx.stroke(); S.ball(ctx, gx + gw * c0, bot - 1, 3.8, "#ff9d5c");
+      S.text(ctx, "농도", gx + gw / 2, liq + 22, { size: 11, weight: 650, color: "#ffe7ad", align: "center", baseline: "middle" });
+      S.block(ctx, x - 2, bot, w + 4, 20, "oxide", { edge: false }); S.block(ctx, x - 2, bot + 20, w + 4, 26, "si", { edge: false });
+      const hc = S.mix("#2f7dfa", "#ff5a36", hot); ctx.fillStyle = hc; ctx.fillRect(x, bot + 46, w, 30); for (let i = 0; i < 9; i++) S.glow(ctx, x + ((i + 0.5) * w) / 9, bot + 46, 18, hc, 0.35 * hot + 0.05);
+      S.text(ctx, "액 온도 " + TC.toFixed(0) + " °C", x + w / 2, bot + 61, { size: 12.5, weight: 700, color: "#fff", align: "center", baseline: "middle" });
+      S.text(ctx, "산화막", x + 10, bot + 10.5, { size: 11, weight: 650, color: S.isDark() ? "#eaf1fc" : "#1a2233", align: "left", baseline: "middle" });
+      S.text(ctx, "표면 농도 " + (c0 * 100).toFixed(c0 < 0.1 ? 1 : 0) + " %", x + w - 10, bot + 10.5, { size: 11.5, weight: 700, color: S.isDark() ? "#ffd166" : "#7a3b00", align: "right", baseline: "middle" });
+      S.text(ctx, "식각액 단면", x + 11, y + 16, { size: 11.5, weight: 700, color: "#dbe4f7", align: "left", baseline: "middle" });
+      const ly = dpx > 34 ? yb + 13 : yb - 11; S.text(ctx, "경계층 δ " + Dd().toFixed(0) + " µm", x + 10, ly, { size: 11.5, weight: 700, color: "#ffffff", align: "left", baseline: "middle", halo: "#0b2238" });
+      ctx.restore();
+    }
+    // 직렬로 이은 두 저항: 긴 쪽이 속도를 잡는다
+    function bottleneck(ctx, x, y, w, P) {
+      const T = TC + 273.15, a = 1 / rr(T), b = 1 / rd(T), f = a / (a + b);
+      S.text(ctx, "속도를 막는 쪽 (저항 1/R의 몫)", x, y, { size: 11.5, weight: 650, color: P.dim, align: "left", baseline: "middle" });
+      S.rrect(ctx, x, y + 13, w, 22, 6); ctx.save(); ctx.clip(); ctx.fillStyle = P.accent2; ctx.fillRect(x, y + 13, w * f, 22); ctx.fillStyle = P.warn; ctx.fillRect(x + w * f, y + 13, w, 22); ctx.fillStyle = P.bg; ctx.fillRect(x + w * f - 1, y + 13, 2, 22); ctx.restore();
+      S.text(ctx, "반응 " + (f * 100).toFixed(0) + " %", x, y + 49, { size: 11.5, weight: 700, color: P.accent2, align: "left", baseline: "middle" });
+      S.text(ctx, "확산 " + ((1 - f) * 100).toFixed(0) + " %", x + w, y + 49, { size: 11.5, weight: 700, color: P.warn, align: "right", baseline: "middle" });
+    }
+    function step(dt) {
+      clock += dt; due += dt * EB.clamp(4 * (Math.log10(rt(TC + 273.15)) - 0.8), 0.8, 14);
+      while (due > 1) { due--; hits.push({ x: 0.03 + 0.94 * rnd(), t: 0.9 }); }
+      hits.forEach((k) => (k.t -= dt * 1.6)); hits = hits.filter((k) => k.t > 0);
+    }
+    cv = EB.canvas("#ar-cv", (ctx, w, h) => {
+      const P = EB.palette(), nar = w < 460, tw = nar ? w - 16 : 246, th = nar ? 296 : h - 16;
+      tank(ctx, 8, 8, tw, th);
       const a = [], b = [], c = [];
       for (let ic = 0; ic <= 120; ic++) { const tc = 10 + ic; const T = tc + 273.15, x = 1000 / T; a.push([x, rr(T)]); b.push([x, rd(T)]); c.push([x, rt(T)]); }
-      const T = TC + 273.15;
-      const ch = EB.chart(ctx, { x: 76, y: 16, w: w - 76 - 18, h: h - 16 - 50 }, {
-        x: [1000 / 403.15, 1000 / 283.15], y: [3, 30000], logY: true,
-        xLabel: "1000 / T (1/K)   ← 뜨겁다 · 차갑다 →", yLabel: "식각 속도 (nm/분)",
-        xFmt: (v) => v.toFixed(2), yFmt: (v) => EB.fmt(v, 1),
-        series: [{ data: a, color: P.accent2, width: 1.4, dash: [5, 4] }, { data: b, color: P.warn, width: 1.4, dash: [5, 4] }, { data: c, color: P.accent, width: 2.6 }],
-        vlines: [{ x: 1000 / T, color: P.faint, label: TC.toFixed(0) + " °C" }],
+      const T = TC + 273.15, cx = nar ? 56 : tw + 66, cw = w - cx - 16, cy = nar ? th + 106 : 30;
+      bottleneck(ctx, nar ? 12 : tw + 26, nar ? th + 24 : h - 100, nar ? w - 24 : w - tw - 42, P);
+      geo = EB.chart(ctx, { x: cx, y: cy, w: cw, h: nar ? h - cy - 76 : h - cy - 172 }, {
+        x: [1000 / 403.15, 1000 / 283.15], y: [3, 30000], logY: true, xTicks: [2.6, 2.8, 3, 3.2, 3.4], legend: { pos: "above" },
+        xLabel: "← 뜨겁다   1000 / T (1/K)", yLabel: "식각 속도 (nm/분)",
+        xFmt: (v) => v.toFixed(1),
+        series: [{ data: c, color: P.accent, width: 2.8, label: "실제" }, { data: a, color: P.accent2, width: 1.5, dash: [5, 4], label: "반응" }, { data: b, color: P.warn, width: 1.5, dash: [5, 4], label: "확산" }],
+        vlines: [{ x: 1000 / T, color: P.text, dash: [], label: TC.toFixed(0) + " °C" }],
         points: [{ x: 1000 / T, y: rt(T), color: P.accent, r: 6 }],
       });
-      geo = ch;
-      ctx.font = EB.font(11); ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-      ctx.fillStyle = P.accent2; ctx.textAlign = "right"; ctx.fillText("반응 (기울기 −Eₐ/k_B)", ch.X(1000 / 318) - 6, Math.max(ch.box.y + 14, ch.Y(rr(318)) - 2)); ctx.textAlign = "left";
-      ctx.fillStyle = P.warn; ctx.fillText("확산", ch.X(1000 / 395) + 4, ch.Y(rd(395)) - 4);
       const r1 = rt(T + 1), r = rt(T), half = 1 / (1 / rr(T) + 1 / (rd(T) * 2));
       const ratio = rr(T) / rd(T);
       EB.stat("ar-o-t", TC.toFixed(0) + "<small>°C</small>");
@@ -507,8 +553,13 @@
       EB.stat("ar-o-s", "+" + ((r1 / r - 1) * 100).toFixed(1) + "<small>%</small>");
       EB.stat("ar-o-g", "+" + ((half / r - 1) * 100).toFixed(0) + "<small>%</small>");
       EB.stat("ar-o-st", ratio < 0.3 ? sp("반응 제한", "ok-t") : ratio > 3 ? sp("확산 제한", "warn-t") : "전환 구간");
-    }, { aspect: 0.6, minHeight: 280, maxHeight: 400 });
-    EB.drag(cv.canvas, { move(x) { if (!geo) return; const inv = 1000 / 403.15 + ((x - geo.box.x) / geo.box.w) * (1000 / 283.15 - 1000 / 403.15); TC = Math.round(EB.clamp(1000 / inv - 273.15, 10, 130)); cv.redraw(); } });
+    }, { height: (w) => (w < 460 ? 690 : 480) });
+    EB.drag(cv.canvas, {
+      start(x, y) { const b = geo.box; grab = x > b.x - 24 && y > b.y - 14 && y < b.y + b.h + 44; },
+      move(x) { if (!grab) return; const inv = 1000 / 403.15 + ((x - geo.box.x) / geo.box.w) * (1000 / 283.15 - 1000 / 403.15); TC = Math.round(EB.clamp(1000 / inv - 273.15, 10, 130)); cv.redraw(); },
+    });
+    for (let i = 0; i < 40; i++) step(0.03);
+    cv.redraw(); S.animate(cv, step);
   })();
 
   /* ---------------------------------------------------------- 4. 선택비와 과식각 */

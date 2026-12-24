@@ -10,7 +10,9 @@
 <meta name="description" content="펄스 주기·듀티와 평균 전력, 잔광에서 전자 온도의 µs 급랭과 밀도의 양극성 감쇠를 시간 의존 전역 모델로 풀고, Tₑ 오버슈트, 전기 음성 잔광의 음이온 추출과 대전 완화, 소스·바이어스 동기 펄스, HiPIMS, 펄스 DC·톱니파 맞춤 바이어스로 좁힌 IEDF, 펄스 시 정합과 주파수 튜닝을 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <style>
   svg .lbl { fill: var(--text); font-family: var(--font); font-size: 14px; }
   svg .lbl-b { fill: var(--text); font-family: var(--font); font-size: 14px; font-weight: 700; }
@@ -400,7 +402,7 @@
         <div class="sim-controls">
           <label class="ctrl"><span>평균 전력 <output id="hp-p-out"></output></span><input type="range" id="hp-p" min="2" max="20" step="0.5" value="10"></label>
           <label class="ctrl"><span>펄스 주파수 <output id="hp-f-out"></output></span><input type="range" id="hp-f" min="1.7" max="3" step="0.01" value="2"></label>
-          <label class="ctrl"><span>펄스 폭 t_p <output id="hp-tp-out"></output></span><input type="range" id="hp-tp" min="10" max="500" step="5" value="100"></label>
+          <label class="ctrl"><span><span>펄스 폭 t<sub>p</sub></span> <output id="hp-tp-out"></output></span><input type="range" id="hp-tp" min="10" max="500" step="5" value="100"></label>
           <label class="ctrl"><span>귀환 확률 β <output id="hp-b-out"></output></span><input type="range" id="hp-b" min="0.3" max="0.95" step="0.01" value="0.8"></label>
         </div>
       </div>
@@ -412,7 +414,7 @@
         <div class="stat"><span class="k">기판 금속 이온 비율 φ</span><span class="v" id="hp-phi">—</span></div>
         <div class="stat"><span class="k">증착 속도 / DC</span><span class="v" id="hp-r">—</span></div>
       </div>
-      <div class="sim-note">타깃 면적 0.15 m²(지름 약 44 cm) 가정. 이온화 영역 밀도 근사 \(n_e \approx 10^{11}\,(p_d/10\ \text{W/cm}^2)^{0.8}\) cm⁻³(상한 3×10¹³), 방전 전압 \(V \approx 450\,(p_d/13)^{0.12}\) V(상한 1100 V), \(\beta\)는 DC와 HiPIMS에 같게 적용. 곡선: α(이온화 확률), φ(기판 도달 이온 비율), 증착 속도 비(DC 대비, 같은 평균 전력). 점: 왼쪽 DC, 오른쪽 현재 HiPIMS 조건. 해볼 것: 펄스 폭을 줄여 피크를 올리면 φ는 포화하는데 증착 속도는 계속 떨어진다—HiPIMS의 근본적 교환 관계다.</div>
+      <div class="sim-note">위 장면은 평균 전력이 같은 DC와 HiPIMS다. 타깃에서 튀어나온 금속 원자(흰색)는 확률 α로 이온(주황)이 되고, 이온은 확률 β로 타깃에 끌려 되돌아간다. 막의 두께가 증착 속도, 막 속 흰 점이 이온으로 온 몫이다. 펄스는 눈에 보이게 늘렸고, 실제 듀티는 아래 전력 파형에 그렸다. 타깃 면적 0.15 m²(지름 약 44 cm) 가정. 이온화 영역 밀도 근사 \(n_e \approx 10^{11}\,(p_d/10\ \text{W/cm}^2)^{0.8}\) cm⁻³(상한 3×10¹³), 방전 전압 \(V \approx 450\,(p_d/13)^{0.12}\) V(상한 1100 V), \(\beta\)는 DC와 HiPIMS에 같게 적용. 곡선은 α(이온화 확률), φ(기판 도달 이온 비율), 증착 속도 비(DC 대비, 같은 평균 전력)이고 점은 왼쪽 DC, 오른쪽 현재 HiPIMS 조건이다. 해볼 것: ① 펄스 폭을 100 → 50 µs로 줄이면 피크가 두 배가 되어 φ가 35 → 63 %로 오르지만 증착 속도는 DC의 33 → 21 %로 떨어진다. ② 20 µs까지 줄이면 φ는 96 %로 포화하는데 증착 속도는 15 %까지 더 떨어진다—HiPIMS의 근본적 교환 관계다.</div>
     </div>
   </section>
 
@@ -971,26 +973,74 @@
     const gF = PB.range("hp-f", (v) => fmtF(Math.pow(10, v)), redraw);
     const gT = PB.range("hp-tp", (v) => v + " µs", redraw);
     const gB = PB.range("hp-b", (v) => v.toFixed(2), redraw);
-    const cv = PB.canvas($("hp-cv"), (ctx, w, h) => {
-      const P = PB.palette(), Pav = gP() * 1e3, f = Math.pow(10, gF()), tp = gT() * 1e-6, b = gB();
+    // 장면: 평균 전력이 같은 DC와 HiPIMS. 튀어나온 금속은 확률 α로 이온화되고, 이온은 확률 β로 타깃에 되돌아간다(몬테카를로, 모델과 같은 확률).
+    const S = window.SimKit, rnd = S.rng(17), LT = "#c5d1ea", ION = "#ffa24d", NEU = "#dfe6f2"; let M = null, ats = [[], []], due = [0, 0], tm = 0.1;
+    const PER = 2.2, ON = 0.55;   // 화면 속 펄스 주기와 켜짐 시간(실제 듀티는 아래 파형)
+    function solve() {
+      const Pav = gP() * 1e3, f = Math.pow(10, gF()), tp = gT() * 1e-6, b = gB(), key = [Pav, f, tp, b].join();
+      if (M && M.key === key) return M;
       const duty = Math.min(1, f * tp), Ppk = Pav / duty, pd = Ppk / AT, pdc = Pav / AT;
       const phi = (a) => a * (1 - b) / (1 - a * b);
       const aDC = alpha(pdc), rateRel = (p) => (1 - alpha(p) * b) / (1 - aDC * b) * Math.pow(Vof(p) / Vof(pdc), -0.5);
       const sa = [], sp = [], sr = [];
       for (let k = 0; k <= 120; k++) { const p = Math.pow(10, 5 * k / 120); sa.push([p, alpha(p)]); sp.push([p, phi(alpha(p))]); sr.push([p, rateRel(p)]); }
-      const a = alpha(pd), ph = phi(a), rr = rateRel(pd);
-      const ch = PB.chart(ctx, null, { x: [1, 1e5], y: [0, 1.25], logX: true, xLabel: "순간 전력 밀도 (W/cm²)", yLabel: "비율", series: [{ data: sa, color: P.ion, width: 2.4 }, { data: sp, color: P.accent2, width: 2.4 }, { data: sr, color: P.metal, width: 2.2, dash: [6, 4] }], bands: [{ x0: 500, x1: 3000, color: "color-mix(in srgb, " + P.ok + " 12%, transparent)" }], vlines: [{ x: pdc, color: P.dim, label: "DC" }], points: [{ x: pdc, y: aDC, color: P.ion, r: 5 }, { x: pd, y: a, color: P.ion, r: 6 }, { x: pd, y: ph, color: P.accent2, r: 6 }, { x: pd, y: rr, color: P.metal, r: 6 }], xFmt: (v) => v >= 1000 ? v / 1000 + "k" : String(v) });
-      label(ctx, "α 이온화 확률", ch.box.x + 8, ch.box.y + 12, P.ion);
-      label(ctx, "φ 기판 금속 이온 비율", ch.box.x + 8, ch.box.y + 28, P.accent2);
-      label(ctx, "증착 속도 / DC", ch.box.x + 8, ch.box.y + 44, P.metal);
-      label(ctx, "전형적 HiPIMS", ch.X(1200), ch.box.y + ch.box.h - 10, P.ok, "center");
+      const a = alpha(pd);
+      return (M = { key, Pav, f, b, duty, Ppk, pd, pdc, aDC, a, ph: phi(a), phDC: phi(aDC), rr: rateRel(pd), sa, sp, sr, emit: Math.pow(Vof(pd) / Vof(pdc), -0.5) });
+    }
+    const isOn = () => tm % PER < ON;
+    function step(dt) {
+      const m = solve(); tm += dt;
+      [0, 1].forEach((s) => {
+        due[s] += dt * 30 * (s ? (isOn() ? m.emit * PER / ON : 0) : 1);
+        while (due[s] > 1) { due[s] -= 1; const sd = rnd() < 0.5 ? -1 : 1; ats[s].push({ x: 0.5 + sd * (0.21 + 0.09 * (rnd() - 0.5)), y: 0, a: Math.asin(1.7 * rnd() - 0.85), ion: rnd() < (s ? m.a : m.aDC), back: rnd() < m.b, z: 0.06 + 0.16 * rnd(), st: 0, v: 0.42 + 0.12 * rnd() }); }
+        ats[s].forEach((q) => {
+          if (q.st === 0) { q.x += q.v * Math.sin(q.a) * dt * 0.7; q.y += q.v * Math.cos(q.a) * dt; if (q.ion && q.y > q.z) { q.st = q.back ? 2 : 1; q.x0 = q.x; } }
+          else if (q.st === 1) { q.y += 0.6 * dt; q.x += (q.x - 0.5) * 0.12 * dt; }
+          else { q.v = Math.max(-0.9, q.v - 1.5 * dt); q.y += q.v * dt; }
+        });
+        ats[s] = ats[s].filter((q) => q.y < 1 && q.y > -0.01 && q.x > 0 && q.x < 1);
+      });
+    }
+    function cell(ctx, x, y, w, h, s, m, nar) {
+      const on = !s || isOn(), a = s ? m.a : m.aDC, rr = s ? m.rr : 1, phi = s ? m.ph : m.phDC, ty = y + 41, by = y + h - 20, fh = 24 * Math.min(1.2, rr), top = ty + 13, H = by - top, X = (u) => x + 8 + u * (w - 16), Y = (v) => top + v * (H - fh);
+      const t = (z, px, py, o) => S.text(ctx, z, px, py, Object.assign({ size: 11, weight: 600, color: LT, align: "center", baseline: "middle" }, o));
+      t(s ? "HiPIMS" : "DC", x + 6, y + 9, { align: "left", size: 12.5, weight: 700, color: "#fff" }); t((s ? "피크 " : "") + PB.fmt(s ? m.pd : m.pdc, 3) + " W/cm²", x + w - 6, y + 9, { align: "right", color: s ? ION : LT });
+      // 자석과 타깃
+      [[0.1, "N"], [0.5, "S"], [0.9, "N"]].forEach(([u, n]) => { S.rrect(ctx, X(u) - 12, y + 21, 24, 16, 3); ctx.fillStyle = n === "N" ? "#b4524a" : "#4a6fb4"; ctx.fill(); t(n, X(u), y + 29.5, { color: "#fff", weight: 700 }); });
+      S.block(ctx, x + 6, ty, w - 12, 12, "cu", { r: 2 });
+      // 이온화 영역: 밝기 = log(n_e)
+      const lv = on ? S.clamp((Math.log10(neOf(s ? m.pd : m.pdc)) - 15.8) / 3.6, 0.12, 1) : 0.05;
+      [0.29, 0.71].forEach((u) => { ctx.save(); ctx.translate(X(u), top + 12); ctx.scale(1, 0.55); S.glow(ctx, 0, 0, w * 0.25, s ? "#c59bff" : "#8f8bff", 0.25 + 0.75 * lv); ctx.restore(); ctx.strokeStyle = "rgba(180,200,235,.3)"; ctx.lineWidth = 1; [0.09, 0.14].forEach((r) => { ctx.beginPath(); ctx.ellipse(X(u), top - 2, r * w, r * w * 0.8, 0, 0, Math.PI); ctx.stroke(); }); });
+      ats[s].forEach((q) => { const px = X(q.x), py = Y(q.y); if (q.st) { const u = q.st === 2 && q.v < 0 ? -1 : 1; ctx.strokeStyle = S.alpha(ION, 0.5); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px, py - 9 * u); ctx.lineTo(px, py); ctx.stroke(); S.ball(ctx, px, py, 2.7, ION, { glow: 0.3 }); } else S.ball(ctx, px, py, 2.3, NEU); });
+      // 막: 두께 = 증착 속도(DC = 1), 주황 = 이온으로 온 몫
+      S.block(ctx, x + 14, by, w - 28, 7, "si"); const fw = w - 40; S.block(ctx, x + 20, by - fh, fw, fh, "cu", { edge: false }); const dn = nar ? 15 : 26, r2 = S.rng(3); ctx.fillStyle = "#fff2dc";
+      const nr = Math.max(1, Math.floor(fh / 6)); for (let j = 0; j < nr; j++) for (let i = 0; i < dn; i++) if (r2() < phi) { ctx.beginPath(); ctx.arc(x + 20 + (i + 0.5) * fw / dn, by - fh + (j + 0.5) * fh / nr, 1.5, 0, 7); ctx.fill(); }
+      t(`막 ${(100 * rr).toFixed(0)} % · 이온 ${(100 * phi).toFixed(phi < 0.095 ? 1 : 0)} %`, x + w / 2, by + 14, { color: "#fff" });
+      if (!nar || s) t(`이온화 α ${(100 * a).toFixed(a < 0.095 ? 1 : 0)} %`, x + w / 2, top + 6 + H * 0.02, { color: "#fff", halo: "rgba(20,16,44,.55)" });
+    }
+    const cv = PB.canvas($("hp-cv"), (ctx, w, h) => {
+      const P = PB.palette(), m = solve(), { pd, pdc, a, aDC, ph, rr, duty, Ppk } = m, nar = w < 460, sh = nar ? 318 : 322, cw = (w - 16 - 24) / 2, chh = sh - 78;
+      S.stage(ctx, 8, 8, w - 16, sh, "vacuum");
+      cell(ctx, 14, 14, cw, chh, 0, m, nar); cell(ctx, w - 14 - cw, 14, cw, chh, 1, m, nar);
+      ctx.strokeStyle = "rgba(255,255,255,.12)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(w / 2, 20); ctx.lineTo(w / 2, chh + 8); ctx.moveTo(18, chh + 18); ctx.lineTo(w - 18, chh + 18); ctx.stroke();
+      // 실제 듀티의 전력 파형(세로도 비례): 넓이는 DC와 같다
+      const wx = 22, ww = w - 44, wy = 8 + sh - 11, wh = 36, per = ww / 2, tt = (z, px, py, c, al) => S.text(ctx, z, px, py, { size: 11, weight: 600, color: c, align: al, baseline: "middle" });
+      ctx.strokeStyle = "rgba(200,214,240,.5)"; ctx.beginPath(); ctx.moveTo(wx, wy); ctx.lineTo(wx + ww, wy); ctx.stroke();
+      ctx.fillStyle = ION; [0, 1].forEach((i) => ctx.fillRect(wx + i * per + 4, wy - wh, Math.max(1.2, duty * per), wh));
+      const dcH = Math.max(1, wh * duty); ctx.fillStyle = S.alpha("#8fb0ff", 0.85); ctx.fillRect(wx, wy - dcH, ww, dcH);
+      const lx = wx + 4 + duty * per + 8; if (duty < 0.45) { tt("전력 P(t): 피크 " + fmtW(Ppk), lx, wy - wh + 5, ION, "left"); tt("DC " + fmtW(m.Pav) + (nar ? "" : " (파랑, 넓이 같음)"), lx, wy - wh + 20, "#a9c0ff", "left"); if (!nar) tt("주기 " + (1000 / m.f).toPrecision(3) + " ms · 듀티 " + pct(duty, 2), wx + per + duty * per + 12, wy - wh + 5, LT, "left"); }
+      else tt("주황 HiPIMS " + fmtW(Ppk) + " · 파랑 DC " + fmtW(m.Pav), wx + 4, wy - wh - 9, LT, "left");
+      const by = sh + (nar ? 50 : 32);
+      PB.chart(ctx, { x: 46, y: by, w: w - 66, h: h - by - 44 }, { x: [1, 1e5], y: [0, 1.1], logX: true, xLabel: "순간 전력 밀도 (W/cm²)", yLabel: "비율", yTicks: [0, 0.5, 1], legend: "above", series: [{ data: m.sa, color: P.ion, width: 2.4, label: "이온화 α" }, { data: m.sp, color: P.accent2, width: 2.4, label: "기판 이온 비율 φ" }, { data: m.sr, color: P.metal, width: 2.2, dash: [6, 4], label: "증착 속도/DC" }], bands: [{ x0: 500, x1: 3000, color: "color-mix(in srgb, " + P.ok + " 12%, transparent)", label: nar ? "" : "전형적 HiPIMS", labelPos: "bottom", labelColor: P.ok }], vlines: [{ x: pdc, color: P.dim, label: "DC" }], points: [{ x: pdc, y: aDC, color: P.ion, r: 5 }, { x: pd, y: a, color: P.ion, r: 6 }, { x: pd, y: ph, color: P.accent2, r: 6 }, { x: pd, y: rr, color: P.metal, r: 6 }], xFmt: (v) => v >= 1000 ? v / 1000 + "k" : String(v) });
       PB.stat("hp-d", pct(duty, 2));
       PB.stat("hp-pk", fmtW(Ppk) + " / " + (pd >= 1000 ? (pd / 1000).toPrecision(3) + " kW/cm²" : pd.toPrecision(3) + " W/cm²"));
       PB.stat("hp-ne", sci(neOf(pd) * 1e-6, 1) + " cm⁻³");
       PB.stat("hp-a", pct(a, 0) + " (DC " + pct(aDC, 1) + ")");
-      PB.stat("hp-phi", pct(ph, 0) + " (DC " + pct(phi(aDC), 1) + ")");
+      PB.stat("hp-phi", pct(ph, 0) + " (DC " + pct(m.phDC, 1) + ")");
       PB.stat("hp-r", pct(rr, 0)); setCls("hp-r", rr < 0.4 ? "bad" : rr < 0.7 ? "warn" : "ok");
-    }, { aspect: 0.6, minHeight: 300, maxHeight: 420 });
+    }, { height: (w) => (w < 460 ? 560 : 530) });
+    tm = -2.2 * PER + 0.4; for (let i = 0; i < 260 && tm < 0.36; i++) { tm = tm < 0 && tm + 0.02 >= 0 ? 0 : tm; step(0.02); }
+    cv.redraw(); S.animate(cv, step);
   })();
 
   /* =============================================================

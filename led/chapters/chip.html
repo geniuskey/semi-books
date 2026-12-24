@@ -10,7 +10,9 @@
 <meta name="description" content="수평형·플립칩·수직형 LED 칩 구조를 비교하고, n-GaN·p-GaN 비저항에서 전류 퍼짐 길이를 계산한다. 1차원 전송선 전류 밀집, 2차원 저항 격자로 푸는 전극·비아 배치, 직렬 저항 0.5 Ω의 분해, 메사 식각에서 레이저 스크라이브까지의 칩 공정, 100 mm 웨이퍼당 칩 수와 원가, LX-1 플립칩 3D 분해 모델.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="LD"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -251,7 +253,7 @@
         <div class="stat"><span class="k">L<sub>s</sub> (접합 제외)</span><span class="v" id="ls-o-l0">—</span></div>
         <div class="stat"><span class="k">L<sub>s</sub> (접합 포함)</span><span class="v" id="ls-o-l1">—</span></div>
       </div>
-      <div class="sim-note">곡선: ρ<sub>c</sub>에 따른 L<sub>s</sub>. 실선은 접합 항 포함(지금 J), 점선은 접촉과 p-GaN만. 해볼 것: ① 기본값: ρ<sub>n</sub> 0.0050 Ω·cm, 12.5 Ω/□, L<sub>s</sub> 91 µm → 접합 포함 133 µm. ② ρ<sub>c</sub>를 10⁻⁴로 낮추면 접합을 뺀 L<sub>s</sub>는 약 1/3(91 → 32 µm)로 짧아지고(√ 관계), 접합 포함 값은 133 → 103 µm로 준다. 좋은 접촉이 밀집을 키우는 역설. ③ n-GaN을 8 µm로 두껍게 하면 L<sub>s</sub>가 √2배. 에피 성장 시간과 웨이퍼 휨이 대가다. ④ J를 1 A/cm²로 내리면 접합 항이 지배해 L<sub>s</sub>가 650 µm에 이른다.</div>
+      <div class="sim-note">위 장면은 왼쪽 n 접촉에서 칩 반 폭 500 µm까지의 단면이다(뒤집은 칩, 세로는 크게 늘림). 전자가 n-GaN을 옆으로 달리다 우물로 내려오는 자리의 분포가 J(x)이고, 이 L<sub>s</sub>로 계산한 cosh 분포(다음 시뮬레이터와 같은 식)다. 맨 위 띠는 그 전류가 내는 빛(J × IQE)을 위에서 본 것이다. 아래 곡선은 ρ<sub>c</sub>에 따른 L<sub>s</sub>. 실선은 접합 항 포함(지금 J), 점선은 접촉과 p-GaN만. 해볼 것: ① 기본값: ρ<sub>n</sub> 0.0050 Ω·cm, 12.5 Ω/□, L<sub>s</sub> 91 µm → 접합 포함 133 µm. 접촉에서 먼 쪽이 어둡다. ② ρ<sub>c</sub>를 10⁻⁴로 낮추면 접합을 뺀 L<sub>s</sub>는 약 1/3(91 → 32 µm)로 짧아지고(√ 관계), 접합 포함 값은 133 → 103 µm로 준다. 좋은 접촉이 밀집을 키우는 역설. ③ n-GaN을 8 µm로 두껍게 하면 L<sub>s</sub>가 √2배. 에피 성장 시간과 웨이퍼 휨이 대가다. ④ J를 1 A/cm²로 내리면 접합 항이 지배해 L<sub>s</sub>가 650 µm에 이르고 발광면이 고르게 밝아진다.</div>
     </div>
   </section>
 
@@ -894,28 +896,66 @@ const um = (cm) => (Number.isFinite(cm) ? (cm * 1e4 < 1e4 ? fx(cm * 1e4, 0) + " 
 
 /* 3) 퍼짐 길이 계산기 */
 (function () {
-  const gN = LD.range("ls-n", (v) => sci(Math.pow(10, v), 1) + " cm⁻³", () => cv.redraw());
-  const gM = LD.range("ls-mu", (v) => v + " cm²/V·s", () => cv.redraw());
-  const gT = LD.range("ls-t", (v) => fx(v, 1) + " µm", () => cv.redraw());
-  const gR = LD.range("ls-rc", (v) => sci(Math.pow(10, v), 1) + " Ω·cm²", () => cv.redraw());
-  const gJ = LD.range("ls-j", (v) => { const J = Math.pow(10, v); return (J < 10 ? fx(J, 2) : fx(J, 1)) + " A/cm²"; }, () => cv.redraw());
-  const cv = LD.canvas(document.getElementById("ls-cv"), (ctx, w, h) => {
-    const P = LD.palette(), rhoN = rhoOf(Math.pow(10, gN()), gM()), tN = gT() * 1e-4, J = Math.pow(10, gJ());
-    const at = (rc, jj) => spreadLen({ rc, rhoN, tN, J: jj }).Ls * 1e4;
-    const s0 = [], s1 = [];
+  const S = window.SimKit, re = () => { sol = null; if (cv) cv.redraw(); };
+  let cv = null, sol = null, t = 0;
+  const gN = LD.range("ls-n", (v) => sci(Math.pow(10, v), 1) + " cm⁻³", re);
+  const gM = LD.range("ls-mu", (v) => v + " cm²/V·s", re);
+  const gT = LD.range("ls-t", (v) => fx(v, 1) + " µm", re);
+  const gR = LD.range("ls-rc", (v) => sci(Math.pow(10, v), 1) + " Ω·cm²", re);
+  const gJ = LD.range("ls-j", (v) => { const J = Math.pow(10, v); return (J < 10 ? fx(J, 2) : fx(J, 1)) + " A/cm²"; }, re);
+  const tx = (ctx, s, x, y, o) => LD.text(ctx, s, x, y, Object.assign({ size: 11, baseline: "middle", color: "#dfe7f7" }, o || {}));
+  const W = 0.05, rnd = S.rng(13), CAR = [];   // 접촉에서 칩 반 폭 500 µm까지
+  for (let i = 0; i < 64; i++) CAR.push([(i * 0.618034 + 0.05) % 1, rnd(), rnd()]);
+  function solve() {
+    const rhoN = rhoOf(Math.pow(10, gN()), gM()), tN = gT() * 1e-4, J = Math.pow(10, gJ()), at = (rc, jj) => spreadLen({ rc, rhoN, tN, J: jj }).Ls * 1e4, s0 = [], s1 = [];
     for (let e = -5; e <= -2.0001; e += 0.05) { const rc = Math.pow(10, e); s0.push([rc, at(rc, 0)]); s1.push([rc, at(rc, J)]); }
-    const rc = Math.pow(10, gR()), L0 = at(rc, 0), L1 = at(rc, J);
-    LD.chart(ctx, { x: 58, y: 34, w: w - 76, h: h - 80 }, {
-      x: [1e-5, 1e-2], y: [5, 5000], logX: true, logY: true, xLabel: "p 접촉 비저항 ρ_c (Ω·cm²)", yLabel: "L_s (µm)",
-      series: [{ data: s1, color: P.elec, width: 2.4, label: "접합 포함 (J " + fx(J, J < 10 ? 2 : 1) + " A/cm²)" }, { data: s0, color: P.dim, width: 1.6, dash: [5, 4], label: "접촉 + p-GaN만" }],
-      points: [{ x: rc, y: L1, color: P.elec, r: 5 }, { x: rc, y: L0, color: P.dim, r: 4 }],
+    const rc = Math.pow(10, gR()), L0 = at(rc, 0), L1 = at(rc, J), prof = tlmProfile(W, L1 * 1e-4, J, 161, false);   // 다음 시뮬레이터와 같은 cosh 분포(평균 J 보존)
+    const em = prof.map(([, j]) => j * LD.led.abc(j, LD.led.LX.abc).iqe), cdf = []; let a = 0; prof.forEach(([, j]) => { a += j; cdf.push(a); });
+    return { rhoN, tN, J, s0, s1, rc, L0, L1, prof, em, emx: Math.max(...em), jmx: Math.max(...prof.map((q) => q[1])), jmn: Math.min(...prof.map((q) => q[1])), x: CAR.map((c) => { const u = c[0] * a, k = cdf.findIndex((v) => v >= u); return k / 160; }) };
+  }
+  function scene(ctx, x0, y0, w, h, q, nar) {
+    S.stage(ctx, x0, y0, w, h, "vacuum");
+    const cl = x0 + 12, cw = w - 24, via = 40, xs = cl + via, sw = cw - via, X = (u) => xs + u * sw, at = (u) => q.em[Math.round(LD.clamp(u, 0, 1) * 160)] / q.emx;
+    const tn = 7 * gT(), yq = y0 + h - 78, yn = yq - tn, yt = y0 + 72, i0 = 100;
+    // 위: 카메라로 본 발광면
+    tx(ctx, nar ? "발광면을 본 모습" : "위에서 본 발광면 (밝기 ∝ J × IQE)", cl, y0 + 14, { weight: 650 }); tx(ctx, "가장 어두운 곳 " + fx(Math.min(...q.em) / q.emx * 100, 0) + " %", cl + cw, y0 + 14, { align: "right", weight: 700 });
+    const gg = ctx.createLinearGradient(xs, 0, xs + sw, 0); for (let i = 0; i <= 40; i++) { const v = at(i / 40), c = S.mix("#0a1a4a", "#a9d4ff", Math.pow(v, 0.8)); gg.addColorStop(i / 40, c); }
+    ctx.fillStyle = gg; ctx.fillRect(xs, y0 + 26, sw, 30); S.block(ctx, cl, y0 + 26, via - 4, 30, "metal"); tx(ctx, "n", cl + via / 2 - 2, y0 + 41, { align: "center", weight: 800, color: LD.isDark() ? "#fff" : "#1a2233" });
+    // 단면: 사파이어 → n-GaN → 우물 → p-GaN → Ag (뒤집은 칩, 빛은 위로)
+    S.block(ctx, cl, yt, cw, yn - yt, "glass", { alpha: 0.4 }); S.block(ctx, cl, yn, cw, tn, "n", { alpha: 0.9 });
+    for (let i = 0; i <= 26; i++) { const u = (i + 0.5) / 27, v = at(u); S.beam(ctx, X(u), yq - 1, X(u), yt - 8, "#5a9bff", { width: 1.8, alpha: 0.55 * v }); }
+    S.block(ctx, xs, yq, sw, 5, "gan", { edge: false }); ctx.fillStyle = gg; ctx.fillRect(xs, yq, sw, 5); S.block(ctx, xs, yq + 5, sw, 8, "p"); S.block(ctx, xs, yq + 13, sw, 12, "al");
+    S.block(ctx, cl + 4, yq - Math.min(3, tn * 0.4), 26, 28 + Math.min(3, tn * 0.4), "metal");
+    const lab = { halo: "rgba(8,13,26,.8)", weight: 600 };
+    tx(ctx, "사파이어", xs + 8, yn - 12, lab); tx(ctx, "n-GaN " + fx(gT(), 1) + " µm · " + fx(q.rhoN / q.tN, 1) + " Ω/□", X(1) - 6, yn - 10, Object.assign({ align: "right" }, lab));
+    // 전자: n 접촉에서 나와 n-GaN을 옆으로 달리다 J(x)에 비례하는 확률로 우물에 내려온다
+    CAR.forEach((c, i) => {
+      const L = 0.05 + q.x[i], u = ((c[1] + t * 0.22 / (0.3 + L)) % 1) * 1.12, yy = yn + tn * (0.2 + 0.55 * c[2]), xe = X(q.x[i]), xa = cl + 17;
+      if (u < 0.86) S.ball(ctx, xa + (xe - xa) * u / 0.86, yy, 2.6, "#cfe6ff"); else if (u < 1) S.ball(ctx, xe, yy + (yq - yy) * (u - 0.86) / 0.14, 2.6, "#cfe6ff"); else S.glow(ctx, xe, yq + 2, 9, "#9fd0ff", 1 - (u - 1) / 0.12);
+    });
+    // J(x) 단면과 퍼짐 길이
+    const yb = y0 + h - 14, jh = 30; ctx.beginPath(); ctx.moveTo(xs, yb); q.prof.forEach(([, j], i) => ctx.lineTo(X(i / 160), yb - jh * j / q.jmx)); ctx.lineTo(X(1), yb); ctx.closePath(); ctx.fillStyle = "rgba(255,150,90,.32)"; ctx.fill(); ctx.strokeStyle = "#ffb27a"; ctx.lineWidth = 1.6; ctx.beginPath(); q.prof.forEach(([, j], i) => ctx[i ? "lineTo" : "moveTo"](X(i / 160), yb - jh * j / q.jmx)); ctx.stroke();
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xs, yb - jh * q.J / q.jmx); ctx.lineTo(X(1), yb - jh * q.J / q.jmx); ctx.stroke(); ctx.setLineDash([]);
+    tx(ctx, "J(x)", cl + 4, yb - 14, { color: "#ffcfa8", weight: 700 });
+    const f = (v) => fx(v, v < 10 ? 2 : 0); tx(ctx, f(q.jmx) + " → " + f(q.jmn) + " A/cm²", X(1) - 4, yb - 8, { align: "right", weight: 700, halo: "rgba(8,13,26,.8)" });
+    const xl = X(Math.min(1, q.L1 / 500)); ctx.strokeStyle = "#ffe08a"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(xl, y0 + 58); ctx.lineTo(xl, yb); ctx.stroke(); S.arrow(ctx, xs, y0 + 64, xl, y0 + 64, { color: "#ffe08a", width: 1.6, both: true, head: 7 });
+    tx(ctx, "L_s " + fx(q.L1, 0) + " µm" + (q.L1 > 500 ? " (칩 반 폭보다 김)" : ""), xl > X(0.6) ? xl - 12 : xl + 8, y0 + 64 + (xl > X(0.6) ? 17 : 0), { align: xl > X(0.6) ? "right" : "left", color: "#ffe9b0", weight: 750, halo: "rgba(8,13,26,.9)" });
+  }
+  cv = LD.canvas(document.getElementById("ls-cv"), (ctx, w, h) => {
+    const P = LD.palette(), q = sol || (sol = solve()), sh = 272, nar = w < 460, cy = 8 + sh + 34;
+    scene(ctx, 8, 8, w - 16, sh, q, nar);
+    LD.chart(ctx, { x: 58, y: cy, w: w - 76, h: h - cy - 46 }, {
+      x: [1e-5, 1e-2], y: [5, 5000], logX: true, logY: true, xLabel: "p 접촉 비저항 ρ_c (Ω·cm²)", yLabel: "L_s (µm)", hover: true,
+      series: [{ data: q.s1, color: P.elec, width: 2.4, label: "접합 포함" + (nar ? "" : " (J " + fx(q.J, q.J < 10 ? 2 : 1) + " A/cm²)") }, { data: q.s0, color: P.dim, width: 1.6, dash: [5, 4], label: "접촉 + p-GaN만" }],
+      points: [{ x: q.rc, y: q.L1, color: P.elec, r: 6 }, { x: q.rc, y: q.L0, color: P.dim, r: 4 }],
       hbands: [{ y0: 450, y1: 1000, color: LD.alpha(P.ok, 0.1), label: "칩 반 폭 ~0.5 mm" }], legend: "above"
     });
-    const rv = rc + rhoOf(CX.pP, CX.muP) * CX.tP;
-    LD.stat("ls-o-rn", fx(rhoN, 4) + " Ω·cm · " + fx(rhoN / tN, 1) + " Ω/□");
+    const rv = q.rc + rhoOf(CX.pP, CX.muP) * CX.tP;
+    LD.stat("ls-o-rn", fx(q.rhoN, 4) + " Ω·cm · " + fx(q.rhoN / q.tN, 1) + " Ω/□");
     LD.stat("ls-o-rv", sci(rv, 2) + " Ω·cm²");
-    LD.stat("ls-o-l0", fx(L0, 0) + " µm"); LD.stat("ls-o-l1", fx(L1, 0) + " µm");
-  }, { height: 300 });
+    LD.stat("ls-o-l0", fx(q.L0, 0) + " µm"); LD.stat("ls-o-l1", fx(q.L1, 0) + " µm");
+  }, { height: (w) => (w < 460 ? 520 : 510), hover: "track" });
+  S.animate(cv, (dt) => { t += dt; });
 })();
 
 /* 4) 1차원 전송선 */

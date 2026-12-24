@@ -10,7 +10,9 @@
 <meta name="description" content="잡음 섞인 랭뮤어 탐침 I-V를 만들고 해석해 Tₑ·nₑ·V_p를 되찾고, 드루이베스테인 EEPF, RF 보상 초크, OES 액티노메트리, V-I 탐침 임피던스, 헤어핀 공진 탐침, 마이크로파 간섭계, 지연 전위 분석기 IEDF, 3D 챔버 탐침 스캔을 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -508,7 +510,7 @@
         <div class="stat"><span class="k">시스 s · ξ</span><span class="v" id="hp-xi">—</span></div>
         <div class="stat"><span class="k">해석 nₑ / 참</span><span class="v" id="hp-ne">—</span></div>
       </div>
-      <div class="sim-note">선 반지름 a = 0.125 mm, 간격 w = 3 mm. 반사 신호는 공진 근처 로렌츠 골, 반치폭은 전자-중성 충돌 주파수 ν ≈ n_g·10⁻¹³ m³/s(Ar, 수 eV) 정도로 넓어진다. 해볼 것: ① 기준 플라즈마(4×10¹¹ cm⁻³)는 f_pe ≈ 5.7 GHz라, L = 50 mm(f₀ = 1.5 GHz)로도 f_r ≈ 5.5 GHz(시스 보정 ξ ≈ 0.85 포함)로 PL-300 스윕 상한 6 GHz에 가깝다. ② L을 줄이면 f₀가 올라가 측정 상한 밀도가 낮아진다(빨간색 = 범위 밖). ③ 시스 보정을 끄면 기준 플라즈마에서 밀도를 약 15 % 낮게 읽고, 저밀도(λ_D가 클 때)일수록 오차가 커서 10¹⁰ cm⁻³에서는 절반 가까이 낮게 읽는다. ④ 200 mTorr에서는 공진 골이 넓어져 피크 찾기가 어려워진다.</div>
+      <div class="sim-note">위 장면은 선 반지름 a = 0.125 mm, 간격 w = 3 mm인 헤어핀을 길이까지 실제 비율로 그린 것이다. 스윕이 공진 f<sub>r</sub>를 지나는 순간 정재파가 선다: 열린 끝에서 전기장(빨강·파랑)이, 닫힌 끝에서 전류(노랑)가 가장 크다. 단면 그림의 점선 원은 전자가 비어 있는 시스(s = 4λ<sub>D</sub>)다. 반사 신호는 공진 근처 로렌츠 골, 반치폭은 전자-중성 충돌 주파수 ν ≈ n<sub>g</sub>·10⁻¹³ m³/s(Ar, 수 eV) 정도로 넓어진다. 해볼 것: ① 기준 플라즈마(4×10¹¹ cm⁻³)는 f<sub>pe</sub> ≈ 5.7 GHz라, L = 50 mm(f₀ = 1.5 GHz)로도 f<sub>r</sub> ≈ 5.4 GHz(시스 보정 ξ ≈ 0.85 포함)로 PL-300 스윕 상한 6 GHz에 가깝다. ② L을 줄이면 f₀가 올라가 측정 상한 밀도가 낮아진다(빨간색 = 범위 밖, 정재파가 서지 않는다). ③ 시스 보정을 끄면 기준 플라즈마에서 밀도를 약 15 % 낮게 읽고, 저밀도(λ<sub>D</sub>가 클 때)일수록 오차가 커서 10¹⁰ cm⁻³에서는 절반 가까이 낮게 읽는다. 단면에서 시스가 두 선 사이를 채우는 모습이 그 까닭이다. ④ 200 mTorr에서는 공진 골이 넓어져 피크 찾기가 어려워진다.</div>
     </div>
 
     <div class="sim" id="sim-mw">
@@ -1190,28 +1192,79 @@
     const a = 0.125e-3, wsep = 3e-3;
     function xi(n, Te) { const s = 4 * lamD(Te, n), b = Math.min(a + s, 0.9 * wsep); return { s, xi: clamp(1 - Math.log(b / a) / Math.log(wsep / a), 0.05, 1) }; }
     function draw() { cv.redraw(); }
-    const cv = PB.canvas($("hp-cv"), (ctx, w, h) => {
-      const P = PB.palette(), n = Math.pow(10, gn()) * 1e6, Te = gT(), L = gL() / 1000;
+    // 장면: 헤어핀을 실제 비율(L, w, a, 시스)로 그리고, 1.5–6 GHz 스윕이 공진을 지날 때 정재파가 살아난다.
+    const S = window.SimKit, rnd = S.rng(3), LT = "#c5d1ea"; let M = null, tk = 0, osc = 0.6;
+    const dots = Array.from({ length: 360 }, () => [rnd(), rnd()]);
+    function solve() {
+      const n = Math.pow(10, gn()) * 1e6, Te = gT(), L = gL() / 1000, key = [n, Te, L, gp()].join();
+      if (M && M.key === key) return M;
       const f0 = cL / (4 * L), fpe = 8.98 * Math.sqrt(n), X = xi(n, Te), fr = Math.sqrt(f0 * f0 + X.xi * fpe * fpe);
-      // interpretation
-      let nApp = (fr * fr - f0 * f0) / 80.6, nEst = nApp;
-      if ($("hp-sh").checked) for (let i = 0; i < 30; i++) nEst = nApp / xi(Math.max(nEst, 1e12), Te).xi;
-      const ng = 3.22e19 * gp(), nu = ng * 1e-13;
-      const fw = nu / (2 * Math.PI) * (X.xi * fpe * fpe) / (fr * fr) + fr / 150;
-      const lor = (f, fc, wd, dep) => 1 - dep / (1 + Math.pow(2 * (f - fc) / wd, 2));
-      const sv = [], sp = [];
+      const ng = 3.22e19 * gp(), nu = ng * 1e-13, fw = nu / (2 * Math.PI) * (X.xi * fpe * fpe) / (fr * fr) + fr / 150;
+      const lor = (f, fc, wd, dep) => 1 - dep / (1 + Math.pow(2 * (f - fc) / wd, 2)), sv = [], sp = [], inR = fr <= 6e9 && fr >= 1.5e9;
       for (let f = 1; f <= 9.0001; f += 0.005) { sv.push([f, lor(f * 1e9, f0, f0 / 150, 0.9)]); sp.push([f, lor(f * 1e9, fr, fw, 0.8)]); }
-      const inR = fr <= 6e9 && fr >= 1.5e9;
-      PB.chart(ctx, null, { x: [1, 9], y: [0, 1.05], xLabel: "주파수 (GHz)", yLabel: "반사 |Γ|²",
+      if (!M || M.fr !== fr) tk = 0;
+      return (M = { key, n, Te, L, f0, fpe, X, fr, fw, sv, sp, inR, refl: (f) => lor(f, fr, fw, 0.8) });
+    }
+    // 스윕 주파수(GHz): 6초에 한 번. 공진이 범위 안이면 그 자리에서 잠시 머문다.
+    function sweep(m) {
+      const u = (tk % 6) / 6, fr = m.fr / 1e9, hw = Math.max(0.12, 1.5 * m.fw / 1e9);
+      if (!m.inR) return 1.5 + 4.5 * u;
+      const a = Math.max(1.5, fr - hw), b = Math.min(6, fr + hw);
+      return u < 0.5 ? fr : u < 0.56 ? S.lerp(fr, b, (u - 0.5) / 0.06) : u < 0.68 ? S.lerp(b, 6, (u - 0.56) / 0.12) : u < 0.86 ? S.lerp(1.5, a, (u - 0.68) / 0.18) : S.lerp(a, fr, (u - 0.86) / 0.14);
+    }
+    function probe(ctx, x0, y0, w, h, m, P, nar) {
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      const f = sweep(m), amp = (1 - m.refl(f * 1e9)) / 0.8, nd = Math.round(40 + 95 * (Math.log10(m.n) - 15)), cw = nar ? w - 24 : 158, ch = nar ? 118 : h - 40;
+      const lw = nar ? w : w - cw - 22, lh = nar ? h - ch - 14 : h, k = (lw - 74) / 50, hx = x0 + 44, cy = y0 + lh / 2 + 4, gy = 3 * k / 2, L = m.L * 1000 * k, sh = (0.125 + m.X.s * 1e3) * k, bs = Math.min(sh, 0.9 * 3 * k);
+      ctx.save(); ctx.translate(x0 + 14 + lw / 2, cy); ctx.scale(1, 0.4); S.glow(ctx, 0, 0, lw * 0.56, "#8f7bff", 0.16 + 0.2 * (Math.log10(m.n) - 15)); ctx.restore();
+      ctx.fillStyle = "rgba(150,172,255,.75)";
+      dots.slice(0, Math.min(330, nd)).forEach(([u, v]) => { const px = x0 + 30 + u * (lw - 40), py = y0 + 30 + v * (lh - 44), dy = Math.min(Math.abs(py - cy + gy), Math.abs(py - cy - gy)); if (dy < bs + 1.5 && px > hx - 4 && px < hx + L + 4) return; ctx.beginPath(); ctx.arc(px, py, 1.25, 0, 7); ctx.fill(); });
+      const c1 = Math.cos(osc), s1 = Math.sin(osc);
+      // 전기장: 열린 끝에서 최대(sin), 전류: 닫힌 끝에서 최대(cos)
+      for (let i = 0; i < L; i += 3) { const e = Math.sin(Math.PI / 2 * i / L) * amp * c1; ctx.fillStyle = S.alpha(e > 0 ? "#ff8b7a" : "#6fb8ff", 0.85 * Math.abs(e)); ctx.fillRect(hx + i, cy - gy, 3.2, 2 * gy); }
+      const nA = Math.max(3, Math.round(L / 26));
+      for (let i = 1; i <= nA; i++) { const u = i / nA, e = Math.sin(Math.PI / 2 * u) * amp * c1, px = hx + u * L - 2, hh = gy * 0.82 * Math.abs(e); if (hh > 2.5) S.arrow(ctx, px, cy + (e > 0 ? hh : -hh), px, cy + (e > 0 ? -hh : hh), { color: "rgba(255,255,255,.85)", width: 1.2, head: 5 }); }
+      [-1, 1].forEach((s) => { ctx.fillStyle = "rgba(255,255,255,.1)"; S.rrect(ctx, hx - bs, cy + s * gy - bs, L + 2 * bs, 2 * bs, bs); ctx.fill(); if (bs > 3) { ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); } });
+      [-1, 1].forEach((s) => { for (let i = 0; i < L; i += 4) { const a = Math.cos(Math.PI / 2 * i / L) * amp * Math.abs(s1); if (a > 0.04) S.glow(ctx, hx + i, cy + s * gy, 7, "#ffcf5a", 0.4 * a); } });
+      ctx.strokeStyle = "#f0c39a"; ctx.lineWidth = Math.max(2.2, 0.25 * k); ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(hx + L, cy - gy); ctx.lineTo(hx, cy - gy); ctx.lineTo(hx, cy + gy); ctx.lineTo(hx + L, cy + gy); ctx.stroke();
+      ctx.strokeStyle = "#93a3c4"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x0 + 8, cy - 4); ctx.lineTo(hx - 21, cy - 4); ctx.arc(hx - 15, cy, 7, Math.PI * 1.2, Math.PI * 2.8); ctx.lineTo(x0 + 8, cy + 4); ctx.stroke();   // 구동 고리
+      // 전압 포락선
+      const env = nar ? 24 : 40; ctx.lineWidth = 1.4; [-1, 1].forEach((s) => { ctx.strokeStyle = S.alpha("#ff8b7a", 0.25 + 0.7 * amp); ctx.setLineDash(s > 0 ? [4, 3] : []); ctx.beginPath(); for (let i = 0; i <= 40; i++) ctx[i ? "lineTo" : "moveTo"](hx + L * i / 40, cy + s * (gy + bs + 4 + env * amp * Math.sin(Math.PI / 2 * i / 40))); ctx.stroke(); }); ctx.setLineDash([]);
+      const t = (s, x, y, o) => S.text(ctx, s, x, y, Object.assign({ size: 11, weight: 600, color: LT, align: "left", baseline: "middle" }, o));
+      t(`스윕 ${f.toFixed(2)} GHz`, x0 + 12, y0 + 15, { size: 12, weight: 700, color: "#fff" });
+      t(m.inR ? (amp > 0.5 ? "공진: 정재파가 선다" : "공진 밖: 전력이 되돌아온다") : "스윕 범위 안에 공진이 없다", x0 + (nar ? 112 : 122), y0 + 15, { color: m.inR && amp > 0.5 ? "#ffd27a" : m.inR ? LT : "#ff9a8d" });
+      S.arrow(ctx, hx, y0 + lh - 15, hx + L, y0 + lh - 15, { color: "#93a3c4", width: 1, both: true, head: 6 }); t(`L = ${gL()} mm`, hx + L / 2, y0 + lh - 15, { align: "center", halo: "#0a1020", haloWidth: 7 });
+      // 두 선의 단면: 3 mm 간격, 시스 바깥 반지름 b = a + 4λ_D
+      const ix = nar ? x0 + 12 : x0 + w - cw - 10, iy = nar ? y0 + h - ch - 8 : y0 + 30, kk = nar ? 30 : 34, ccx = ix + cw / 2, ccy = iy + ch / 2 + (nar ? 8 : 4);
+      ctx.save(); S.rrect(ctx, ix, iy, cw, ch, 8); ctx.fillStyle = "#0d1428"; ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.lineWidth = 1; ctx.stroke(); ctx.clip();
+      const b = (0.125 + m.X.s * 1e3) * kk, w1 = ccx - 1.5 * kk, w2 = ccx + 1.5 * kk, bb = Math.min(b, 2.7 * kk);
+      ctx.fillStyle = "rgba(154,123,255,.2)"; ctx.fillRect(ix, iy, cw, ch); ctx.fillStyle = "rgba(150,172,255,.85)";
+      dots.slice(0, Math.min(330, nd)).forEach(([u, v]) => { const px = ix + v * cw, py = iy + u * ch; if (py < iy + 24 || (!nar && py > iy + ch - 24) || Math.hypot(px - w1, py - ccy) < bb || Math.hypot(px - w2, py - ccy) < bb) return; ctx.beginPath(); ctx.arc(px, py, 1.25, 0, 7); ctx.fill(); });
+      ctx.strokeStyle = S.alpha("#ff8b7a", 0.35 + 0.4 * amp); ctx.lineWidth = 1; [-1.5, -0.85, -0.35, 0, 0.35, 0.85, 1.5].forEach((q) => { ctx.beginPath(); ctx.moveTo(w1, ccy); ctx.quadraticCurveTo(ccx, ccy + q * 1.3 * kk, w2, ccy); ctx.stroke(); });
+      [w1, w2].forEach((x) => { ctx.fillStyle = "rgba(10,14,28,.62)"; ctx.beginPath(); ctx.arc(x, ccy, bb, 0, 7); ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); S.ball(ctx, x, ccy, Math.max(3, 0.125 * kk), "#d98a5a"); });
+      ctx.restore();
+      t("선 둘레 단면", ix + 8, iy + 12); t("시스 " + (m.X.s * 1e3).toFixed(2) + " mm", nar ? ix + cw - 8 : ix + 8, nar ? iy + 12 : iy + ch - 12, { color: "#fff", align: nar ? "right" : "left" });
+      if (!nar) { S.arrow(ctx, w1, ccy + 66, w2, ccy + 66, { color: "#93a3c4", width: 1, both: true, head: 6 }); t("3 mm", ccx, ccy + 66, { align: "center", halo: "#241f49", haloWidth: 7 }); }
+      return f;
+    }
+    const cv = PB.canvas($("hp-cv"), (ctx, w, h) => {
+      const P = PB.palette(), m = solve(), nar = w < 460, sh = nar ? 330 : 262, n = m.n, Te = m.Te, X = m.X;
+      const f = probe(ctx, 8, 8, w - 16, sh, m, P, nar);
+      // interpretation
+      let nApp = (m.fr * m.fr - m.f0 * m.f0) / 80.6, nEst = nApp;
+      if ($("hp-sh").checked) for (let i = 0; i < 30; i++) nEst = nApp / xi(Math.max(nEst, 1e12), Te).xi;
+      const by = sh + 32;
+      PB.chart(ctx, { x: 52, y: by, w: w - 70, h: h - by - 44 }, { x: [1, 9], y: [0, 1.22], xLabel: "주파수 (GHz)", yLabel: "반사 |Γ|²", yTicks: [0, 0.5, 1], legend: { pos: "above", items: [{ label: "스윕 1.5–6 GHz", color: P.ok, type: "box" }] },
         bands: [{ x0: 1.5, x1: 6, color: alpha(P.ok, 0.1) }],
-        series: [{ data: sv, color: P.dim, width: 1.5, dash: [6, 4] }, { data: sp, color: inR ? P.electron : P.bad, width: 2.2 }],
-        vlines: [{ x: f0 / 1e9, color: P.faint, label: "f₀" }, { x: Math.min(8.99, fr / 1e9), color: inR ? P.accent : P.bad, label: "f_r" }], yFmt: (v) => v.toFixed(1) });
-      ctx.fillStyle = P.dim; ctx.font = "11px sans-serif"; ctx.textAlign = "right"; ctx.fillText("초록 띠 = PL-300 스윕 1.5–6 GHz", w - 24, 30);
-      PB.stat("hp-f0", (f0 / 1e9).toFixed(2) + " · " + (fpe / 1e9).toFixed(2) + " <small>GHz</small>");
-      setV("hp-fr", inR ? "ok" : "bad", (fr / 1e9).toFixed(2) + " <small>GHz" + (inR ? "" : " 범위 밖") + "</small>");
+        series: [{ data: m.sv, color: P.dim, width: 1.5, dash: [6, 4], label: "진공" }, { data: m.sp, color: m.inR ? P.electron : P.bad, width: 2.4, label: "플라즈마 속" }],
+        vlines: [{ x: m.f0 / 1e9, color: P.faint, label: "f_0" }, { x: Math.min(8.99, m.fr / 1e9), color: m.inR ? P.accent : P.bad, label: "f_r" }], yFmt: (v) => v.toFixed(1),
+        points: [{ x: f, y: m.refl(f * 1e9), color: P.warn, r: 5 }] });
+      PB.stat("hp-f0", (m.f0 / 1e9).toFixed(2) + " · " + (m.fpe / 1e9).toFixed(2) + " <small>GHz</small>");
+      setV("hp-fr", m.inR ? "ok" : "bad", (m.fr / 1e9).toFixed(2) + " <small>GHz" + (m.inR ? "" : " 범위 밖") + "</small>");
       PB.stat("hp-xi", (X.s * 1e3).toFixed(2) + " mm · " + X.xi.toFixed(2));
-      PB.stat("hp-ne", inR ? sci(nEst / 1e6) + " <small>" + pct(nEst / n - 1) + "</small>" : "측정 불가");
-    }, { aspect: 0.5, maxHeight: 380, minHeight: 260 });
+      PB.stat("hp-ne", m.inR ? sci(nEst / 1e6) + " <small>" + pct(nEst / n - 1) + "</small>" : "측정 불가");
+    }, { height: (w) => (w < 460 ? 560 : 480) });
+    S.animate(cv, (dt) => { tk += dt; osc += dt * 7; });
   })();
 
   /* =============================================================

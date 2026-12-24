@@ -10,7 +10,9 @@
 <meta name="description" content="평행판 CCP를 균질 모델(벌크 저항 + 두 시스 커패시터)로 풀어 저항·확률 가열, 시스 전압·전류·전력 관계, α·γ 모드, 같은 전압에서 n ∝ ω², 이중 주파수 분리와 주파수 결합, VHF 정상파·표피 효과와 균일도, 비대칭 자기 바이어스를 시뮬레이터와 3D 이중 주파수 챔버로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -225,7 +227,7 @@
         <div class="stat"><span class="k">전자 가열 S_e</span><span class="v" id="ht-S">—</span></div>
         <div class="stat"><span class="k">두 가열이 같아지는 압력</span><span class="v" id="ht-px">—</span></div>
       </div>
-      <div class="sim-note">가로축 압력(로그, 1 mTorr–1 Torr)에서 같은 \(V_1\)일 때 전극 면적당 저항 가열(주황)과 확률 가열(파랑), 합(굵은 선)을 그렸다. 각 압력에서 \(T_e\)는 입자 균형(<a href="global.html">8장</a>)으로 다시 구하고, \(\nu_m = n_g K_{el}(T_e)\)를 쓴다. 해볼 것: ① 간격을 50 mm로 늘리면 저항 가열이 커져 교차 압력이 낮아진다. ② 주파수를 바꿔도 두 곡선의 <strong>비</strong>는 그대로이고 높이만 \(\omega^2\)로 움직인다. 주파수는 “얼마나”를, 압력·간격은 “어느 가열이”를 정한다.</div>
+      <div class="sim-note">위 장면은 평행판 단면이다. 간격과 전자의 자유 행로 \(\bar v_e/\nu_m\)는 실제 비율이고, 시스 진폭만 3배로 키웠다(간격의 24 %까지). 전자가 밀고 들어오는 시스 가장자리에 튕기면 하늘색(확률 가열), Ar 원자와 부딪치면 주황색(저항 가열)으로 번쩍인다. 오른쪽 띠의 넓이가 각 자리에서 받는 전력이다. 아래 곡선은 같은 \(V_1\)에서 압력(1 mTorr–1 Torr)에 따른 전극 면적당 가열이며, 각 압력에서 \(T_e\)는 입자 균형(<a href="global.html">8장</a>)으로 다시 구하고 \(\nu_m = n_g K_{el}(T_e)\)를 쓴다. 해볼 것: ① 압력을 1 mTorr에서 1 Torr로 올리면 전자 궤적이 짧게 꺾이고, 가열이 시스 가장자리에서 벌크 안쪽으로 옮겨 간다. ② 간격을 50 mm로 늘리면 저항 가열이 커져 교차 압력이 낮아진다. ③ 주파수를 바꿔도 두 곡선의 <strong>비</strong>는 그대로이고 높이만 \(\omega^2\)로 움직인다. 주파수는 “얼마나”를, 압력·간격은 “어느 가열이”를 정한다.</div>
     </div>
   </section>
 
@@ -815,24 +817,93 @@
       const c = HH * w * w * EPS0 * ME / (4 * QE) * V;
       return { T, ohm: c * nu * d * r, stoc: c * 2 * vbar(T) };
     }
-    const cv = PB.canvas($("ht-cv"), (ctx, w, h) => {
-      const Pl = PB.palette(), f = gf() * 1e6, V = gV(), l = gl() / 1000, p = Math.pow(10, gp());
+    // 장면: 간격과 전자 자유 행로(v̄/ν_m)는 실제 비율, 시스 진폭 s₀(전압 고정 균질 모델)만 3배로 확대. 시스 가장자리에서 튕기면 확률 가열, Ar와 부딪치면 저항 가열.
+    const S = window.SimKit, rnd = S.rng(5), LT = "#c5d1ea", OHM = "#ffb454", STO = "#6fd3ff";
+    let M = null, els = [], flash = [], ph = 0.9;
+    function solve() {
+      const f = gf() * 1e6, V = gV(), l = gl() / 1000, p = Math.pow(10, gp()), key = [f, V, l, p].join();
+      if (M && M.key === key) return M;
       const so = [], ss = [], st = []; let px = NaN, prev = null;
       for (let i = 0; i <= 120; i++) { const pp = Math.pow(10, 3 * i / 120), r = at(pp, f, V, l); so.push([pp, r.ohm]); ss.push([pp, r.stoc]); st.push([pp, r.ohm + r.stoc]); const q = r.ohm / r.stoc; if (prev != null && prev < 1 && q >= 1) px = pp; prev = q; }
-      const ymax = Math.max(...st.map((d) => d[1])) * 2, ymin = Math.max(1e-2, ymax / 1e5);
-      const cur = at(p, f, V, l);
-      PB.chart(ctx, null, {
-        x: [1, 1000], y: [ymin, ymax], logX: true, logY: true, xLabel: "압력 (mTorr)", yLabel: "전자 가열 (W/m²)",
-        series: [{ data: so, color: Pl.warn, width: 2 }, { data: ss, color: Pl.accent, width: 2 }, { data: st, color: Pl.text, width: 3 }],
-        vlines: [{ x: p, color: Pl.bad, label: fmtP(p) }].concat(isFinite(px) ? [{ x: px, color: Pl.dim, label: "교차" }] : []),
-        yFmt: (v) => v >= 1e4 || v < 0.1 ? v.toExponential(0) : String(v),
+      const cur = at(p, f, V, l), g = geom(p, l), lm = l * 1000;
+      const lam = vbar(cur.T) / (g.ng * Kel(cur.T)) * 1000, s0 = nAtV(V, f, p, l).sH * 1000;
+      if (!M || M.lm !== lm) els = [];
+      M = { key, f, V, p, lm, so, ss, st, px, cur, lam, s0, sv: Math.min(3 * s0, 0.24 * lm) };
+      if (!els.length) for (let i = 0; i < 46; i++) els.push({ x: rnd(), z: lm * (0.3 + 0.4 * rnd()), a: 2 * Math.PI * rnd(), fr: -lam * Math.log(1 - rnd()), hot: 0, t: [] });
+      return M;
+    }
+    const sa = (m) => m.sv * (1 - Math.sin(ph)), sb = (m) => m.sv * (1 + Math.sin(ph));
+    function step(dt) {
+      const m = solve(), up = -Math.cos(ph) * m.sv;   // 아래 시스 가장자리의 속도(+: 벌크 쪽으로 밀고 들어옴)
+      ph += dt * 3.6;
+      const lo = sa(m), hi = m.lm - sb(m), W = 118;
+      els.forEach((e) => {
+        e.t.push([e.x, e.z]); if (e.t.length > 7) e.t.shift();
+        let left = 26 * dt * (1 + 1.1 * e.hot);
+        for (let k = 0; k < 14 && left > 0; k++) {
+          const d = Math.min(left, e.fr); e.x += d * Math.cos(e.a) / W; e.z += d * Math.sin(e.a); left -= d; e.fr -= d;
+          if (e.fr <= 0) { e.a = 2 * Math.PI * rnd(); e.fr = -m.lam * Math.log(1 - rnd()); e.hot *= 0.72; if (flash.length < 60) flash.push({ x: e.x, z: e.z, c: 0, q: 0 }); }
+        }
+        if (e.x < 0) { e.x += 1; e.t = []; } else if (e.x > 1) { e.x -= 1; e.t = []; }
+        if (e.z < lo) { e.z = lo; e.a = -e.a; if (Math.sin(e.a) < 0) e.a = -e.a; if (up > 0) { e.hot = Math.min(1, e.hot + 0.8 * up / m.sv); flash.push({ x: e.x, z: lo, c: 1, q: 0 }); } else e.hot *= 0.6; }
+        if (e.z > hi) { e.z = hi; if (Math.sin(e.a) > 0) e.a = -e.a; if (up < 0) { e.hot = Math.min(1, e.hot - 0.8 * up / m.sv); flash.push({ x: e.x, z: hi, c: 1, q: 0 }); } else e.hot *= 0.6; }
+        e.hot *= Math.exp(-dt / 1.6);
       });
-      ctx.font = font(11); ctx.textAlign = "left"; ctx.fillStyle = Pl.warn; ctx.fillText("저항 가열 S_ohm", 66, 30); ctx.fillStyle = Pl.accent; ctx.fillText("확률 가열 S_stoc", 66, 46); ctx.fillStyle = Pl.text; ctx.fillText("합", 66, 62);
+      flash.forEach((q) => { q.q += dt / 0.32; }); flash = flash.filter((q) => q.q < 1).slice(-90);
+    }
+    const ar = Array.from({ length: 130 }, () => [rnd(), rnd()]);
+    function scene(ctx, x0, y0, w, h, m) {
+      const narrow = w < 440, pw = narrow ? 92 : 150, gx = x0 + 14, gw = w - pw - 40, k = (h - 92) / Math.max(32, m.lm), yb = y0 + h - 34, yt = yb - m.lm * k, X = (u) => gx + u * gw, Y = (z) => yb - z * k;
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      const lo = sa(m), hi = m.lm - sb(m);
+      // 벌크 플라즈마와 비어 있는 시스
+      const g = ctx.createLinearGradient(0, Y(hi), 0, Y(lo)); [[0, 0.16], [0.5, 0.42], [1, 0.16]].forEach(([t, a]) => g.addColorStop(t, S.alpha("#9a7bff", a)));
+      ctx.fillStyle = g; ctx.fillRect(gx, Y(hi), gw, Y(lo) - Y(hi));
+      const nAr = Math.round(24 + 34 * Math.log10(m.p)); ctx.fillStyle = "rgba(170,182,206,.5)";
+      ar.slice(0, nAr).forEach(([u, v]) => { ctx.beginPath(); ctx.arc(X(u), yt + 2 + v * (yb - yt - 4), 1.5, 0, 7); ctx.fill(); });
+      ctx.lineWidth = 1.6; ctx.strokeStyle = STO; [lo, hi].forEach((z) => { ctx.beginPath(); ctx.moveTo(gx, Y(z)); ctx.lineTo(gx + gw, Y(z)); ctx.stroke(); });
+      flash.forEach((q) => S.glow(ctx, X(q.x), Y(q.z), q.c ? 12 : 9, q.c ? STO : OHM, 0.75 * (1 - q.q)));
+      els.forEach((e) => {
+        const c = S.mix("#8fa6ff", "#e9fbff", e.hot);
+        if (e.t.length > 1) { ctx.strokeStyle = S.alpha(c, 0.4); ctx.lineWidth = 1.1; ctx.beginPath(); e.t.forEach((t, i) => ctx[i ? "lineTo" : "moveTo"](X(t[0]), Y(S.clamp(t[1], 0, m.lm)))); ctx.lineTo(X(e.x), Y(e.z)); ctx.stroke(); }
+        S.ball(ctx, X(e.x), Y(e.z), 2 + 1.1 * e.hot, c, e.hot > 0.35 ? { glow: 0.5 * e.hot } : {});
+      });
+      // 전극
+      S.block(ctx, gx + gw * 0.43, y0 + 26, gw * 0.14, Math.max(1, yt - 12 - y0 - 26), "al", { edge: false, alpha: 0.75 });
+      S.block(ctx, gx - 4, yt - 13, gw + 8, 13, "al", { r: 2 }); S.block(ctx, gx + gw * 0.06, yb, gw * 0.88, 4, "si"); S.block(ctx, gx - 4, yb + 4, gw + 8, 13, "al", { r: 2 });
+      S.text(ctx, "접지 전극", gx, y0 + 9, { size: 11.5, weight: 650, color: LT, baseline: "top", align: "left" });
+      S.text(ctx, `RF 전극 ${m.V} V · ${gf()} MHz`, gx, yb + 20, { size: 11, weight: 600, color: LT, baseline: "top", align: "left" });
+      S.arrow(ctx, gx + gw + 9, yt + 1, gx + gw + 9, yb - 1, { color: "#93a3c4", width: 1, both: true, head: 6 });
+      if (m.lm * k > 34) { ctx.save(); ctx.translate(gx + gw + 17, (yt + yb) / 2); ctx.rotate(Math.PI / 2); S.text(ctx, m.lm + " mm", 0, 0, { size: 11, weight: 600, color: LT, align: "center", baseline: "middle", halo: "#0b1222" }); ctx.restore(); }
+      // 가열이 일어나는 곳: 넓이 = S(W/m²)
+      const bx = gx + gw + 34, bw = x0 + w - 12 - bx, eh = Math.max(7, 2 * m.sv * k), bh = Math.max(4, yb - yt - 2 * eh), tot = m.cur.ohm + m.cur.stoc;
+      const wo = m.cur.ohm / tot / bh, ws = m.cur.stoc / tot / 2 / eh, sc = bw / Math.max(wo, ws);
+      ctx.fillStyle = "rgba(255,255,255,.05)"; ctx.fillRect(bx, yt, bw, yb - yt);
+      const area = (y, hh, ww, c) => { const q = ctx.createLinearGradient(bx, 0, bx + bw, 0); q.addColorStop(0, S.alpha(c, 0.95)); q.addColorStop(1, S.alpha(c, 0.45)); ctx.fillStyle = q; S.rrect(ctx, bx, y, Math.max(1.5, ww), hh, 2); ctx.fill(); };
+      area(yt, eh, ws * sc, STO); area(yb - eh, eh, ws * sc, STO); area(yt + eh, bh, wo * sc, OHM);
+      S.text(ctx, narrow ? "가열 위치" : "가열이 일어나는 곳", bx, y0 + 9, { size: 11.5, weight: 650, color: LT, baseline: "top", align: "left" });
+      const lab = (t, y, c) => S.text(ctx, t, bx, y, { size: 11, weight: 650, color: c, baseline: "bottom", align: "left" });
+      const nf = (v) => v >= 100 ? Math.round(v).toLocaleString("en-US") : PB.fmt(v, 2);
+      if (yt - y0 > 62 || !narrow) { lab("S_{stoc} " + nf(m.cur.stoc) + (narrow ? "" : " W/m²"), Math.min(yt - 4, y0 + 58), STO); lab("S_{ohm} " + nf(m.cur.ohm) + (narrow ? "" : " W/m²"), Math.min(yt - 4, y0 + 58) - 15, OHM); }
+      S.text(ctx, narrow ? "넓이 = W/m²" : "넓이 = 가열량(W/m²)", bx, yb + 20, { size: 11, color: "#93a3c4", baseline: "top", align: "left" });
+    }
+    const cv = PB.canvas($("ht-cv"), (ctx, w, h) => {
+      const Pl = PB.palette(), m = solve(), cur = m.cur, narrow = w < 460, sh = narrow ? 290 : 292;
+      scene(ctx, 8, 8, w - 16, sh, m);
+      const by = sh + 32, ymax = Math.max(...m.st.map((d) => d[1])) * 2.2, ymin = Math.max(1e-2, Math.min(...m.so.map((d) => d[1]), ...m.ss.map((d) => d[1])) / 2);
+      PB.chart(ctx, { x: 58, y: by, w: w - 78, h: h - by - 44 }, {
+        x: [1, 1000], y: [ymin, ymax], logX: true, logY: true, xLabel: "압력 (mTorr)", yLabel: "전자 가열 (W/m²)", yTicks: 4,
+        series: [{ data: m.so, color: Pl.warn, width: 2.4, label: "저항 가열 S_{ohm}" }, { data: m.ss, color: Pl.electron, width: 2.4, label: "확률 가열 S_{stoc}" }, { data: m.st, color: Pl.text, width: 2.6, label: "합" }],
+        vlines: isFinite(m.px) ? [{ x: m.px, color: Pl.dim, label: "교차 " + fmtP(m.px) }] : [], legend: "above",
+        points: [{ x: m.p, y: cur.ohm, color: Pl.warn }, { x: m.p, y: cur.stoc, color: Pl.electron }, { x: m.p, y: cur.ohm + cur.stoc, color: Pl.bad, r: 5 }],
+      });
       PB.stat("ht-T", cur.T.toFixed(2) + " eV");
       PB.stat("ht-r", PB.fmt(cur.ohm / cur.stoc, 2));
       PB.stat("ht-S", PB.fmt(cur.ohm + cur.stoc, 3) + " W/m² (" + PB.fmt((cur.ohm + cur.stoc) * AE, 3) + " W)");
-      PB.stat("ht-px", isFinite(px) ? fmtP(px) : "&gt; 1 Torr");
-    }, { aspect: 0.6, minHeight: 290, maxHeight: 420 });
+      PB.stat("ht-px", isFinite(m.px) ? fmtP(m.px) : "&gt; 1 Torr");
+    }, { height: (w) => (w < 460 ? 540 : 510) });
+    for (let i = 0; i < 90; i++) step(0.02);
+    cv.redraw(); S.animate(cv, step);
     function draw() { cv.redraw(); }
   })();
 

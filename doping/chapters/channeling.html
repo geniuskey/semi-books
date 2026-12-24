@@ -10,7 +10,9 @@
 <meta name="description" content="결정에는 원자 열 사이로 통로가 있다. 결정을 보는 각도(틸트·트위스트)를 돌리면 통로가 열리고 닫히며 분포의 꼬리가 바뀐다. 린하드 임계각, 7° 틸트와 트위스트의 이유, 스크린 산화막과 비정질층의 역할을 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -90,7 +92,7 @@
         <div class="stat"><span class="k">⟨110⟩ / ⟨100⟩ 임계각</span><span class="v" id="psi-o-p">—</span></div>
         <div class="stat"><span class="k">채널링 비율 (트위스트 22°)</span><span class="v" id="psi-o-f">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 붕소에서 세로선을 100 keV에서 0.3 keV까지 끌어 내린다. 3 keV 근처부터 채널링 비율(점선)이 0에서 오르기 시작한다. 면의 임계각(⟨110⟩ 값의 약 절반)이 먼저 빔과 {110} 면 사이 각(약 2.6°)을 넘기 때문이다. ⟨100⟩ 곡선이 7° 선을 넘는 약 0.6 keV 아래에서는 축 채널링까지 더해져 더 가파르게 오른다. ② 비소로 바꾼다. 같은 에너지에서 임계각이 붕소보다 크다. 무거운 이온은 열의 반발이 세다. ③ 스크린 산화막을 늘린다. 이온이 산화막을 지나며 방향이 흩어져 채널링 비율이 줄어든다. 대신 그만큼 분포가 얕아지고 일부 도펀트가 산화막에 남는다.</div>
+      <div class="sim-note">왼쪽 장면은 결정에 박히는 이온이다. 보라 이온은 원자 열 사이의 통로를 타고 깊이 내려가고, 빨간 이온은 원자에 부딪혀 꺾이며 멈춘다. 두 이온의 비율과 멈추는 깊이, 산화막 두께의 비율은 모델 값이고 원자 간격만 크게 그렸다. 오른쪽 지도의 밝은 곳은 빔이 들어오면 채널링이 일어나는 방향이다. 해볼 것: ① 붕소에서 그래프의 세로선을 100 keV에서 0.3 keV까지 끌어 내린다. 지도의 밝은 띠와 점선 원이 굵어지며 빔 표식을 덮는다. 3 keV 근처부터 채널링 비율(점선)이 0에서 오르기 시작한다. 면의 임계각(⟨110⟩ 값의 약 절반)이 먼저 빔과 {110} 면 사이 각(약 2.6°)을 넘기 때문이다. ⟨100⟩ 곡선이 7° 선을 넘는 약 0.6 keV 아래에서는 축 채널링까지 더해져 더 가파르게 오른다. ② 비소로 바꾼다. 같은 에너지에서 임계각이 붕소보다 크다. 무거운 이온은 열의 반발이 세다. ③ 스크린 산화막을 늘린다. 이온이 산화막을 지나며 방향이 흩어져 채널링 비율이 줄어든다. 대신 그만큼 분포가 얕아지고 일부 도펀트가 산화막에 남는다.</div>
       <div class="sim-note model">임계각은 린하드 식(낮은 에너지에서 토머스-페르미 가림 보정)이다. 채널링 비율은 위 시뮬레이터와 같은 모델, 스크린 산화막의 효과는 두께에 지수적으로 줄어드는 근사(감쇠 길이 6 nm)다.</div>
     </div>
   </section>
@@ -235,28 +237,121 @@
 
   /* ---------------------------------------------------------- 2. 임계각 */
   (function () {
+    const S = SimKit;
     const ion = DB.seg("psi-ion", draw);
     const sS = DB.range("psi-s", (v) => v.toFixed(1) + " nm", draw);
     const sT = DB.range("psi-t", (v) => v.toFixed(1) + "°", draw);
-    let E = 0.5, lay = null;
+    const RNG = 16;   // 지도 범위 ±16°
+    let E = 0.5, lay = null, sim = null, map = null, fly = [], rest = [], due = 0, rnd = DB.rng(9);
+    function solve() {
+      const r = DP.range(ion(), E), scr = sS();
+      sim = { ion: ion(), scr, tilt: sT(), r, a110: DP.critAngle(ion(), E, 3.84), a100: DP.critAngle(ion(), E, 5.43), frac: DP.channeling(ion(), E, sT(), 22, { screen: scr }).frac, deep: r.Rp * 4.6 };
+      const key = ion() + E;
+      if (!map || map.key !== key) {   // 네 겹 대칭이라 한 사분면만 계산한다
+        const n = 30, v = new Float64Array(n * n);
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = (i + 0.5) / n * RNG, y = (j + 0.5) / n * RNG; v[j * n + i] = DP.channeling(ion(), E, Math.hypot(x, y), Math.atan2(y, x) * 180 / Math.PI).frac; }
+        map = { key, n, v };
+      }
+    }
+    const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd() * 0.999999)) * Math.cos(2 * Math.PI * rnd());
+    const shallow = (r) => { for (;;) { const z = r.Rp + r.dRp * gauss(); if (z > r.Rp * 0.12) return z; } };
+    // 이온 하나의 길: 채널링이면 원자 열 사이를 흔들리며 내려가고, 아니면 부딪혀 꺾이다 멈춘다. 멈추는 깊이는 모델의 Rp·ΔRp·꼬리 길이에서 뽑는다.
+    function launch() {
+      const ch = rnd() < sim.frac, r = sim.r, z = ch ? r.Rp * 0.9 + r.dRp * gauss() * 0.4 + 1.4 * r.Rp * -Math.log(1 - rnd()) : shallow(r);
+      const ox = sim.scr * 1.1, dep = z - ox;   // 실리콘 속 깊이(음수면 산화막에서 멈춤)
+      const p = [], x0 = 0.12 + rnd() * 0.76, tn = Math.tan(sim.tilt * Math.PI / 180);
+      const seg = 7; let x = 0;
+      if (dep > 0 && ch) { const a = 0.32 * rnd() + 0.1, ph = rnd() * 6.28; for (let i = 1; i <= 40; i++) p.push([null, dep * i / 40, a * Math.sin(ph + i * 0.62)]); }
+      else if (dep > 0) { let d = tn; for (let i = 1; i <= seg; i++) { x += d * dep / seg; p.push([x, dep * i / seg, 0]); d = d * 0.6 + gauss() * 0.75; } }
+      fly.push({ ch, x0, dep, p, t: 0, tn, ox: rnd() * 2 - 1 });
+    }
+    function step(dt) {
+      due += dt; while (due > 0.09) { due -= 0.09; launch(); }
+      fly = fly.filter((q) => { q.t += dt * (q.ch ? 0.62 : 1); if (q.t < 1) return true; rest.push(q); return false; });
+      if (rest.length > 240) rest.splice(0, rest.length - 240);
+    }
+    function scene(ctx, x0, y0, w, h, P) {
+      const dark = DB.isDark(), vac = 86, H = h - vac - 8, k = H / (sim.deep + sim.scr), sy = y0 + vac, ys = sy + sim.scr * k, p = 24, col = P.accent, bad = DB.color("p-type");
+      S.stage(ctx, x0, y0, w, h);
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      // 원자 열
+      const n = Math.floor(w / p), off = x0 + (w - (n - 1) * p) / 2, si = S.mat("si");
+      ctx.fillStyle = S.alpha(si[1], dark ? 0.28 : 0.16); ctx.fillRect(x0, ys, w, y0 + h - ys);
+      for (let i = 0; i < n; i++) for (let y = ys + 6 + (i % 2) * 6; y < y0 + h; y += 12) S.ball(ctx, off + i * p, y, 3.2, si[1]);
+      if (sim.scr > 0) { S.block(ctx, x0, sy, w, sim.scr * k, "oxide", { edge: false }); const q = DB.rng(2); ctx.fillStyle = S.alpha(S.mat("oxide")[2], 0.75); for (let i = 0; i < w * sim.scr * k / 60; i++) { ctx.beginPath(); ctx.arc(x0 + q() * w, sy + q() * sim.scr * k, 1.7, 0, 7); ctx.fill(); } }
+      ctx.strokeStyle = P.text; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x0, ys); ctx.lineTo(x0 + w, ys); ctx.stroke();
+      const at = (q, z, dx, a) => { const e = off + Math.round((x0 + q.x0 * w - off) / p - 0.5) * p + p / 2; return [q.ch ? e + a * p : x0 + q.x0 * w + S.clamp(dx * k, -w * 0.3, w * 0.3), ys + z * k]; };
+      const head = (q) => at(q, 0, 0, q.p.length ? q.p[0][2] : 0), end = (q) => { if (q.dep <= 0) return [x0 + q.x0 * w, Math.max(sy + 3, ys + q.dep * k)]; const e = q.p[q.p.length - 1]; return at(q, e[1], e[0] || 0, e[2]); };
+      rest.forEach((q, i) => { const e = end(q); ctx.globalAlpha = 0.35 + 0.6 * i / rest.length; S.ball(ctx, e[0], Math.min(e[1], y0 + h - 5), q.ch ? 3.4 : 2.5, q.ch ? P.accent : bad); });
+      ctx.globalAlpha = 1;
+      fly.forEach((q) => {
+        const s = head(q), c = q.ch ? P.accent : bad, a = [[s[0] - q.tn * (vac + sim.scr * k), y0], s].concat(q.dep <= 0 ? [] : q.p.map((e) => at(q, e[1], e[0] || 0, e[2])));
+        if (q.dep <= 0) a[1] = end(q);
+        const L = [0]; for (let i = 1; i < a.length; i++) L.push(L[i - 1] + Math.hypot(a[i][0] - a[i - 1][0], a[i][1] - a[i - 1][1]));
+        const d = L[L.length - 1] * Math.min(1, q.t * (2 - q.t) * 1.02); let hd = a[0];
+        ctx.strokeStyle = S.alpha(c, 0.55); ctx.lineWidth = q.ch ? 1.8 : 1.2; ctx.beginPath(); ctx.moveTo(a[0][0], a[0][1]);
+        for (let i = 1; i < a.length; i++) { if (L[i] <= d) { ctx.lineTo(a[i][0], a[i][1]); hd = a[i]; } else { const f = (d - L[i - 1]) / (L[i] - L[i - 1]); hd = [S.lerp(a[i - 1][0], a[i][0], f), S.lerp(a[i - 1][1], a[i][1], f)]; ctx.lineTo(hd[0], hd[1]); break; } }
+        ctx.stroke(); S.ball(ctx, hd[0], hd[1], 3, c, { glow: 0.35 });
+      });
+      // 각도기: 표면 법선 둘레의 임계각 부채꼴과 빔
+      const cx = x0 + w - 62, cy = sy, R = 66, rad = Math.PI / 180;
+      ctx.fillStyle = S.alpha(P.bg, 0.94); S.rrect(ctx, cx - 54, y0 + 4, 110, vac - 6, 8); ctx.fill();
+      ctx.fillStyle = S.alpha(P.accent2, 0.3); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, (-90 - sim.a100) * rad, (-90 + sim.a100) * rad); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = P.dim; ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - R); ctx.stroke(); ctx.setLineDash([]);
+      S.arrow(ctx, cx - Math.sin(sim.tilt * rad) * R, cy - Math.cos(sim.tilt * rad) * R, cx, cy, { color: bad, width: 2 });
+      ctx.restore();
+      const o = { size: 11, weight: 650, baseline: "middle" };
+      S.text(ctx, "ψ_{⟨100⟩}", cx + Math.sin(sim.a100 * rad) * R + 5, cy - R + 16, Object.assign({ color: P.accent2, align: "left" }, o));
+      S.text(ctx, "빔", cx - Math.sin(sim.tilt * rad) * R - 6, cy - R + 16, Object.assign({ color: bad, align: "right" }, o));
+      ctx.fillStyle = S.alpha(P.bg, 0.92); S.rrect(ctx, x0 + 5, y0 + 5, 82 + S.textWidth(ctx, "부딪혀 멈춤", { size: 11, weight: 650 }), 23, 8); ctx.fill();
+      S.ball(ctx, x0 + 14, y0 + 16, 3.4, P.accent); S.text(ctx, "채널링", x0 + 22, y0 + 16.5, Object.assign({ color: P.text, align: "left" }, o));
+      S.ball(ctx, x0 + 72, y0 + 16, 3, bad); S.text(ctx, "부딪혀 멈춤", x0 + 80, y0 + 16.5, Object.assign({ color: P.text, align: "left" }, o));
+      // 깊이 자
+      const zt = Number((sim.deep * 0.9).toPrecision(1));
+      S.arrow(ctx, x0 + 12, ys, x0 + 12, ys + zt * k, { color: P.text, width: 1.2, both: true, head: 6 });
+      S.text(ctx, zt + " nm", x0 + 19, ys + zt * k - 8, Object.assign({ color: P.text, align: "left", halo: true }, o));
+      if (sim.scr * k > 15) S.text(ctx, "산화막 " + sim.scr.toFixed(1) + " nm", x0 + w / 2, sy + sim.scr * k / 2, Object.assign({ color: dark ? "#eaf4ff" : "#16324c", align: "center", halo: S.mat("oxide")[0] }, o));
+    }
+    // 빔이 보는 각도 지도: 밝은 곳이 채널이 열린 방향
+    function angles(ctx, x0, y0, s, P) {
+      const b = { x: x0, y: y0, w: s, h: s }, n = map.n, at = Math.exp(-sim.scr / 6), g = (i, j) => map.v[Math.min(n - 1, j) * n + Math.min(n - 1, i)];
+      ctx.save(); S.rrect(ctx, x0, y0, s, s, 10); ctx.clip();
+      S.heat(ctx, b, (u, v) => { const a = Math.max(0, Math.abs(u - 0.5) * 2 * n - 0.5), c = Math.max(0, Math.abs(v - 0.5) * 2 * n - 0.5), i = Math.floor(a), j = Math.floor(c), f = a - i, e = c - j; return Math.sqrt(at * ((g(i, j) * (1 - f) + g(i + 1, j) * f) * (1 - e) + (g(i, j + 1) * (1 - f) + g(i + 1, j + 1) * f) * e) / 0.35); }, { map: "inferno", nx: 110 });
+      const cx = x0 + s / 2, cy = y0 + s / 2, k = s / (2 * RNG), tw = 22 * Math.PI / 180, bx = cx + sim.tilt * k * Math.cos(tw), by = cy - sim.tilt * k * Math.sin(tw);
+      ctx.setLineDash([4, 3]); ctx.strokeStyle = "#5fd6e6"; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(cx, cy, sim.a100 * k, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      [5, 10, 15].forEach((d) => { ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, d * k, 0, 7); ctx.stroke(); });
+      ctx.strokeStyle = "rgba(255,255,255,.65)"; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, 6, 0, 7); ctx.stroke(); ctx.fillStyle = "#ff6b62"; ctx.beginPath(); ctx.arc(bx, by, 3.4, 0, 7); ctx.fill();
+      const o = { size: 11, weight: 650, color: "#f4f6ff", halo: "rgba(6,8,20,.75)", baseline: "middle" };
+      S.text(ctx, "틸트·트위스트 지도 (±16°)", x0 + 8, y0 + 12, Object.assign({ align: "left" }, o));
+      S.text(ctx, "{110} 면", x0 + s - 7, cy - 12 > by - 14 && cy - 12 < by + 14 && bx > x0 + s - 66 ? cy + 13 : cy - 12, Object.assign({ align: "right" }, o));
+      S.text(ctx, "빔 트위스트 22°", x0 + s - 8, y0 + s - 11, Object.assign({ align: "right" }, o));
+      S.text(ctx, "ψ_{⟨100⟩}", cx - sim.a100 * k * 0.72 - 5, cy + sim.a100 * k * 0.72 + 7, Object.assign({}, o, { align: "right", color: "#8be8f4" }));
+      ctx.restore();
+    }
     const cv = DB.canvas("#psi-cv", (ctx, w, h) => {
-      const P = DB.palette();
-      const bx = { x: 56, y: 16, w: w - 56 - 14, h: h - 16 - 48 };
+      if (!sim) solve();
+      const P = DB.palette(), nar = w < 460, s = nar ? 236 : 266, sw = nar ? w - 16 : w - s - 26;
+      scene(ctx, 8, 8, sw, nar ? 224 : s, P);
+      angles(ctx, nar ? (w - s) / 2 : w - s - 8, nar ? 240 : 8, s, P);
+      const y0 = (nar ? 240 + s : 8 + s) + 28, bx = { x: 46, y: y0, w: w - 46 - 50, h: h - y0 - 52 };
       const a110 = [], a100 = [], fr = [];
       for (let e = -0.7; e <= 2.31; e += 0.03) { const v = Math.pow(10, e); a110.push([v, DP.critAngle(ion(), v, 3.84)]); a100.push([v, DP.critAngle(ion(), v, 5.43)]); fr.push([v, 20 * DP.channeling(ion(), v, sT(), 22, { screen: sS() }).frac / 0.55]); }
-      const c = DB.chart(ctx, bx, { x: [0.2, 200], y: [0, 20], logX: true, xLabel: "에너지 (keV)", yLabel: "임계각 (°)", xTicks: [0.2, 1, 10, 100], xFmt: (v) => String(v),
-        series: [{ data: a110, color: P.accent, width: 2.4 }, { data: a100, color: P.accent2, width: 2.4 }, { data: fr, color: P.bad, width: 1.6, dash: [4, 3] }],
-        hlines: [{ y: sT(), color: P.text, label: "틸트 " + sT().toFixed(1) + "°" }], vlines: [{ x: E, color: P.faint }] });
+      const c = DB.chart(ctx, bx, { x: [0.2, 200], y: [0, 20], logX: true, yLabel: "임계각 (°)", xTicks: [0.2, 1, 10, 100], xFmt: (v) => String(v), hover: false,
+        series: [{ data: a110, color: P.accent, width: 2.4, label: "ψ_{⟨110⟩}" }, { data: a100, color: P.accent2, width: 2.4, label: "ψ_{⟨100⟩}" }, { data: fr, color: P.bad, width: 2, dash: [4, 3], fill: true, label: "채널링 비율(오른쪽 축)" }], legend: { pos: "above" },
+        hlines: [{ y: sT(), color: P.text, label: "틸트 " + sT().toFixed(1) + "°" }], vlines: [{ x: E, color: P.faint }],
+        points: [{ x: E, y: sim.a100, color: P.accent2, r: 5 }, { x: E, y: 20 * sim.frac / 0.55, color: P.bad, r: 5 }] });
+      [0, 20, 40].forEach((v) => S.text(ctx, v + "%", bx.x + bx.w + 6, c.Y(20 * v / 55), { size: 11, mono: true, color: P.bad, align: "left", baseline: "middle" }));
       lay = c;
-      txt(ctx, "⟨110⟩", c.X(0.25), c.Y(a110[2][1]) - 6, P.accent, "left", "bottom", 12, false, 700);
-      txt(ctx, "⟨100⟩", c.X(0.25), c.Y(a100[2][1]) + 14, P.accent2, "left", "top", 12, false, 700);
-      txt(ctx, "채널링 비율 (점선, 맨 위 = 55%)", bx.x + bx.w - 4, bx.y + 12, P.bad, "right", "middle", 11);
+      S.text(ctx, "에너지 (keV)", bx.x, bx.y + bx.h + 40, { size: 12, color: P.dim, align: "left", baseline: "bottom" });
       DB.stat("psi-o-e", (E < 10 ? E.toPrecision(2) : E.toFixed(0)) + "<small>keV</small>");
-      DB.stat("psi-o-p", DP.critAngle(ion(), E, 3.84).toFixed(1) + "° / " + DP.critAngle(ion(), E, 5.43).toFixed(1) + "°");
-      DB.stat("psi-o-f", (DP.channeling(ion(), E, sT(), 22, { screen: sS() }).frac * 100).toFixed(1) + "<small>%</small>");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    DB.drag(cv.canvas, { move(x) { if (!lay) return; const b = lay.box; const t = DB.clamp((x - b.x) / b.w, 0, 1); E = Math.pow(10, Math.log10(0.2) + t * 3); cv.redraw(); } });
-    function draw() { cv.redraw(); }
+      DB.stat("psi-o-p", sim.a110.toFixed(1) + "° / " + sim.a100.toFixed(1) + "°");
+      DB.stat("psi-o-f", (sim.frac * 100).toFixed(1) + "<small>%</small>");
+    }, { height: (w) => (w < 460 ? 700 : 510) });
+    DB.drag(cv.canvas, { move(x, y) { if (!lay || y < lay.box.y - 20) return; const b = lay.box; const t = DB.clamp((x - b.x) / b.w, 0, 1); E = Math.pow(10, Math.log10(0.2) + t * 3); draw(); } });
+    function draw() { solve(); fly = []; rest = []; rnd = DB.rng(9); for (let i = 0; i < 700; i++) step(0.03); cv.redraw(); }
+    draw();
+    S.animate(cv, step);
   })();
 })();
 </script>

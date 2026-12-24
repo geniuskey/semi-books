@@ -10,7 +10,9 @@
 <meta name="description" content="GPU가 메모리 지연을 줄이는 대신 숨기도록 설계된 이유를 리틀의 법칙(HBM 7.37 TB/s × 500 ns ≈ 3.7 MB)으로 계산하고, 워프 수와 ALU 활용률, 캐시·추측 실행과 멀티스레딩의 비용, 레지스터 파일에 상주하는 문맥, SIMD·SIMT·MIMD, 스레드·워프·블록·그리드의 하드웨어 매핑과 웨이브 양자화, 암달·구스타프손 법칙, 파이프라인 깊이를 시뮬레이터로 다룬다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="GP"></script>
 <style>
   svg .lb12 { fill: var(--text); font-family: var(--mono); font-size: 12px; }
   svg .lbd { fill: var(--text-dim); font-family: var(--font); font-size: 12px; }
@@ -539,7 +541,7 @@
         <div class="stat"><span class="k">상한 1/s</span><span class="v" id="am-o-l">—</span></div>
         <div class="stat"><span class="k">목표 효율에 허용되는 s</span><span class="v" id="am-o-n">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① \(s\) = 1 %, \(N\) = 144에서 암달 속도 향상은 약 59배(효율 41 %), 구스타프손은 약 143배다. ② 효율 90 %를 지키려면 144 SM에서 \(s \le\) 0.078 %, 레인 18,432개 단위에서는 0.0006 %까지 내려가야 한다. ③ \(s\) = 0으로 놓으면 두 곡선이 이상적인 직선과 겹친다. 직렬 부분이 조금만 있어도 GPU 앞에 CPU가 필요한 이유를 곡선에서 읽는다.</div>
+      <div class="sim-note">장면의 가로는 실행 시간, 세로는 병렬 단위 전체다. 밝게 켜진 넓이가 병렬 효율이고, 검은 구간에서는 한 단위만 일한다. 해볼 것: ① \(s\) = 1 %, \(N\) = 144에서 암달 속도 향상은 약 59배(효율 41 %), 구스타프손은 약 143배다. ② 효율 90 %를 지키려면 144 SM에서 \(s \le\) 0.078 %, 레인 18,432개 단위에서는 0.0006 %까지 내려가야 한다. ③ \(s\) = 0으로 놓으면 두 곡선이 이상적인 직선과 겹친다. 직렬 부분이 조금만 있어도 GPU 앞에 CPU가 필요한 이유를 곡선에서 읽는다.</div>
     </div>
     <p>GPU는 구스타프손 쪽 세계에서 산다. 행렬 크기, 배치, 해상도를 칩에 맞춰 키운다. 그래도 암달은 사라지지 않는다. 커널 실행 사이의 동기화, 호스트 CPU가 하는 준비 작업, 리덕션의 마지막 단계, 앞 절의 웨이브 꼬리는 모두 \(s\)를 만든다. 칩이 커질수록 같은 \(s\)가 더 큰 손실이 된다.</p>
     <p class="why"><b>왜 이렇게 설계하는가.</b> GPU는 직렬 성능을 포기했으므로 직렬 부분은 옆에 붙은 CPU가 맡는다(이종 시스템). 칩 설계자는 직렬 비율을 줄이는 하드웨어에 투자한다. 커널 시작 지연을 줄이는 명령 큐, 블록 사이 동기화를 칩 안에서 하는 장치, CPU를 거치지 않는 칩간 통신이 그 예다. FLOPS를 늘린 만큼 이런 부분이 같이 빨라지지 않으면 늘어난 FLOPS는 놀게 된다.</p>
@@ -1164,30 +1166,56 @@
 
   /* ================================================== 7. 암달·구스타프손 */
   (function () {
-    let cv = null;
+    const S = window.SimKit;
+    let cv = null, ph = 0.3, a = [], g = [];
+    const id = []; for (let e = 0; e <= 5; e += 0.05) id.push([Math.pow(10, e), Math.pow(10, e)]);
     const gS = GP.range("am-s", (v) => v.toFixed(2) + " %", upd), gE = GP.range("am-e", (v) => v + " %", upd);
     const gN = GP.seg("am-n", upd);
     function upd() {
       const s = gS() / 100, N = Number(gN()), A = amdahl(s, N), G = gustafson(s, N), sf = serialFor(gE() / 100, N);
+      a = id.map((p) => [p[0], amdahl(s, p[0])]); g = id.map((p) => [p[0], gustafson(s, p[0])]);
       GP.stat("am-o-a", GP.fmt(A, 4) + "배 · " + pct(A / N));
       GP.stat("am-o-g", GP.fmt(G, 4) + "배");
       GP.stat("am-o-l", s > 0 ? GP.fmt(1 / s, 4) + "배" : "∞");
       GP.stat("am-o-n", "s ≤ " + GP.fmt(sf * 100, 3) + " %");
       cv && cv.redraw();
     }
+    // 한 판: 가로 = 실행 시간(끝까지를 한 폭으로), 세로 = 병렬 단위 N개. 켜진 넓이가 곧 병렬 효율이다
+    function gantt(ctx, x, y, w, h, o, P) {
+      const N = Number(gN()), ser = o.ser, bx = x + 12, bw = w - 24, by = y + 46, bh = h - 74, sx = bw * ser, t = Math.min(1, ph) * bw, row = Math.max(2.4, bh / N);
+      S.stage(ctx, x, y, w, h);
+      S.text(ctx, o.name, x + 12, y + 8, { size: 12, weight: 700, color: o.col, align: "left", baseline: "top" });
+      S.text(ctx, GP.fmt(o.S, 4) + "배", x + w - 12, y + 7, { size: 13, weight: 750, color: o.col, align: "right", baseline: "top" });
+      S.text(ctx, o.sub, x + 12, y + 26, { size: 11, color: P.dim, align: "left", baseline: "top" });
+      ctx.fillStyle = "#141d30"; ctx.fillRect(bx, by, bw, bh);
+      const par = (x1, al) => { if (x1 <= sx) return; ctx.fillStyle = S.alpha(o.glow, al); if (N <= 64) for (let i = 0; i < N; i++) ctx.fillRect(bx + sx, by + i * bh / N, x1 - sx, bh / N - 0.5); else { ctx.fillRect(bx + sx, by, x1 - sx, bh); ctx.fillStyle = "rgba(10,16,32,.28)"; for (let i = 1; i < 36; i++) ctx.fillRect(bx + sx, by + i * bh / 36, x1 - sx, 0.7); } };
+      par(bw, 0.28); par(t, 0.92);
+      if (sx > 0.3) {   // 직렬 구간: 단위 하나만 일하고 나머지는 논다
+        ctx.fillStyle = S.alpha("#ff6b6b", 0.35); ctx.fillRect(bx, by, Math.max(1, sx), row); ctx.fillStyle = "#ff6b6b"; ctx.fillRect(bx, by, Math.max(1, Math.min(sx, t)), row);
+        if (sx > 92) { S.text(ctx, "직렬: 1개만 일함", bx + sx / 2, by + 14, { size: 11, weight: 700, color: "#ff9c9c", align: "center", baseline: "middle" }); S.text(ctx, int(N - 1) + "개 대기", bx + sx / 2, by + bh / 2 + 6, { size: 11.5, weight: 600, color: "rgba(214,224,245,.75)", align: "center", baseline: "middle" }); }
+      }
+      ctx.strokeStyle = GP.isDark() ? "#fff" : "#ffd43b"; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(bx + t, by - 3); ctx.lineTo(bx + t, by + bh + 3); ctx.stroke();
+      if (bw - sx > 70) S.badge(ctx, int(N) + "개 모두 일함", bx + sx + (bw - sx) / 2, by + bh / 2, { size: 11.5, weight: 700, bg: "rgba(10,16,32,.72)", fg: "#fff", border: "rgba(255,255,255,.2)" });
+      const fy = by + bh + 14;
+      S.text(ctx, "직렬 시간 " + pct(ser), bx, fy, { size: 11, weight: 600, color: P.bad, align: "left", baseline: "middle" });
+      S.text(ctx, "효율 " + pct(o.S / N), bx + bw, fy, { size: 11.5, weight: 700, color: o.col, align: "right", baseline: "middle" });
+    }
     upd();
     cv = GP.canvas("#am-cv", (ctx, w, h) => {
-      const P = GP.palette(), s = gS() / 100, N = Number(gN()), a = [], g = [], id = [];
-      for (let e = 0; e <= 5; e += 0.05) { const n = Math.pow(10, e); a.push([n, amdahl(s, n)]); g.push([n, gustafson(s, n)]); id.push([n, n]); }
-      GP.chart(ctx, { x: 60, y: 26, w: w - 78, h: h - 70 }, {
+      const P = GP.palette(), nar = w < 460, s = gS() / 100, N = Number(gN()), A = amdahl(s, N), G = gustafson(s, N), pw = nar ? w - 16 : (w - 24) / 2, phh = nar ? 164 : 220;
+      gantt(ctx, 8, 6, pw, phh, { name: "암달: 같은 일을 나눈다", sub: "걸린 시간 = 혼자 할 때의 1/" + GP.fmt(A, 3), S: A, ser: s * A, col: P.accent, glow: "#5fdc8a" }, P);
+      gantt(ctx, nar ? 8 : 16 + pw, nar ? phh + 14 : 6, pw, phh, { name: "구스타프손: 일을 키운다", sub: "같은 시간에 한 일 = 혼자의 " + GP.fmt(G, 4) + "배", S: G, ser: s, col: P.link, glow: "#d58bea" }, P);
+      const by = (nar ? 2 * phh + 14 : phh + 6) + 32;
+      GP.chart(ctx, { x: 60, y: by, w: w - 78, h: h - by - 44 }, {
         x: [1, 1e5], y: [1, 1e5], logX: true, logY: true, xLabel: "병렬 단위 수 N", yLabel: "속도 향상 S",
-        series: [{ data: id, color: P.faint, dash: [4, 4], width: 1.4, label: "이상(S = N)" }, { data: g, color: P.ok, width: 2.2, label: "구스타프손(문제를 키움)" }, { data: a, color: P.accent, width: 2.4, label: "암달(고정 문제)" }],
+        series: [{ data: id, color: P.faint, dash: [4, 4], width: 1.4, label: "이상" }, { data: g, color: P.link, width: 2.2, label: "구스타프손" }, { data: a, color: P.accent, width: 2.4, label: "암달" }],
         vlines: [{ x: N, color: P.warn, label: "N = " + int(N) }],
         hlines: s > 0 ? [{ y: 1 / s, color: P.accent, label: "상한 1/s", align: "left" }] : [],
-        points: [{ x: N, y: amdahl(s, N), color: P.accent, r: 4 }, { x: N, y: gustafson(s, N), color: P.ok, r: 4 }],
-        legend: "above", hover: true,
+        points: [{ x: N, y: A, color: P.accent, r: 5 }, { x: N, y: G, color: P.link, r: 5 }],
+        legend: "above",
       });
-    }, { height: 260, hover: true });
+    }, { height: (w) => (w < 460 ? 620 : 500) });
+    S.animate(cv, (dt) => { ph += dt / 4; if (ph > 1.3) ph = 0; });
   })();
 
   /* ================================================== 8. 파이프라인 깊이 */

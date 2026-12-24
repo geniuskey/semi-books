@@ -10,7 +10,9 @@
 <meta name="description" content="AlGaN/GaN 계면의 자발·압전 분극이 만드는 2차원 전자 가스 밀도를 Al 조성·장벽 두께로 계산하고, p-GaN 게이트 증강형 HEMT의 문턱 전압과 좁은 게이트 창, 바디 다이오드 없는 3사분면 도통, 트래핑에 의한 동적 온저항, 필드 플레이트와 측면 소자의 전압 한계, GaN-on-Si 에피의 휨, Si·SiC와의 성능 지수 비교를 시뮬레이터와 3D HEMT 층 구조로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PW"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -300,7 +302,7 @@
         <div class="stat"><span class="k">10–90 % 상승</span><span class="v" id="gw-tr">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v" id="gw-ok">—</span></div>
       </div>
-      <div class="sim-note">게이트를 0 → \(V_{drv}\) → 끌 때 전압으로 바꾸는 펄스에 대한 RLC 응답을 해석해로 계산한다(\(\zeta \lt 1\) 감쇠 진동, \(\zeta = 1\) 임계, \(\zeta \gt 1\) 과감쇠). 빨간 점선은 절대 최대 +7 V, 노란 점선은 \(V_{th}\) 1.5 V. 해볼 것: ① 기본값(3 Ω, 5 nH)에서 꼭대기가 7 V를 살짝 넘는다. \(R_G\)를 6 Ω으로 올리면 넘지 않지만 상승이 느려져 스위칭 손실이 는다. ② \(L_G\)를 1 nH로 줄이면(드라이버를 소자 옆에 붙이거나 같은 칩에 집적) 같은 3 Ω에서도 링잉이 없다. 10절의 모놀리식 집적이 노리는 효과다. ③ 0 V로 끌 때 바닥에서 반동하는 진동이 \(V_{th}\)에 닿으면 잠깐 다시 켜질 수 있다. 음 바이어스(−2 ~ −3 V)는 이 여유를 넓히지만 3사분면 \(V_{SD}\)를 키운다(5절).</div>
+      <div class="sim-note">위 장면은 드라이버에서 나간 전류가 \(R_G\)와 \(L_G\)를 지나 게이트를 채우고 소스로 돌아오는 고리다. 점의 속도와 방향은 게이트 전류, 게이트의 부호 수는 전하, 채널의 파란 점은 켜짐을 나타내며 그래프의 큰 점과 같은 순간이다. 게이트를 0 → \(V_{drv}\) → 끌 때 전압으로 바꾸는 펄스에 대한 RLC 응답을 해석해로 계산한다(\(\zeta \lt 1\) 감쇠 진동, \(\zeta = 1\) 임계, \(\zeta \gt 1\) 과감쇠). 빨간 점선은 절대 최대 +7 V, 노란 점선은 \(V_{th}\) 1.5 V. 해볼 것: ① 기본값(3 Ω, 5 nH)에서 꼭대기가 7.1 V로 7 V를 살짝 넘는다. \(R_G\)를 6 Ω으로 올리면 넘지 않지만 상승이 2.5 ns에서 4.9 ns로 느려져 스위칭 손실이 는다. ② \(L_G\)를 1 nH로 줄이면(드라이버를 소자 옆에 붙이거나 같은 칩에 집적) 같은 3 Ω에서도 링잉이 없다. 10절의 모놀리식 집적이 노리는 효과다. ③ \(L_G\)를 20 nH로 늘리고 0 V로 끄면 바닥에서 1.3 V까지 반동한다. 이 진동이 \(V_{th}\)에 닿으면 잠깐 다시 켜질 수 있다. 음 바이어스(−2 ~ −3 V)는 이 여유를 넓히지만 3사분면 \(V_{SD}\)를 키운다(5절).</div>
     </div>
     <div class="callout warn"><strong>GaN 게이트의 세 가지 함정</strong> ① 프로브로 보는 게이트 파형은 칩 내부 게이트와 다르다. 패키지 안 공통 소스 인덕턴스 때문에 켈빈 소스 핀 없이 재면 링잉이 과소·과대평가된다(<a href="switching.html">10장</a>). ② 문턱이 낮고 \(C_{gd}/C_{gs}\) 비가 작지 않아 하프 브리지 반대편의 \(dv/dt\)(50–150 V/ns)가 밀러 전류로 꺼진 게이트를 1.5 V 넘게 밀어 올릴 수 있다. ③ 온도가 오르면 \(V_{th}\)가 약간 내려가 잡음 여유가 더 준다.</div>
   </section>
@@ -802,30 +804,110 @@
   }
   (function () {
     if (!$("gw-cv")) return;
-    let ready = false;
-    const re = () => ready && cv.redraw();
+    const S = window.SimKit;
+    let D = null, play = 0.12, phase = 0, flow = 0, hot = 0;
+    const re = () => { if (!D) return; solve(); cv.redraw(); };
     const gv = PW.range("gw-v", (v) => v.toFixed(1) + " V", re), gr = PW.range("gw-r", (v) => v.toFixed(1) + " Ω", re);
     const gl = PW.range("gw-l", (v) => v.toFixed(1) + " nH", re), gc = PW.range("gw-c", (v) => v.toFixed(2) + " nF", re);
     const go = PW.range("gw-off", (v) => v.toFixed(1) + " V", re);
-    const VTH = 1.5;
-    const cv = PW.canvas($("gw-cv"), (ctx, w, h) => {
-      const P = PW.palette(), V = gv(), R = gr(), L = gl() * 1e-9, C = gc() * 1e-9, Voff = go();
+    const VTH = 1.5, N = 1600;
+    function solve() {
+      const V = gv(), R = gr(), L = gl() * 1e-9, C = gc() * 1e-9, Voff = go();
       const w0 = 1 / Math.sqrt(L * C), z = (R / 2) * Math.sqrt(C / L);
       const tauS = z < 1 ? 1 / (z * w0) : 1 / (w0 * (z - Math.sqrt(z * z - 1)));
-      const T1 = PW.clamp(7 * tauS, 15e-9, 400e-9), Tt = 2 * T1, N = 1600;
-      const data = []; let pk = -1e9, lo = 1e9, iLo = 0, t10 = NaN, t90 = NaN;
+      const T1 = PW.clamp(7 * tauS, 15e-9, 400e-9), Tt = 2 * T1;
+      const data = []; let pk = -1e9, lo = 1e9, iLo = 0, t10 = NaN, t90 = NaN, tPk = 0;
       const vs = new Float64Array(N + 1);
       for (let i = 0; i <= N; i++) {
         const t = (i / N) * Tt - 0.08 * Tt;
         const v = Voff + (V - Voff) * (stepResp(t, z, w0) - stepResp(t - T1, z, w0));
         vs[i] = v; data.push([t * 1e9, v]);
-        if (t > 0 && t < T1) { if (v > pk) pk = v; if (isNaN(t10) && v >= Voff + 0.1 * (V - Voff)) t10 = t; if (isNaN(t90) && v >= Voff + 0.9 * (V - Voff)) t90 = t; }
+        if (t > 0 && t < T1) { if (v > pk) { pk = v; tPk = t; } if (isNaN(t10) && v >= Voff + 0.1 * (V - Voff)) t10 = t; if (isNaN(t90) && v >= Voff + 0.9 * (V - Voff)) t90 = t; }
         if (t >= T1 && v < lo) { lo = v; iLo = i; }
       }
       let reb = -1e9; for (let i = iLo; i <= N; i++) reb = Math.max(reb, vs[i]);
-      PW.chart(ctx, null, { x: [-0.08 * Tt * 1e9, 0.92 * Tt * 1e9], y: [Math.min(-5, Voff - 2), 10.5], xLabel: "시간 (ns)", yLabel: "칩 게이트 전압 v_GS (V)",
-        bands: [], series: [{ data, color: P.volt, width: 2.6 }],
-        hlines: [{ y: 7, color: P.bad, label: "절대 최대 +7 V", dash: [2, 2] }, { y: VTH, color: P.warn, label: "V_th 1.5 V" }, { y: V, color: P.faint }] });
+      // 루프 전류 i = C dv/dt (A)
+      const is = new Float64Array(N + 1), h = Tt / N; let im = 1e-9;
+      for (let i = 1; i < N; i++) { is[i] = C * (vs[i + 1] - vs[i - 1]) / (2 * h); im = Math.max(im, Math.abs(is[i])); }
+      D = { V, R, L, C, Voff, z, T1, Tt, data, vs, is, im, pk, tPk, lo, reb, t10, t90 };
+    }
+    // 게이트 루프: 드라이버 → R_G → L_G → 게이트, 켈빈 소스로 돌아온다. 배선 길이는 L_G에 비례한다
+    function loopScene(ctx, x0, y0, w, h, v, cur, P, narrow) {
+      const on = play * D.Tt - 0.08 * D.Tt >= 0 && play * D.Tt - 0.08 * D.Tt < D.T1, hemtW = narrow ? 128 : 196, drvW = narrow ? 62 : 84;
+      S.stage(ctx, x0, y0, w, h);
+      const dx = x0 + 10, top = y0 + 48, bot = y0 + h - 26, minGap = narrow ? 88 : 128, maxGap = w - hemtW - drvW - 20;
+      const gap = minGap + (maxGap - minGap) * (gl() - 0.5) / 19.5, hx = dx + drvW + gap, by = bot - (narrow ? 86 : 96);
+      const gx = hx + hemtW * 0.5;
+      const wire = [[dx + drvW, top], [gx, top], [gx, by - 26]], back = [[hx + 6, by - 2], [hx - 12, by - 2], [hx - 12, y0 + h - 12], [dx + drvW / 2, y0 + h - 12], [dx + drvW / 2, bot - 18]];
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      const line = (pts, c, lw) => { ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.lineJoin = "round"; ctx.beginPath(); pts.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](p[0], p[1])); ctx.stroke(); };
+      // 루프 안 자기장: 세기 ∝ |i|
+      const mag = Math.abs(cur) / D.im;
+      S.glow(ctx, (dx + drvW + hx) / 2, (top + y0 + h - 12) / 2, Math.max(40, gap * 0.62), P.amp, 0.42 * mag);
+      line(back, S.mat("cu")[1], 4);
+      // 드라이버
+      S.block(ctx, dx, top - 22, drvW, bot - top + 6, "mold", { r: 7 });
+      S.text(ctx, "드라이버", dx + drvW / 2, top - 11, { size: 11.5, weight: 650, color: "#e9eef8", align: "center", baseline: "middle" });
+      [[D.V, on], [D.Voff, !on]].forEach(([u, act], i) => {
+        const yy = top + 10 + i * (narrow ? 26 : 28);
+        S.badge(ctx, (u > 0 ? "+" : u < 0 ? "−" : "") + Math.abs(u).toFixed(1) + " V", dx + drvW / 2, yy, { bg: act ? P.volt : "rgba(255,255,255,.08)", fg: act ? (PW.isDark() ? "#0b1222" : "#fff") : "#aab6cc", border: "rgba(255,255,255,.18)", size: narrow ? 11 : 12, weight: 700 });
+      });
+      // 저항(지그재그)과 코일: 감은 수 ∝ L_G
+      const rw = narrow ? 32 : 40, rx = dx + drvW + (narrow ? 14 : 16);
+      ctx.strokeStyle = P.heat; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(rx, top);
+      for (let k = 0; k < 6; k++) ctx.lineTo(rx + rw * (k + 0.5) / 6, top + (k % 2 ? 7 : -7)); ctx.lineTo(rx + rw, top); ctx.stroke();
+      S.glow(ctx, rx + rw / 2, top, 26, P.heat, 0.55 * mag * mag);     // 저항의 열 ∝ i²
+      S.text(ctx, "R_G " + D.R.toFixed(1) + " Ω", rx + rw / 2, top - 13, { size: 11.5, weight: 650, color: P.text, align: "center", baseline: "bottom" });
+      const turns = Math.round(2 + gl() * 0.32), cw = Math.min(gx - rx - rw - 22, turns * 11), lx = rx + rw + Math.max(12, (gx - rx - rw - cw) / 2), tw = cw / turns;
+      [[wire[0], [rx, top]], [[rx + rw, top], [lx, top]], [[lx + cw, top], wire[1], wire[2]]].forEach((q) => line(q, S.mat("cu")[1], 4));
+      ctx.strokeStyle = S.mat("cu")[2]; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(lx, top);
+      for (let k = 0; k < turns; k++) ctx.arc(lx + (k + 0.5) * tw, top, tw / 2, Math.PI, 0); ctx.stroke();
+      S.text(ctx, "L_G " + gl().toFixed(1) + " nH", lx + cw / 2 + (narrow ? 8 : 0), top - 13, { size: 11.5, weight: 650, color: P.text, align: "center", baseline: "bottom" });
+      // GaN HEMT 단면
+      S.block(ctx, hx, by + 14, hemtW, bot - by - 14, "gan", { r: 4 });
+      S.block(ctx, hx, by, hemtW, 14, "nitride"); S.block(ctx, hx + 5, by - 12, 28, 20, "metal", { label: "S", size: 11, r: 2 }); S.block(ctx, hx + hemtW - 33, by - 12, 28, 20, "metal", { label: "D", size: 11, r: 2 });
+      const gw = narrow ? 34 : 46, over = v > 7;
+      S.block(ctx, gx - gw / 2, by - 14, gw, 14, "p"); S.block(ctx, gx - gw / 2 + 4, by - 26, gw - 8, 12, "metal");
+      if (hot > 0.02) S.glow(ctx, gx, by - 8, 44, P.bad, Math.min(1, hot));
+      // 2DEG: 접근부는 늘 있고, 게이트 아래는 v_GS가 V_th를 넘은 만큼만 채워진다
+      const ch = by + 19, open = PW.clamp((v - VTH) / 4.5, 0, 1.3), nE = Math.floor(hemtW / 9);
+      for (let k = 0; k < nE; k++) {
+        const u = ((k + flow) % nE) / nE, px = hx + 5 + u * (hemtW - 10), under = Math.abs(px - gx) < gw / 2 + 2;
+        if (under && open < 0.04) continue;
+        ctx.globalAlpha = under ? Math.min(1, 0.25 + open) : 0.95; S.ball(ctx, px, ch, 2.7, P.electron); ctx.globalAlpha = 1;
+      }
+      // 게이트 커패시터의 전하: 개수 ∝ |v_GS|
+      const nq = Math.min(6, Math.round(Math.abs(v) * 0.75));
+      for (let k = 0; k < nq; k++) S.text(ctx, v > 0 ? "+" : "−", gx + (k - (nq - 1) / 2) * (gw - 6) / 6, by - 6.5, { size: 11, weight: 800, color: "#fff", align: "center", baseline: "middle" });
+      S.text(ctx, narrow ? "GaN" : "GaN HEMT", hx + hemtW / 2, bot - 11, { size: 11.5, weight: 650, color: PW.isDark() ? "#f3f6fb" : "#1a2233", align: "center", baseline: "middle" });
+      S.text(ctx, v >= VTH ? "채널 켜짐" : "채널 꺼짐", hx + hemtW / 2, bot - (narrow ? 26 : 28), { size: 11, weight: 650, color: PW.isDark() ? "#f3f6fb" : "#1a2233", align: "center", baseline: "middle" });
+      // 전하 흐름: 점의 속도 ∝ i, 방향이 바뀌면 거꾸로 돈다
+      [wire, back].forEach((pts) => {
+        let len = 0; const seg = pts.slice(1).map((p, i) => { const l = Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]); len += l; return l; });
+        for (let s = ((phase * 17) % 17 + 17) % 17; s < len; s += 17) {
+          let a = s, i = 0; while (a > seg[i] && i < seg.length - 1) { a -= seg[i]; i++; }
+          const f = a / seg[i], px = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, py = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f;
+          if (py === top && ((px > rx - 2 && px < rx + rw + 2) || (px > lx - 2 && px < lx + cw + 2))) continue;
+          ctx.fillStyle = PW.isDark() ? "#fff3c9" : "#5a2305"; ctx.beginPath(); ctx.arc(px, py, 1.7, 0, 6.3); ctx.fill();
+        }
+      });
+      ctx.restore();
+      S.caption(ctx, narrow ? "게이트 루프" : "게이트 루프 · 배선 길이는 L_G에 비례", x0 + 10, y0 + 7);
+      S.text(ctx, "v_{GS} " + v.toFixed(2).replace("-", "−") + " V", x0 + w - 10, y0 + 6, { size: 13, weight: 750, color: over ? P.bad : P.volt, align: "right", baseline: "top" });
+      S.text(ctx, "i_G " + (Math.abs(cur) < 0.005 ? "" : cur > 0 ? "+" : "−") + Math.abs(cur).toFixed(2) + " A", x0 + w - (narrow ? 96 : 112), y0 + 7, { size: 11.5, weight: 650, color: P.amp, align: "right", baseline: "top" });
+    }
+    const cv = PW.canvas($("gw-cv"), (ctx, w, h) => {
+      if (!D) solve();
+      const P = PW.palette(), narrow = w < 460, sh = narrow ? 236 : 232, i = Math.round(play * N), v = D.vs[i];
+      loopScene(ctx, 8, 8, w - 16, sh - 8, v, D.is[i], P, narrow);
+      const y0 = Math.min(-5, D.Voff - 2), Tt = D.Tt * 1e9;
+      PW.chart(ctx, { x: 50, y: sh + 16, w: w - 66, h: h - sh - 62 }, { x: [-0.08 * Tt, 0.92 * Tt], y: [y0, 10.5], xLabel: "시간 (ns)", yLabel: "칩 게이트 전압 v_{GS} (V)",
+        hbands: [{ y0: VTH, y1: 7, color: S.alpha(P.ok, 0.1) }, { y0: 7, y1: 10.5, color: S.alpha(P.bad, 0.13) }],
+        series: [{ data: D.data, color: S.alpha(P.volt, 0.45), width: 2 }, { data: D.data.slice(0, i + 1), color: P.volt, width: 3 }],
+        hlines: [{ y: 7, color: P.bad, label: "절대 최대 +7 V", dash: [2, 2] }, { y: VTH, color: P.warn, label: "V_{th} 1.5 V", labelPos: "below" }, { y: D.V, color: P.faint }],
+        vlines: [{ x: D.data[i][0], color: P.faint, dash: [2, 3] }],
+        points: (D.pk > D.V * 1.004 ? [{ x: D.tPk * 1e9, y: D.pk, color: D.pk > 7 ? P.bad : P.volt, r: 3.5, label: "꼭대기 " + D.pk.toFixed(1) + " V" }] : []).concat([{ x: D.data[i][0], y: v, color: v > 7 ? P.bad : P.volt, r: 6 }]) });
+      const { z, pk, lo, reb, t10, t90 } = D;
       PW.stat("gw-z", z.toFixed(2) + (z < 1 ? " (진동)" : z < 1.001 ? " (임계)" : " (과감쇠)"));
       PW.stat("gw-pk", pk.toFixed(2) + " V");
       PW.stat("gw-lo", lo.toFixed(2) + " → " + reb.toFixed(2) + " V");
@@ -835,8 +917,14 @@
       else if (reb > VTH) { msg = "끈 뒤 재점호 위험"; c = "bad"; }
       else if (pk > 6.5 || reb > VTH - 0.5) { msg = "여유 빠듯"; c = "warn"; }
       PW.stat("gw-ok", msg); setCls("gw-ok", c);
-    }, { aspect: 0.5, minHeight: 260, maxHeight: 380 });
-    ready = true;
+    }, { height: (w) => (w < 460 ? 500 : 510) });
+    function step(dt) {
+      play += dt / 9; if (play > 1) play = 0;
+      const i = Math.round(play * N);
+      phase += dt * 5.5 * D.is[i] / D.im; if (D.vs[i] > VTH) flow += dt * 4;
+      hot += ((D.vs[i] > 7 ? 1 : 0) - hot) * Math.min(1, dt * 7);
+    }
+    solve(); cv.redraw(); S.animate(cv, step);
   })();
 
   /* ================= 4. 3사분면 도통 ================= */

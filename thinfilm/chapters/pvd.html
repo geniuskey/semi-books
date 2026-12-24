@@ -10,7 +10,9 @@
 <meta name="description" content="증기압과 헤르츠-크누센 증발 플럭스, 코사인 분포와 두께 분포, 시그문트·야마무라 스퍼터 수율과 문턱 에너지, 파셴 곡선과 DC·RF 방전, 마그네트론의 E×B 자기 가둠과 레이스트랙 침식, 스퍼터 원자의 열평형화와 증착 속도를 3D 마그네트론과 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TF"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -278,7 +280,7 @@
         <div class="stat"><span class="k">개시 전압 V<sub>b</sub></span><span class="v pv-v" id="pa-o-v">—</span></div>
         <div class="stat"><span class="k">곡선 최소점</span><span class="v" id="pa-o-min">—</span></div>
       </div>
-      <div class="sim-note">경로 배율은 \(10^{x}\)(1–300배). 마그네트론에서 전자가 실제로 달리는 길이를 늘리는 효과를 \(d_{eff} = d \times\) 배율로 근사했다(엄밀한 모델은 아니며 개념 확인용). 해볼 것: ① TF-300 조건(3 mTorr, 6 cm, pd = 0.018 Torr·cm)은 점선 점근선 왼쪽: 자석 없이는 수 kV를 걸어도 방전이 안 선다. ② 경로 배율을 30–100배로 올리면 100–200 V 근처에서도 방전할 수 있다. ③ 같은 기체에서 압력을 100 mTorr로 올리면 자석 없이도 방전하지만, 원자가 기체와 충돌해 막질이 나빠진다(6절).</div>
+      <div class="sim-note">타깃에서 나온 전자(하늘색)가 웨이퍼 쪽으로 가며 Ar을 이온(주황)으로 만드는 모습이다. 오른쪽 막대는 전자 하나가 만들 수 있는 이온 수이고, 이온이 다시 전자를 떼어 내려면 1/γ개가 필요하다. 막대가 노란 선을 넘어야 방전이 선다. 마그네트론에서 전자가 실제로 달리는 길이를 늘리는 효과는 간격 d에 경로 배율(1–300배)을 곱해 근사했다(엄밀한 모델은 아니며 개념 확인용). 해볼 것: ① TF-300 조건(3 mTorr, 6 cm, pd = 0.018 Torr·cm)은 붉은 점화 불가 구간에 있다. 자석 없이는 수 kV를 걸어도 방전이 안 선다. ② 경로 배율을 30–100배로 올리면 전자가 자기력선에 갇혀 맴돌고, 100–200 V 근처에서도 방전할 수 있다. ③ 배율을 1로 되돌리고 압력을 100 mTorr로 올리면 자석 없이도 106 V에서 방전하지만, 원자가 기체와 충돌해 막질이 나빠진다(6절).</div>
     </div>
 
     <h3>RF 스퍼터링과 자기 바이어스</h3>
@@ -808,26 +810,114 @@
     var gG = TF.range("pa-g", function (v) { return v.toFixed(3); }, draw);
     var gM = TF.range("pa-m", function (v) { return "×" + TF.fmt(Math.pow(10, v), 3); }, draw);
     function Vb(pd, g) { var den = Math.log(A * pd) - Math.log(Math.log(1 + 1 / g)); return den > 0.02 ? B * pd / den : Infinity; }
-    var cv = TF.canvas($("pa-cv"), function (ctx, w, h) {
-      var P = TF.palette(), g = gG(), p = Math.pow(10, gP()) / 1000, d = gD(), M = Math.pow(10, gM());
-      var pd = p * d, pde = pd * M, data = [];
-      var ll = Math.log(Math.log(1 + 1 / g)), pdA = Math.exp(ll) / A, pdMin = Math.E * Math.exp(ll) / A, vMin = B * pdMin;
-      for (var i = 0; i <= 400; i++) { var x = Math.pow(10, -3 + 5 * i / 400); var v = Vb(x, g); data.push([x, v < 1e5 ? v : NaN]); }
-      var v0 = Vb(pd, g), v1 = Vb(pde, g);
-      TF.chart(ctx, null, {
-        x: [1e-3, 100], y: [0, 2000], logX: true, xLabel: "pd (Torr·cm)", yLabel: "개시 전압 V_b (V)",
-        series: [{ data: data, color: P.accent, width: 2.6 }],
-        vlines: [{ x: pdA, color: P.faint, label: "점근선" }, { x: pd, color: P.dim, label: "실제" }].concat(M > 1.01 ? [{ x: pde, color: P.bad, label: "유효" }] : []),
-        hlines: [{ y: 600, color: P.warn, label: "마그네트론 운전 300–600 V" }],
-        points: [{ x: pd, y: isFinite(v0) ? Math.min(v0, 1990) : 1990, color: P.dim, r: 5 }].concat(M > 1.01 ? [{ x: pde, y: isFinite(v1) ? Math.min(v1, 1990) : 1990, color: P.bad, r: 6 }] : [])
-      });
+    // 장면: 전자 하나가 음극에서 나와 양극까지 가는 동안 이온을 몇 개 만드는가.
+    // 거리만큼 갈 때 전자 수는 e^G배, G = αd. 전압이 V_b면 G = ln(1 + 1/γ), 경로가 모자라면 전압을 아무리 올려도 G는 A·pd까지다.
+    var S = window.SimKit, rnd = S.rng(17), el = [], ion = [], spark = [], st = {}, due = 0, clock = 0, gas = [];
+    for (var i0 = 0; i0 < 200; i0++) gas.push([rnd(), rnd()]);
+    function solve() {
+      var g = gG(), p = Math.pow(10, gP()) / 1000, d = gD(), M = Math.pow(10, gM()), key = [g, p, d, M].join();
+      if (st.key === key) return;
+      var pd = p * d, pde = pd * M, need = Math.log(1 + 1 / g), v0 = Vb(pd, g), v1 = Vb(pde, g), vv = M > 1.01 ? v1 : v0, pde1 = M > 1.01 ? pde : pd;
+      var data = []; for (var i = 0; i <= 400; i++) { var x = Math.pow(10, -3 + 5 * i / 400), v = Vb(x, g); data.push([x, v < 1e5 ? v : NaN]); }
+      st = { key: key, g: g, p: p, d: d, M: M, pd: pd, pde: pde, v0: v0, v1: v1, vv: vv, data: data, pdA: need / A, pdMin: Math.E * need / A, trap: M > 1.3, on: A * pde1 > need,
+        G: Math.min(A * pde1, need), ions: Math.exp(Math.min(A * pde1, 40)) - 1, need: 1 / g };
+      el = []; ion = []; spark = [];
       TF.stat("pa-o-pd", TF.fmt(pd, 3) + " Torr·cm");
       TF.stat("pa-o-pe", TF.fmt(pde, 3) + " Torr·cm");
-      var vv = M > 1.01 ? v1 : v0;
       setV("pa-o-v", !isFinite(vv) || vv > 5000 ? "bad" : vv > 1000 ? "warn" : "ok", !isFinite(vv) ? "점화 불가 (분모 ≤ 0)" : vv > 5000 ? TF.fmt(vv / 1000, 3) + " kV (비실용)" : Math.round(vv) + " V");
-      TF.stat("pa-o-min", TF.fmt(pdMin, 3) + " Torr·cm, " + Math.round(vMin) + " V");
-    }, { aspect: 0.56, maxHeight: 410, minHeight: 260 });
-    function draw() { cv.redraw(); }
+      TF.stat("pa-o-min", TF.fmt(st.pdMin, 3) + " Torr·cm, " + Math.round(B * st.pdMin) + " V");
+    }
+    // 전자 하나: q는 경로 진행률(0 음극 → 1 양극). 가로 위치 단위는 −1~1(타깃 반폭)
+    function electron(q, x, side, ph) { if (el.length < 110) el.push({ q: q, x: x, side: side || (rnd() < 0.5 ? -1 : 1), ph: ph == null ? rnd() * 6.283 : ph, w: 0.7 + 0.6 * rnd(), tail: [] }); }
+    var TR = 0.86;   // 자석이 있으면 경로의 대부분을 타깃 앞 고리에서 쓴다
+    function pos(e) {   // → [가로 −1~1, 세로 0~1(간격), 고리 안 여부]
+      if (!st.trap || e.q > TR) { var q = st.trap ? (e.q - TR) / (1 - TR) : e.q, y0 = st.trap ? e.y0 || 0.15 : 0; return [e.x + 0.02 * Math.sin(e.ph + q * 40), y0 + (1 - y0) * q]; }
+      return null;
+    }
+    function step(dt) {
+      clock += dt; due += dt * (st.on ? 5 : 3);
+      while (due > 1) { due -= 1; electron(0, st.trap ? 0 : 1.8 * rnd() - 0.9); }
+      var v = st.trap ? 0.26 : 0.62, born = [];
+      el.forEach(function (e) {
+        var dq = v * e.w * dt; e.q += dq;
+        if (rnd() < 1 - Math.exp(-st.G * dq)) born.push(e);   // 이온화: 전자 하나와 이온 하나가 더 생긴다
+      });
+      born.forEach(function (e) { var c = e.px ? [e.px, e.py] : null; if (!c) return; electron(e.q, e.x, e.side, e.ph + 1.5 + rnd() * 3); spark.push({ x: c[0], y: c[1], t: 0 }); if (ion.length < 130) ion.push({ x: c[0], y: c[1], v: 0 }); });
+      el = el.filter(function (e) { return e.q < 1; });
+      spark = spark.filter(function (s) { s.t += dt; return s.t < 0.35; });
+      ion = ion.filter(function (s) { s.v += 150 * dt; s.y -= Math.min(60, 14 + s.v) * dt; return s.y > (st.yc || 0); });
+    }
+    function chamber(ctx, x0, y0, w, h, P) {
+      var mw = Math.min(150, w * 0.32), cw = w - mw, cx = x0 + cw / 2, hw = Math.min(170, cw / 2 - 16), k = (h - 92) / 10, yc = y0 + 58, ya = yc + st.d * k, lt = "#c5d1ea", i;
+      st.yc = yc;
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      var n = Math.round(6 * Math.sqrt(st.p * 1000));   // 기체 원자: 압력의 제곱근에 비례
+      for (i = 0; i < Math.min(200, n); i++) { ctx.fillStyle = "rgba(150,170,215,.34)"; ctx.beginPath(); ctx.arc(x0 + 8 + gas[i][0] * (cw - 12), yc + 4 + gas[i][1] * (y0 + h - yc - 12), 1.5, 0, 6.283); ctx.fill(); }
+      // 플라스마 빛
+      var R = Math.min(hw * 0.42, Math.max(6, st.d * k * 0.8)), lx = hw * 0.5;
+      if (st.on) {
+        if (st.trap) [-1, 1].forEach(function (s) { S.glow(ctx, cx + s * lx, yc + R * 0.45, R * 1.35, "#a07bff", 0.62 + 0.06 * Math.sin(clock * 3)); });
+        else { ctx.save(); ctx.beginPath(); ctx.rect(cx - hw - 20, yc, 2 * hw + 40, Math.max(1, ya - yc)); ctx.clip(); S.plasma(ctx, cx - hw - 20, yc - 6, 2 * hw + 40, ya - yc + 12, "#a07bff", 0.75, clock); ctx.restore(); }
+      }
+      if (st.trap) {   // 자석과 자기력선
+        var mh = 15, my = yc - 13 - mh;
+        [[-1, "N"], [0, "S"], [1, "N"]].forEach(function (m) { var c = m[1] === "N" ? "#c8505a" : "#4a7fd0", bw = hw * 0.26; S.rrect(ctx, cx + m[0] * 2 * lx * 0.92 - bw / 2, my, bw, mh, 2); ctx.fillStyle = c; ctx.fill(); S.text(ctx, m[1], cx + m[0] * 2 * lx * 0.92, my + mh / 2 + 0.5, { size: 11, weight: 700, color: "#fff", align: "center", baseline: "middle" }); });
+        ctx.strokeStyle = "rgba(190,205,240,.38)"; ctx.lineWidth = 1;
+        [-1, 1].forEach(function (s) { [0.55, 0.85, 1.15].forEach(function (f) { ctx.beginPath(); ctx.ellipse(cx + s * lx, yc, R * f * 1.05, R * f * 0.95, 0, 0, Math.PI); ctx.stroke(); }); });
+      }
+      S.block(ctx, cx - hw, yc - 12, 2 * hw, 12, "al", { r: 2 });
+      var fl = y0 + h - 2; S.block(ctx, cx - hw * 0.2, ya + 33, hw * 0.4, fl - ya - 33, "metal", { alpha: 0.34, edge: false }); S.block(ctx, cx - hw * 0.86, ya + 9, hw * 1.72, Math.min(24, fl - ya - 9), "metal", { r: 3, alpha: 0.6 });   // 웨이퍼 스테이지
+      S.block(ctx, cx - hw, ya, 2 * hw, 8, "si", { r: 2 });
+      // 이온과 전자
+      ion.forEach(function (s) { S.ball(ctx, s.x, s.y, 2.8, "#ff9a6b"); });
+      spark.forEach(function (s) { S.glow(ctx, s.x, s.y, 5 + 26 * s.t, "#ffe9b0", 0.7 * (1 - s.t / 0.35)); });
+      el.forEach(function (e) {
+        var c = pos(e), X, Y;
+        if (c) { X = cx + c[0] * hw * 0.94; Y = yc + c[1] * (ya - yc); }
+        else {   // 자기력선을 타고 오가며 감돈다
+          var u = Math.sin(e.ph + e.q * 34 * e.w) * 1.15, rr = R * (0.85 + 0.17 * Math.cos(e.ph * 3 + e.q * 330)), th = Math.PI / 2 + u;
+          X = cx + e.side * lx + rr * 1.05 * Math.cos(th) + 3 * Math.sin(e.q * 330); Y = yc + Math.max(2, rr * 0.95 * Math.sin(th)); e.x = (X - cx) / (hw * 0.94); e.y0 = S.clamp((Y - yc) / Math.max(1, ya - yc), 0, 0.95);
+        }
+        e.px = X; e.py = Y; e.tail.push([X, Y]); if (e.tail.length > (st.trap ? 16 : 12)) e.tail.shift();
+        ctx.strokeStyle = "rgba(120,220,255,.42)"; ctx.lineWidth = 1.1; ctx.beginPath(); e.tail.forEach(function (t, j) { ctx[j ? "lineTo" : "moveTo"](t[0], t[1]); }); ctx.stroke();
+        S.ball(ctx, X, Y, 2.2, "#7fe0ff");
+      });
+      S.text(ctx, st.trap ? "타깃(음극) + 뒤쪽 자석" : "타깃(음극), 자석 없음", x0 + 12, y0 + 8, { size: 11.5, weight: 650, color: lt, align: "left", baseline: "top" });
+      S.text(ctx, "웨이퍼(양극 쪽)", cx, Math.min(ya + 13, y0 + h - 15), { size: 11, weight: 600, color: "#f1f5ff", align: "center", baseline: "top" });
+      if (st.d * k > 26) { S.arrow(ctx, cx - hw - 7, yc + 1, cx - hw - 7, ya - 1, { both: true, color: "#93a3c4", width: 1, head: 5 }); }
+      // 오른쪽 계기: 전자 하나가 만드는 이온 수 대 필요한 수(로그 눈금 0.1~1000)
+      var gx = x0 + cw + mw * 0.36, gy = y0 + 66, gh = h - 112, bw = 22, U = function (v) { return gy + gh * (1 - S.clamp((Math.log10(Math.max(v, 1e-9)) + 1) / 4, 0, 1)); }, col = st.on ? "#5fd6a2" : "#ff7f86";
+      S.text(ctx, "전자 하나가", x0 + cw + mw / 2, y0 + 8, { size: 11.5, weight: 650, color: lt, align: "center", baseline: "top" });
+      S.text(ctx, "만들 수 있는 이온", x0 + cw + mw / 2, y0 + 23, { size: 11.5, weight: 650, color: lt, align: "center", baseline: "top" });
+      S.rrect(ctx, gx - bw / 2, gy, bw, gh, 4); ctx.fillStyle = "rgba(255,255,255,.07)"; ctx.fill();
+      ctx.save(); S.rrect(ctx, gx - bw / 2, gy, bw, gh, 4); ctx.clip(); ctx.fillStyle = S.alpha(col, 0.85); ctx.fillRect(gx - bw / 2, U(st.ions), bw, gy + gh - U(st.ions)); ctx.restore();
+      [0.1, 1, 10, 100, 1000].forEach(function (v) { S.text(ctx, String(v), gx - bw / 2 - 5, U(v), { size: 11, color: "#93a3c4", align: "right", baseline: "middle" }); });
+      var yn = U(st.need); ctx.strokeStyle = "#ffd27a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(gx - bw / 2 - 2, yn); ctx.lineTo(gx + bw / 2 + 5, yn); ctx.stroke();
+      S.text(ctx, "필요", gx + bw / 2 + 8, yn - 7, { size: 11, weight: 650, color: "#ffd27a", align: "left", baseline: "middle" });
+      S.text(ctx, "1/γ=" + TF.fmt(st.need, 3), gx + bw / 2 + 8, yn + 7, { size: 11, weight: 650, color: "#ffd27a", align: "left", baseline: "middle" });
+      var ok = st.on && isFinite(st.vv) && st.vv <= 5000;
+      S.badge(ctx, ok ? "V_b " + Math.round(st.vv) + " V에서 방전" : st.on ? "수 kV 이상 필요" : "방전이 서지 않음", x0 + cw + mw / 2 - 4, y0 + h - 18, { size: 11, bg: "rgba(8,12,24,.7)", fg: col, border: S.alpha(col, 0.6) });
+    }
+    var cv = TF.canvas($("pa-cv"), function (ctx, w, h) {
+      solve();
+      var P = TF.palette(), nar = w < 460, sh = nar ? 290 : 296, M = st.M;
+      chamber(ctx, 8, 8, w - 16, sh - 8, P);
+      var by = sh + 22, close = M > 1.01 && Math.abs(Math.log10(st.pd / st.pdA)) < 0.3;
+      TF.chart(ctx, { x: 58, y: by, w: w - 76, h: h - by - 46 }, {
+        x: [1e-3, 100], y: [0, 2000], logX: true, xLabel: "pd (Torr·cm)", yLabel: "개시 전압 V_b (V)", yTicks: 4,
+        series: [{ data: st.data, color: P.accent, width: 2.6 }],
+        bands: [{ x0: 1e-3, x1: st.pdA, color: S.alpha(P.bad, 0.09), label: "점화 불가", labelPos: "bottom", labelColor: P.bad }],
+        hbands: [{ y0: 300, y1: 600, color: S.alpha(P.warn, 0.16) }],
+        vlines: [{ x: st.pd, color: P.dim, label: M > 1.01 && !close ? "실제" : "" }].concat(M > 1.01 ? [{ x: st.pde, color: P.bad, label: "유효" }] : []),
+        points: [{ x: st.pd, y: isFinite(st.v0) ? Math.min(st.v0, 1880) : 1880, color: P.dim, r: 5 }].concat(M > 1.01 ? [{ x: st.pde, y: isFinite(st.v1) ? Math.min(st.v1, 1880) : 1880, color: P.bad, r: 6 }] : []),
+        after: function (c, m) { S.text(c, (nar ? "" : "마그네트론 ") + "운전 300–600 V", m.X(1.4), m.Y(450), { size: 11, weight: 600, color: P.warn, align: "center", baseline: "middle", halo: true }); }
+      });
+    }, { height: function (w) { return w < 460 ? 540 : 520; } });
+    function draw() { solve(); warm(); cv.redraw(); }
+    function warm() { for (var i = 0; i < 90; i++) { step(0.03); el.forEach(place); } }
+    function place(e) { if (!e.px) { e.px = 0; } }
+    draw();
+    S.animate(cv, step);
   })();
 
   /* =============================================================

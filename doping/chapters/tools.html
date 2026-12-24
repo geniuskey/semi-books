@@ -10,7 +10,9 @@
 <meta name="description" content="고전류, 중전류, 고에너지, 플라스마 도핑. 에너지-도즈 지도 위에서 장비와 용도를 짝짓고, 빔 전류와 도즈로 웨이퍼 한 장의 주입 시간과 생산성을 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -92,7 +94,7 @@
         <div class="stat"><span class="k">시간당 웨이퍼</span><span class="v" id="tp-o-w">—</span></div>
         <div class="stat"><span class="k">무엇이 묶나</span><span class="v s" id="tp-o-b">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 도즈 10¹⁵, 전류 2 mA(DB-20). 가장자리 넘침까지 훑는 주입 시간이 약 74초, 교체 10초를 더해 시간당 40장 남짓이다. ② 같은 도즈에서 전류를 0.2 mA로 줄인다(저에너지에서 전류를 잃은 경우). 처리량이 열 배 가까이 준다. 저에너지 고전류가 돈이 되는 이유다. ③ 도즈 10¹²로 내린다. 주입은 1초도 안 걸리고 처리량은 교체 시간이 정한다. 중전류 장비의 사정이다. ④ 도즈 10¹⁶이면 2 mA 고전류로도 10분 넘게, 10¹⁷이면 두 시간 넘게 걸린다. 플라스마 도핑이 필요해지는 영역이다.</div>
+      <div class="sim-note">위 장면은 위에서 본 주입 장비다. 웨이퍼 한 장의 주기(주입 + 교체)를 5초로 줄여 되풀이하고, 점선 원이 가장자리 넘침까지 훑는 면적이다. 가운데 띠는 주입과 교체 시간을 실제 비율로 늘어놓은 것이고, 오른쪽 FOUP은 한 시간에 나오는 장수다. 해볼 것: ① 도즈 10¹⁵, 전류 2 mA(DB-20). 가장자리 넘침까지 훑는 주입 시간이 약 74초, 교체 10초를 더해 시간당 40장 남짓이다. ② 같은 도즈에서 전류를 0.2 mA로 줄인다(저에너지에서 전류를 잃은 경우). 처리량이 열 배 가까이 준다. 저에너지 고전류가 돈이 되는 이유다. ③ 도즈 10¹²로 내린다. 주입은 1초도 안 걸리고 처리량은 교체 시간이 정한다. 중전류 장비의 사정이다. ④ 도즈 10¹⁶이면 2 mA 고전류로도 10분 넘게, 10¹⁷이면 두 시간 넘게 걸린다. 플라스마 도핑이 필요해지는 영역이다.</div>
       <div class="sim-note model">1가 이온, 훑는 면적 = 웨이퍼 면적 × 1.3(가장자리 넘침), 빔 전류 일정. 실제 장비의 처리량은 빔 설정 시간, 틸트·회전 단계, 다회 스캔, 진공 회복 시간에 따라 크게 다르다.</div>
     </div>
   </section>
@@ -206,28 +208,87 @@
 
   /* ---------------------------------------------------------- 2. 처리량 */
   (function () {
+    const S = SimKit;
     const sD = DB.range("tp-d", (v) => DP.sci(Math.pow(10, v)) + " cm⁻²", draw);
     const sI = DB.range("tp-i", (v) => { const I = Math.pow(10, v); return I < 1 ? (I * 1000).toPrecision(2) + " µA" : I.toPrecision(2) + " mA"; }, draw);
     const sO = DB.range("tp-o", (v) => v + " s", draw);
     const wf = DB.seg("tp-w", draw);
-    const cv = DB.canvas("#tp-cv", (ctx, w, h) => {
-      const P = DB.palette();
+    const CYC = 5;   // 웨이퍼 한 장의 주기를 5초로 재생
+    let sim = null, clock = 0;
+    function solve() {
       const d = Math.pow(10, sD()), I = Math.pow(10, sI()) * 1e-3, ov = sO(), D = +wf() / 10;
       const A = Math.PI * (D / 2) ** 2 * 1.3;
       const Q = d * A * DP.q, t = Q / I, wph = 3600 / (t + ov);
+      sim = { d, I, ov, D, A, Q, t, wph, fi: t / (t + ov) };
+    }
+    const fT = (s) => (s < 1 ? (s * 1000).toPrecision(2) + " ms" : s < 120 ? s.toPrecision(3) + " s" : s < 7200 ? (s / 60).toPrecision(3) + "분" : (s / 3600).toPrecision(3) + "시간");
+    function foup(ctx, x, y, w, h, fill, name, P) {
+      S.rrect(ctx, x, y, w, h, 5); ctx.fillStyle = S.alpha(S.mat("metal")[1], 0.3); ctx.fill(); ctx.strokeStyle = S.mat("metal")[2]; ctx.lineWidth = 1.3; ctx.stroke();
+      for (let i = 0; i < 25; i++) { const yy = y + h - 5 - (i + 0.5) * (h - 10) / 25; ctx.fillStyle = fill(i) ? P.accent : S.alpha(P.text, 0.13); ctx.fillRect(x + 5, yy - 0.9, w - 10, 1.8); }
+      S.text(ctx, name, x + w / 2, y - 9, { size: 11, weight: 650, color: P.dim, align: "center", baseline: "middle" });
+    }
+    // 위에서 본 주입 장비. 주기의 앞 fi 동안 빔을 훑고 나머지 동안 웨이퍼를 바꾼다.
+    function scene(ctx, x0, y0, w, h, P) {
+      const nar = w < 420, u = (clock % CYC) / CYC, fi = S.clamp(sim.fi, 0.004, 0.996), im = u < fi, p = im ? u / fi : 1, ex = im ? 0 : (u - fi) / (1 - fi), dark = DB.isDark();
+      const R = (nar ? 46 : 66) * (sim.D / 30), cx = x0 + w * (nar ? 0.6 : 0.6), cy = y0 + h * 0.5, vx = x0 + w * (nar ? 0.38 : 0.4), src = x0 + 8;
+      S.stage(ctx, x0, y0, w, h);
+      // 공정 챔버
+      const cw = R * 2 + (nar ? 30 : 54); S.rrect(ctx, cx - cw / 2, y0 + 26, cw, h - 40, 12); const g = ctx.createLinearGradient(0, y0, 0, y0 + h); g.addColorStop(0, "#16213a"); g.addColorStop(1, "#080d18"); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = S.alpha(P.text, 0.25); ctx.lineWidth = 1; ctx.stroke();
+      // 웨이퍼와 넘침 영역(면적 × 1.3)
+      const mv = im ? 0 : ex, off = mv < 0.5 ? S.ease(mv * 2) * (w * 0.55) : (S.ease(mv * 2 - 1) - 1) * -(w * 0.55), after = mv >= 0.5, wx = cx + (im ? 0 : off);
+      const Rs = R * Math.sqrt(1.3), sx = cx - Rs, dose = im ? p : after ? 0 : 1;
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
+      ctx.globalAlpha = im ? 1 : 1 - 0.55 * Math.sin(Math.PI * mv);
+      S.wafer(ctx, wx, cy, R);
+      ctx.save(); ctx.beginPath(); ctx.arc(wx, cy, R - 0.8, 0, 7); ctx.clip(); ctx.fillStyle = S.alpha("#7048e8", 0.12 + 0.6 * dose); if (dose > 0) ctx.fillRect(wx - R, cy - R, 2 * R, 2 * R); ctx.restore();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(200,212,240,.6)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, Rs, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      // 리본 빔: 두께와 밝기는 전류의 로그
+      const lv = S.clamp((sI() + 3) / 4.6, 0, 1);
+      const scans = 6, ph = im ? 0.5 - 0.5 * Math.cos(p * scans * 2 * Math.PI) : 0, bxx = im ? S.lerp(sx - 3, sx + 2 * Rs + 3, ph) : cx - cw / 2 + 5;
+      const bw = 3 + 9 * lv; const bg = ctx.createLinearGradient(bxx - bw * 1.6, 0, bxx + bw * 1.6, 0); [[0, 0], [0.3, 0.35], [0.5, 0.95], [0.7, 0.35], [1, 0]].forEach(([q, a]) => bg.addColorStop(q, S.alpha("#ff8a5c", a * (0.35 + 0.65 * lv) * (im ? 1 : 0.35)))); ctx.save(); S.rrect(ctx, cx - cw / 2, y0 + 26, cw, h - 40, 12); ctx.clip(); ctx.fillStyle = bg; ctx.fillRect(bxx - bw * 1.6, cy - Rs - 4, bw * 3.2, 2 * Rs + 8); ctx.restore();
+      ctx.restore();
+      // FOUP: 한 시간에 나오는 장수
+      const fw = nar ? 40 : 54, fh = Math.min(118, h - 70), fy = y0 + 40, n = sim.wph, full = Math.floor(n / 25), part = n - 25 * full;
+      foup(ctx, x0 + 14, fy, fw, fh, () => true, "들어갈 것", P);
+      foup(ctx, x0 + w - 14 - fw, fy, fw, fh, (i) => i < Math.min(25, full >= 1 ? 25 : Math.floor(part)), "한 시간 몫", P);
+      S.text(ctx, n >= 100 ? n.toFixed(0) + "장" : n.toPrecision(3) + "장", x0 + w - 14 - fw / 2, fy + fh + 14, { size: 12.5, weight: 700, color: P.accent, align: "center", baseline: "middle" });
+      if (n >= 25) S.text(ctx, "FOUP " + (n / 25).toFixed(1) + "개", x0 + w - 14 - fw / 2, fy + fh + 30, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+      S.arrow(ctx, x0 + 18 + fw, cy, cx - cw / 2 - 5, cy, { color: P.dim, width: 1.5 }); S.arrow(ctx, cx + cw / 2 + 4, cy, x0 + w - 18 - fw, cy, { color: P.dim, width: 1.5 });
+      S.badge(ctx, im ? "주입 " + (p * 100).toFixed(0) + "%" : "웨이퍼 교체", cx, y0 + 15, { bg: im ? "#7a3a22" : P.bg, fg: im ? "#fff" : P.text, border: im ? "#b86a45" : P.border });
+    }
+    // 시간 띠: 주입과 교체가 실제 시간 비율로 이어진다
+    function gantt(ctx, x0, y0, w, P) {
+      const cyc = sim.t + sim.ov, span = [60, 300, 600, 1800, 3600, 7200, 21600, 86400, 604800, 2592000, 31536000].find((s) => s >= cyc * 2.6) || cyc * 3, k = w / span, h = 20;
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 5); ctx.clip(); ctx.fillStyle = S.alpha(P.text, 0.07); ctx.fillRect(x0, y0, w, h);
+      for (let i = 0; i * cyc < span && i < 400; i++) { const x = x0 + i * cyc * k; ctx.fillStyle = "#e0703d"; ctx.fillRect(x, y0, Math.max(0.8, sim.t * k), h); ctx.fillStyle = S.mat("metal")[1]; ctx.fillRect(x + sim.t * k, y0, Math.max(0.6, sim.ov * k - 1), h); }
+      ctx.restore();
+      const cur = Math.floor(clock / CYC) * cyc + (clock % CYC) / CYC * cyc, xc = x0 + (cur % (Math.floor(span / cyc) * cyc)) * k; ctx.strokeStyle = P.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xc, y0 - 4); ctx.lineTo(xc, y0 + h + 4); ctx.stroke();
+      const nm2 = span < 3600 ? span / 60 + "분" : span < 86400 ? span / 3600 + "시간" : span / 86400 + "일", o = { size: 11, baseline: "middle", weight: 600 }, y = y0 + h + 14;
+      ctx.fillStyle = "#e0703d"; ctx.fillRect(x0, y - 5, 10, 10); let xx = x0 + 15 + S.text(ctx, "주입 " + fT(sim.t), x0 + 15, y, Object.assign({ color: P.text, align: "left" }, o)) + 14;
+      ctx.fillStyle = S.mat("metal")[1]; ctx.fillRect(xx, y - 5, 10, 10); S.text(ctx, "교체 " + sim.ov + " s", xx + 15, y, Object.assign({ color: P.text, align: "left" }, o));
+      S.text(ctx, "띠 전체 " + nm2, x0 + w, y, Object.assign({ color: P.dim, align: "right" }, o));
+    }
+    const cv = DB.canvas("#tp-cv", (ctx, w, h) => {
+      if (!sim) solve();
+      const P = DB.palette(), nar = w < 460, sh = nar ? 200 : 226;
+      scene(ctx, 8, 8, w - 16, sh, P); gantt(ctx, 8, sh + 20, w - 16, P);
       // 처리량 곡선: 전류에 따른 시간당 웨이퍼 (현재 도즈)
-      const bx = { x: 62, y: 16, w: w - 62 - 14, h: h - 16 - 48 };
-      const data = []; for (let e = -3; e <= 1.61; e += 0.02) { const Ii = Math.pow(10, e) * 1e-3; data.push([Math.pow(10, e), 3600 / (Q / Ii + ov)]); }
-      const c = DB.chart(ctx, bx, { x: [1e-3, 40], y: [0.1, 1000], logX: true, logY: true, xLabel: "빔 전류 (mA)", yLabel: "시간당 웨이퍼",
-        xTicks: [1e-3, 1e-2, 0.1, 1, 10], xFmt: (v) => (v < 1 ? v * 1000 + "µ" : String(v)), yTicks: [0.1, 1, 10, 100, 1000], yFmt: (v) => String(v),
-        series: [{ data, color: P.accent, width: 2.4 }], hlines: [{ y: 3600 / ov, color: P.faint, label: "교체 시간 한계" }],
-        points: [{ x: Math.pow(10, sI()), y: wph, color: P.accent, r: 6 }] });
+      const y0 = sh + 82, bx = { x: 54, y: y0, w: w - 54 - 22, h: h - y0 - 46 };
+      const data = []; for (let e = -3; e <= 1.61; e += 0.02) { const Ii = Math.pow(10, e) * 1e-3; data.push([Math.pow(10, e), 3600 / (sim.Q / Ii + sim.ov)]); }
+      DB.chart(ctx, bx, { x: [1e-3, 40], y: [0.1, 2000], logX: true, logY: true, xLabel: "빔 전류 (mA)", yLabel: "시간당 웨이퍼", minor: false,
+        xTicks: [1e-3, 1e-2, 0.1, 1, 10], xFmt: (v) => String(v), yTicks: [0.1, 1, 10, 100, 1000],
+        series: [{ data, color: P.accent, width: 2.8, fill: true }], hlines: [{ y: 3600 / sim.ov, color: P.dim, label: "교체 시간 한계 " + (3600 / sim.ov).toFixed(0) + "장", align: "left" }],
+        points: [{ x: Math.pow(10, sI()), y: sim.wph, color: P.accent, r: 6, label: sim.wph.toPrecision(3) + "장/시간" }] });
+      const Q = sim.Q, t = sim.t, ov = sim.ov;
       DB.stat("tp-o-q", Q < 1e-3 ? (Q * 1e6).toPrecision(3) + "<small>µC</small>" : Q < 1 ? (Q * 1e3).toPrecision(3) + "<small>mC</small>" : Q.toPrecision(3) + "<small>C</small>");
       DB.stat("tp-o-t", t < 1 ? (t * 1000).toPrecision(2) + "<small>ms</small>" : t < 120 ? t.toPrecision(3) + "<small>s</small>" : (t / 60).toPrecision(3) + "<small>분</small>");
-      DB.stat("tp-o-w", wph.toPrecision(3));
+      DB.stat("tp-o-w", sim.wph.toPrecision(3));
       DB.stat("tp-o-b", t > ov * 3 ? "빔 전류(주입 시간)" : t < ov / 3 ? "교체·대기 시간" : "둘 다 비슷");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    function draw() { cv.redraw(); }
+    }, { height: (w) => (w < 460 ? 470 : 510) });
+    function draw() { solve(); clock = CYC * sim.fi * 0.62; cv.redraw(); }
+    draw();
+    S.animate(cv, (dt) => { clock = (clock + dt) % (CYC * 1000); });
   })();
 })();
 </script>

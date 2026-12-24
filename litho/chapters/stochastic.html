@@ -10,7 +10,9 @@
 <meta name="description" content="EUV 광자는 에너지가 커서 같은 노광량에 개수가 14배 적다. 광자 산탄 잡음이 만드는 선 가장자리 거칠기와 확률적 결함, 해상도·거칠기·감도의 RLS 삼각형, 그리고 NA 0.55 High-NA EUV의 아나모픽 광학과 얕아진 초점 심도를 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="LB"></script>
 <script src="../js/litho.js"></script>
 <style>
   .sim-view .legend { padding-bottom: 10px; }
@@ -262,7 +264,7 @@
         <div class="stat"><span class="k">그중 노광 시간</span><span class="v" id="wp-o-e">—</span></div>
         <div class="stat"><span class="k">30 mJ/cm² 대비</span><span class="v" id="wp-o-r">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 250 W에서 노광량을 30에서 60 mJ/cm²로 올린다. 시간당 164장이 113장으로 준다. 같은 장비가 약 30%를 덜 만든다. ② 그 손실을 되찾으려면 광원이 얼마나 세야 하는지 출력을 올려 찾는다(약 500 W). ③ 출력을 125 W로 낮추고 노광량을 150으로 올린다. 시간당 30장 남짓으로, 양산이 되지 않는 영역이다. (고정 시간 12초, 노광 면적 824 cm², 유효 전달률 1%로 둔 <a href="euv.html">13장</a>의 어림. 실제 장비의 공개 수치는 250 W급 광원에서 20 mJ/cm²에 약 170장, 30 mJ/cm²에 약 140~160장이고, NXE:3800E는 30 mJ/cm²에 약 220장이다. 모형은 이와 같은 자릿수를 주는 정도다.)</div>
+      <div class="sim-note">같은 광원에서 30 mJ/cm²와 지금 노광량을 나란히 놓았다. 왼쪽은 그 노광량으로 찍은 같은 패턴이고, 오른쪽은 2분 동안의 작업이다(회색 = 고정 12초, 색 = 노광). 노광량을 올리면 선 가장자리가 매끈해지는 대신 웨이퍼가 덜 나온다. 노광 면적 824 cm², 유효 전달률 1%로 둔 <a href="euv.html">13장</a>의 어림이며, 실제 장비의 공개 수치는 250 W급 광원에서 20 mJ/cm²에 약 170장, 30 mJ/cm²에 약 140~160장이고 NXE:3800E는 30 mJ/cm²에 약 220장이다. 모형은 이와 같은 자릿수를 주는 정도다. 해볼 것: ① 250 W에서 노광량을 30에서 60 mJ/cm²로 올린다. 시간당 164장이 113장으로 준다. 같은 장비가 약 30%를 덜 만든다. ② 60 mJ/cm²에서 출력을 500 W로 올리면 164장을 되찾는다. ③ 출력을 125 W로 낮추고 노광량을 150으로 올린다. 시간당 32장으로, 양산이 되지 않는 영역이다.</div>
     </div>
 
     <p>노광 시간이 고정 시간보다 훨씬 길 때 처리량은 노광량에 거의 반비례한다. 일반적으로 노광량을 두 배로 올렸을 때 한 장의 시간 비는 \((t_0+2t_{exp})/(t_0+t_{exp})\)다. 위 모델의 250 W, 30 → 60 mJ/cm²에서는 약 1.45배여서 같은 생산량에 장비가 약 45% 더 필요하다. 고정 시간이 무시될 만큼 작으면 필요한 장비 수는 두 배에 가까워진다. EUV 광원이 250 W에서 500 W로 올라왔고, 2026년에는 연구용 광원에서 약 1,000 W가 시연된 까닭이 여기 있다. 해상도는 이미 충분하고, 더 센 광원은 확률론에 치르는 값이다. 한편 노광량이 오르면 마스크와 거울이 받는 열, 레지스트에서 나오는 기체도 함께 늘어 다른 문제를 부른다.</p>
@@ -743,20 +745,60 @@
 
   /* ---------------------------------------------------------- 7. 처리량 */
   (function () {
-    let cv;
-    const re = () => cv.redraw(), tw = (d, p) => 12 + (d * 0.824) / (p * 0.01);
+    let cv, A = null, M = null, clock = 74;
+    const S = SimKit, WIN = 120, tw = (d, p) => 12 + (d * 0.824) / (p * 0.01), views = {};   // 2분을 8초로 재생
+    if (S.still) clock = WIN;
     const dose = LB.range("wp-dose", (v) => v + " mJ/cm²", re), pow = LB.range("wp-pow", (v) => v + " W", re);
-    cv = LB.canvas("#wp-cv", (ctx, w, h) => {
-      const P = LB.palette(), d = dose(), p = pow(), line = (q) => { const o = []; for (let x = 10; x <= 150; x += 5) o.push([x, 3600 / tw(x, q)]); return o; }, wph = 3600 / tw(d, p);
-      LB.chart(ctx, { x: 52, y: 14, w: w - 52 - 14, h: h - 14 - 46 }, {
-        x: [10, 150], y: [0, 300], xLabel: "노광량 (mJ/cm²)", yLabel: "시간당 웨이퍼 (WPH)",
-        series: [{ data: line(250), color: P.faint, width: 1.5, dash: [5, 4] }, { data: line(p), color: P.accent, width: 2.5 }],
-        vlines: [{ x: 60, color: P.faint, label: "LB-28" }], points: [{ x: d, y: wph, color: P.accent2, r: 6 }],
-      });
-      const t = tw(d, p);
+    function re() {
+      const d = dose(), p = pow(), t = tw(d, p), wph = 3600 / t;
       LB.stat("wp-o-w", '<span class="' + (wph >= 120 ? "ok-t" : wph >= 60 ? "warn-t" : "bad-t") + '">' + wph.toFixed(0) + "장/시간</span>"); LB.stat("wp-o-t", t.toFixed(1) + "초");
       LB.stat("wp-o-e", (((t - 12) / t) * 100).toFixed(0) + "%"); LB.stat("wp-o-r", ((tw(30, p) / t) * 100).toFixed(0) + "%");
-    }, { aspect: 0.62, minHeight: 250, maxHeight: 360 });
+      if (cv) cv.redraw();
+    }
+    /* 그 노광량으로 찍은 LB-28(같은 난수 씨앗). 노광량마다 한 번만 계산한다 */
+    function shot(d) {
+      if (views[d]) return views[d];
+      if (!A) { M = LT.raster(T.rects, T); A = LT.aerial(M, T.euv); }
+      const c = document.createElement("canvas"); c.width = c.height = 448;
+      LT.put(c.getContext("2d"), { x: 0, y: 0, w: 448, h: 448 }, sem(LT.blur(LT.shot(A, M, { dose: d, wl: WL, absorb: EFF, seed: 3 }), M, T.blur), T.thr), T.n, { map: "gray", lo: 0, hi: 1 });
+      return (views[d] = c);
+    }
+    function row(ctx, x, y, w, h, d, name, col, P, narrow) {
+      const t = tw(d, pow()), iw = narrow ? 104 : 150, ih = h - 16, ix = x + 8, iy = y + 8, bx = ix + iw + 14, bw = x + w - 14 - bx, by = y + h - 45, k = bw / WIN;
+      S.stage(ctx, x, y, w, h);
+      // 레지스트를 위에서 본 모습: 선 14 nm, 피치 28 nm
+      ctx.save(); S.rrect(ctx, ix, iy, iw, ih, 6); ctx.clip(); ctx.imageSmoothingQuality = "high"; const px = 1.3 * 224, off = 1.3 * 28; ctx.drawImage(shot(d), ix - off, iy - off, px, px); ctx.restore();
+      S.rrect(ctx, ix, iy, iw, ih, 6); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+      S.badge(ctx, "흡수 " + rhoOf(d).toFixed(1) + "개/nm²", ix + iw / 2, iy + ih - 13, { bg: "rgba(12,16,26,.82)", fg: "#f1f4fa", border: false, size: 11 });
+      S.text(ctx, d + " mJ/cm²", bx, y + 10, { size: narrow ? 13 : 14, weight: 750, color: col, align: "left", baseline: "top" });
+      S.text(ctx, name, bx, y + 28, { size: 11, color: P.dim, align: "left", baseline: "top" });
+      S.text(ctx, (3600 / t).toFixed(0) + "장/시간", x + w - 14, y + 9, { size: narrow ? 14 : 17, weight: 750, color: P.text, align: "right", baseline: "top" });
+      // 2분 동안의 작업: 회색 = 고정 12초, 색 = 노광
+      ctx.fillStyle = S.alpha(P.text, 0.06); ctx.fillRect(bx, by, bw, 16);
+      let done = 0;
+      for (let a = 0; a < WIN; a += t) {
+        const cut = (u) => Math.min(WIN, u), seg = (u, v, c) => { if (cut(v) <= cut(u)) return; ctx.globalAlpha = 0.28; ctx.fillStyle = c; ctx.fillRect(bx + u * k, by, (cut(v) - cut(u)) * k - 0.6, 16); ctx.globalAlpha = 1; if (clock > u) ctx.fillRect(bx + u * k, by, Math.max(0, (Math.min(cut(v), clock) - u) * k - 0.6), 16); };
+        seg(a, a + 12, P.faint); seg(a + 12, a + t, col);
+        if (a + t <= WIN) { const wx = bx + (a + t / 2) * k, ok = clock >= a + t; if (ok) done++; const R = Math.min(9, t * k / 2 - 1.5); if (ok) S.wafer(ctx, wx, by - 14, R, { die: [4, 4], fill: () => S.alpha(col, 0.7) }); else { ctx.beginPath(); ctx.arc(wx, by - 14, R, 0, TAU); ctx.strokeStyle = P.axis; ctx.setLineDash([2, 2]); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); } }
+      }
+      const cx = bx + Math.min(WIN, clock) * k; ctx.strokeStyle = P.text; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx, by - 3); ctx.lineTo(cx, by + 19); ctx.stroke();
+      [0, 60, 120].forEach((s) => S.text(ctx, s + "초", bx + s * k, by + 21, { size: 11, color: P.dim, align: s === 0 ? "left" : s === 120 ? "right" : "center", baseline: "top" }));
+      return done;
+    }
+    cv = LB.canvas("#wp-cv", (ctx, w, h) => {
+      const P = LB.palette(), d = dose(), p = pow(), narrow = w < 460, line = (q) => { const o = []; for (let x = 10; x <= 150; x += 5) o.push([x, 3600 / tw(x, q)]); return o; }, wph = 3600 / tw(d, p), rh = 126;
+      row(ctx, 8, 8, w - 16, rh, 30, "비교 기준 · " + p + " W", P.accent2, P, narrow);
+      row(ctx, 8, 16 + rh, w - 16, rh, d, "지금 설정 · " + p + " W", P.accent, P, narrow);
+      const by = 2 * rh + 34, w0 = 3600 / tw(30, 250);
+      LB.chart(ctx, { x: 52, y: by, w: w - 52 - 20, h: h - by - 44 }, {
+        x: [10, 150], y: [0, 300], xLabel: "노광량 (mJ/cm²)", yLabel: "시간당 웨이퍼 (WPH)", yTicks: [0, 100, 200, 300],
+        series: [{ data: line(250), color: P.faint, width: 1.5, dash: [5, 4], label: "250 W" }, { data: line(p), color: P.accent, width: 2.5, label: p + " W" }],
+        hlines: [{ y: w0, color: P.accent2, label: narrow ? "30 mJ·250 W" : "30 mJ/cm²·250 W의 처리량" }],
+        vlines: [{ x: 60, color: P.faint, label: "LB-28" }], points: [{ x: 30, y: 3600 / tw(30, p), color: P.accent2, r: 4.5 }, { x: d, y: wph, color: P.accent, r: 6, label: wph.toFixed(0) + "장" }],
+      });
+    }, { height: (w) => (w < 460 ? 520 : 510) });
+    re();
+    S.animate(cv, (dt) => { clock += dt * WIN / 8; if (clock > WIN + 18) clock = 0; });
   })();
 
   /* ---------------------------------------------------------- 8. 0.33 대 0.55 */

@@ -10,7 +10,9 @@
 <meta name="description" content="준중성과 데바이 차폐(1D 포아송-볼츠만 수치 풀이), 플라즈마 주파수와 전자 진동, 이온 플라즈마 주파수와 RF 주파수 사다리, 플라즈마 파라미터와 결합 파라미터, 전리도와 사하 식, 전자기파 차단 밀도, 그리고 nₑ·Tₑ·압력·크기로 플라즈마 조건을 판정하는 척도 계산기를 PL-300 수치로 다루는 장.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <style>
   .sc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
   .sc-btns .btn { font-size: 12.5px; padding: 5px 9px; }
@@ -81,7 +83,7 @@
         <div class="stat"><span class="k">허용 불균형 δ* = 8(λ_D/L)²</span><span class="v" id="qn-ds">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v" id="qn-ok" style="font-size:15px">—</span></div>
       </div>
-      <div class="sim-note">곡선은 영역 크기 L, L/10, L/100에서 δ에 따른 φ_max이고, 수평 점선은 Tₑ다. 점선 아래(φ_max &lt; Tₑ)에서만 그 불균형이 버틸 수 있다. 해볼 것: ① 기본값(10 cm, δ = 10⁻⁶)에서 φ_max ≈ 9 V &gt; Tₑ. ② L을 20 µm(≈ λ_D)로 줄이면 δ ~ 1이어도 된다 — 데바이 길이보다 작은 영역에서는 준중성이 깨진다. ③ 밀도를 높일수록 허용 δ*가 작아진다(δ* ∝ 1/n).</div>
+      <div class="sim-note">위 장면은 이온이 δ만큼 남은 폭 L의 판이다(격자는 모식, 흰 고리 = 짝 없는 이온). 남은 전하가 가장자리로 갈수록 센 전기장을 만들고, 전자에게는 깊이 φ<sub>max</sub>인 우물이 된다. 우물 속 파란 점은 온도 Tₑ인 전자 아홉 개로, 높이가 저마다의 에너지다. 아래 곡선은 영역 크기 L, L/10, L/100에서 δ에 따른 φ<sub>max</sub>이고 수평 점선은 Tₑ다. 점선 아래(φ<sub>max</sub> &lt; Tₑ)에서만 그 불균형이 버틸 수 있다. 해볼 것: ① 기본값(10 cm, δ = 10⁻⁶)에서 φ<sub>max</sub> ≈ 9 V &gt; Tₑ. 전자 백만 개 가운데 하나만 모자라도 전자 대부분이 우물에 갇힌다. ② L을 20 µm(≈ λ<sub>D</sub>)로 줄이면 우물이 거의 사라져 δ ~ 1이어도 된다 — 데바이 길이보다 작은 영역에서는 준중성이 깨진다. ③ 밀도를 높일수록 우물이 깊어지고 허용 δ*가 작아진다(δ* ∝ 1/n).</div>
     </div>
   </section>
 
@@ -577,29 +579,95 @@ var SC = (function () {
   var gn = PB.range("qn-n", SC.ncm, rd), gT = PB.range("qn-T", function (v) { return v.toFixed(1) + " eV"; }, rd);
   var gL = PB.range("qn-L", function (v) { return SC.len(Math.pow(10, v)); }, rd), gd = PB.range("qn-d", function (v) { return "10" + SC.sup(v.toFixed(1).replace(".0", "")); }, rd);
   function rd() { cv.redraw(); }
+  // 장면: 폭 L인 판(이온이 δ만큼 남음)과, 그 전하가 만드는 전자의 퍼텐셜 우물 φ_max(1 − (2x/L)²). 전자는 저마다의 에너지로 우물 안을 오간다.
+  var S = window.SimKit, rnd = S.rng(5), LT = "#c5d1ea", ION = "#ffa66b", EL = "#8fb4ff", UM = 1.55, tm = 0, M = null;
+  var order = []; (function () { for (var i = 0; i < 200; i++) order.push([rnd(), i]); order.sort(function (a, b) { return a[0] - b[0]; }); })();
+  // 1차원 맥스웰 에너지의 고른 분위수 9개(Tₑ 단위)
+  var es = [0.06, 0.18, 0.33, 0.5, 0.72, 0.98, 1.3, 1.72, 2.3].map(function (k, i) { return { k: k, u: 0, s: i % 2 ? 1 : -1 }; });
+  function solve() {
+    var n = Math.pow(10, gn() + 6), Te = gT(), L = Math.pow(10, gL()), d = Math.pow(10, gd()), key = [n, Te, L, d].join();
+    if (M && M.key === key) return M;
+    var ld = SC.debye(Te, n), pv = SC.q * n * d * L * L / (8 * SC.eps0);
+    M = { key: key, n: n, Te: Te, L: L, d: d, ld: ld, ds: 8 * (ld / L) * (ld / L), pv: pv, E: SC.q * n * d * L / (2 * SC.eps0), s: Math.max(pv, 2.5 * Te) };
+    es.forEach(function (q) { var um = Math.min(UM, turn(q, M)); q.u = um * (2 * rnd() - 1) * 0.95; });
+    return M;
+  }
+  function turn(q, m) { return q.k * m.Te >= m.pv ? Infinity : Math.sqrt(q.k * m.Te / m.pv); }   // 되돌아오는 자리(우물 밖이면 ∞)
+  function step(dt) {
+    var m = solve(); tm += dt;
+    es.forEach(function (q) {
+      var kin = q.k * m.Te - m.pv * Math.min(1, q.u * q.u), a = turn(q, m), v = 1.7 * Math.sqrt(Math.max(kin, 0.004 * q.k * m.Te) / m.s);
+      q.u += q.s * v * dt;
+      if (Math.abs(q.u) > a) { q.u = q.s * a; q.s = -q.s; }
+      else if (Math.abs(q.u) > UM) q.u = -q.s * UM;   // 나간 만큼 반대쪽에서 들어온다
+    });
+  }
+  function scene(ctx, x0, y0, w, h, m, nar) {
+    var cx = x0 + w / 2, hw = (w / 2 - 12) / UM, sy = y0 + 28, sh = 74, X = function (u) { return cx + u * hw; };
+    var t = function (z, x, y, o) { S.text(ctx, z, x, y, Object.assign({ size: 11, weight: 600, color: LT, align: "center", baseline: "middle" }, o)); };
+    S.stage(ctx, x0, y0, w, h, "vacuum");
+    // 판: 이온·전자 짝의 격자. δ만큼 전자가 빈 자리의 이온이 빛난다
+    var nx = nar ? 16 : 26, ny = 5, N = nx * ny, miss = Math.max(1, Math.round(m.d * N)), lone = {}, k = 0;
+    order.some(function (q) { if (q[1] < N) { lone[q[1]] = 1; k++; } return k >= miss; });
+    S.rrect(ctx, X(-1), sy, 2 * hw, sh, 5); ctx.fillStyle = "rgba(150,110,255,.16)"; ctx.fill(); ctx.strokeStyle = "rgba(190,170,255,.5)"; ctx.lineWidth = 1; ctx.stroke();
+    for (var i = 0; i < N; i++) {
+      var px = X(-1) + (i % nx + 0.5) * 2 * hw / nx, py = sy + (Math.floor(i / nx) + 0.5) * sh / ny;
+      S.ball(ctx, px - 2, py, 3, ION, lone[i] ? { glow: 0.9 } : {});
+      if (lone[i]) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(px - 2, py, 6, 0, 7); ctx.stroke(); }
+      else S.ball(ctx, px + 4 * Math.cos(tm * 5 + i * 2.4), py + 4 * Math.sin(tm * 4.3 + i * 1.7), 1.7, EL);
+    }
+    t("이온 " + S.num(Number((1 / m.d).toPrecision(2)), 2) + "개마다 전자 1개가 모자란 판", x0 + 12, y0 + 14, { align: "left", weight: 650 });
+    // λ_D 자
+    var lb = 2 * hw * m.ld / m.L, yl = sy + sh + 12;
+    // 전기장: 중심 0, 가장자리 최대
+    [0.33, 0.66, 1].forEach(function (u) { [-1, 1].forEach(function (s) { S.arrow(ctx, X(s * u), yl, X(s * (u + 0.3 * u)), yl, { color: "#ff8d7a", width: 1.6 + 0.8 * u, head: 7 }); }); });
+    t("E", X(0), yl, { color: "#ff8d7a", weight: 700 });
+    var ed = "가장자리 E " + S.num(Number(m.E.toPrecision(2)), 2) + " V/m", ls = "λ_D = " + SC.len(m.ld);
+    t(ed, x0 + 12, yl + 19, { align: "left", color: "#ffab9c" });
+    var lw = S.clamp(lb, 1.5, 2 * hw), rx = x0 + w - 12;
+    if (lb <= 2 * hw && lb > 40) { S.arrow(ctx, X(1) - lw, sy + sh - 4, X(1), sy + sh - 4, { color: "#8ff0c8", both: true, width: 1.4, head: 6 }); }
+    t(ls + (m.ld < m.L ? (nar ? "" : m.L / m.ld < 9999 ? " (L의 1/" + PB.fmt(Number((m.L / m.ld).toPrecision(2)), 2) + ")" : " (L/λ_D = " + S.num(Number((m.L / m.ld).toPrecision(2)), 2) + ")") : (nar ? " > L" : " (L보다 김)")), rx, yl + 19, { align: "right", color: "#8ff0c8" });
+    // 퍼텐셜 우물
+    var yb = y0 + h - 26, H = yb - (yl + 50), Y = function (e) { return yb - H * e / m.s; }, trap = m.pv > m.Te, col = trap ? "#ff8d7a" : "#7fe3a4";
+    ctx.beginPath(); ctx.moveTo(x0 + 6, Y(m.pv)); ctx.lineTo(X(-1), Y(m.pv));
+    for (i = 0; i <= 60; i++) { var u = -1 + i / 30; ctx.lineTo(X(u), Y(m.pv * u * u)); }
+    ctx.lineTo(x0 + w - 6, Y(m.pv)); ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.lineTo(x0 + w - 6, yb + 6); ctx.lineTo(x0 + 6, yb + 6); ctx.closePath(); ctx.fillStyle = S.alpha(col, 0.13); ctx.fill();
+    es.forEach(function (q) {
+      var a = Math.min(UM, turn(q, m)), yy = Y(q.k * m.Te);
+      ctx.strokeStyle = "rgba(143,180,255,.28)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(-a), yy); ctx.lineTo(X(a), yy); ctx.stroke();
+      S.ball(ctx, X(q.u), yy, 3.4, EL, { glow: 0.4 });
+    });
+    ctx.setLineDash([5, 4]); ctx.strokeStyle = "#ffd36b"; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(X(-1.5), Y(m.Te)); ctx.lineTo(X(1.12), Y(m.Te)); ctx.stroke(); ctx.setLineDash([]);
+    var hi = Y(m.Te) < yb - 16;
+    t("T_e " + m.Te.toFixed(1) + " V", x0 + 12, hi ? Y(m.Te) + (Math.abs(Y(m.Te) - 9 - Y(m.pv)) < 9 ? 9 : -9) : yb - 9, { align: "left", color: "#ffd36b", halo: "#0a1122" });
+    var dp = yb - Y(m.pv); if (dp > 14) S.arrow(ctx, X(1.22), Y(m.pv) + 1, X(1.22), yb, { color: col, both: true, width: 1.5, head: 6 });
+    t("깊이 φ_{max} " + S.num(Number(m.pv.toPrecision(2)), 2) + " V", x0 + w - 12, Y(m.pv) - 11, { align: "right", color: col, halo: "#0a1122", weight: 700 });
+    t(trap ? "전자 대부분이 우물에 갇혀 빈 자리를 메운다" : "전자가 우물을 넘나들어 불균형이 버틴다", cx, y0 + h - 11, { color: "#fff" });
+  }
   var cv = PB.canvas(document.getElementById("qn-cv"), function (ctx, w, h) {
-    var P = PB.palette(), n = Math.pow(10, gn() + 6), Te = gT(), L = Math.pow(10, gL()), d = Math.pow(10, gd());
+    var P = PB.palette(), m = solve(), n = m.n, Te = m.Te, L = m.L, d = m.d, nar = w < 460, sh = 294;
     var phi = function (dd, LL) { return SC.q * n * dd * LL * LL / (8 * SC.eps0); };
     var ser = [L, L / 10, L / 100].map(function (LL, i) {
-      return { data: [[1e-10, phi(1e-10, LL)], [0.1, phi(0.1, LL)]], color: [P.accent, P.accent2, P.dim][i], width: i ? 1.5 : 2.4, dash: i ? [5, 4] : [] };
+      return { data: [[1e-10, phi(1e-10, LL)], [0.1, phi(0.1, LL)]], color: [P.accent, P.accent2, P.dim][i], width: i ? 1.5 : 2.4, dash: i ? [5, 4] : [], label: (nar ? "" : ["L = ", "L/10 = ", "L/100 = "][i]) + SC.len(LL) };
     });
-    var ld = SC.debye(Te, n), ds = 8 * (ld / L) * (ld / L), pv = phi(d, L);
-    PB.chart(ctx, null, {
-      x: [1e-10, 0.1], y: [1e-6, 1e8], logX: true, logY: true, xLabel: "불균형 δ = (nᵢ − nₑ)/n", yLabel: "φ_max (V)",
-      xTicks: [1e-10, 1e-8, 1e-6, 1e-4, 1e-2], yTicks: [1e-6, 1e-4, 1e-2, 1, 100, 1e4, 1e6, 1e8],
-      series: ser, hlines: [{ y: Te, color: P.bad, label: "Tₑ = " + Te.toFixed(1) + " V" }],
-      vlines: ds < 0.1 ? [{ x: Math.max(ds, 1e-10), color: P.warn, label: "δ*" }] : [],
+    var ds = m.ds, pv = m.pv, by = 8 + sh + 30;
+    scene(ctx, 8, 8, w - 16, sh, m, nar);
+    PB.chart(ctx, { x: 58, y: by, w: w - 76, h: h - by - 44 }, {
+      x: [1e-10, 0.1], y: [1e-6, 1e8], logX: true, logY: true, xLabel: "불균형 δ = (nᵢ − nₑ)/n", yLabel: "φ_{max} (V)", legend: "above", minor: false,
+      xTicks: [1e-10, 1e-8, 1e-6, 1e-4, 1e-2], yTicks: [1e-4, 1, 1e4, 1e8],
+      series: ser, hlines: [{ y: Te, color: P.warn, label: "Tₑ" }],
+      vlines: ds < 0.1 ? [{ x: Math.max(ds, 1e-10), color: P.ok, label: "δ*" }] : [],
       points: [{ x: d, y: pv, color: pv > Te ? P.bad : P.ok, r: 6 }]
     });
-    ctx.font = "11px sans-serif"; ctx.textAlign = "left";
-    [["L", P.accent], ["L/10", P.accent2], ["L/100", P.dim]].forEach(function (s, i) { ctx.fillStyle = s[1]; ctx.fillText(s[0], 66 + i * 52, 28); });
     PB.stat("qn-phi", SC.sci(pv, 2) + " V");
-    PB.stat("qn-E", SC.sci(SC.q * n * d * L / (2 * SC.eps0), 2) + " V/m");
+    PB.stat("qn-E", SC.sci(m.E, 2) + " V/m");
     PB.stat("qn-ds", ds >= 1 ? "≥ 1 (제약 없음)" : SC.sci(ds, 2));
     var el = document.getElementById("qn-ok");
     if (pv > Te) { el.textContent = "버틸 수 없음 (전자가 메움)"; el.className = "v bad"; }
     else { el.textContent = "허용 (φ < Tₑ)"; el.className = "v ok"; }
-  }, { aspect: 0.58, maxHeight: 380 });
+  }, { height: function (w) { return w < 460 ? 530 : 510; } });
+  S.animate(cv, step);
 })();
 
 /* ---------- 2. 포아송-볼츠만 풀이 ---------- */

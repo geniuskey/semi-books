@@ -219,77 +219,7 @@
     };
   };
 
-  /* ------------------------------------------------------------ chart helper */
-  /**
-   * 간단한 선 그래프. box = {x,y,w,h}(생략 시 캔버스 전체에 여백 자동)
-   * opts: { x:[min,max], y:[min,max], logX, logY, xLabel, yLabel, xTicks, yTicks,
-   *         xFmt, yFmt, series:[{data:[[x,y],...], color, width, dash, fill, label}],
-   *         vlines:[{x,color,label,dash}], hlines:[{y,color,label,dash}], points:[{x,y,color,r,label}],
-   *         bands:[{x0,x1,color}] }
-   * 반환: { X(v)->px, Y(v)->px, box }
-   */
-  TF.chart = function (ctx, box, opts) {
-    const P = TF.palette();
-    const dpr = (ctx.getTransform && ctx.getTransform().a) || 1;
-    const W = ctx.canvas.width / dpr, H = ctx.canvas.height / dpr;
-    if (!box) box = { x: 58, y: 16, w: W - 58 - 18, h: H - 16 - 46 };
-    const [x0, x1] = opts.x, [y0, y1] = opts.y;
-    const lx = (v) => (opts.logX ? Math.log10(v) : v);
-    const ly = (v) => (opts.logY ? Math.log10(v) : v);
-    const X = (v) => box.x + ((lx(v) - lx(x0)) / (lx(x1) - lx(x0))) * box.w;
-    const Y = (v) => box.y + box.h - ((ly(v) - ly(y0)) / (ly(y1) - ly(y0))) * box.h;
-    const ticks = (a, b, log, n) => {
-      if (log) { const out = []; for (let e = Math.ceil(Math.log10(a) - 1e-9); e <= Math.log10(b) + 1e-9; e++) out.push(Math.pow(10, e)); return out; }
-      const span = b - a, raw = span / (n || 5), mag = Math.pow(10, Math.floor(Math.log10(raw)));
-      const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= (n || 5) + 0.5) || raw;
-      const out = []; for (let v = Math.ceil(a / step - 1e-9) * step; v <= b + step * 1e-6; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
-      return out;
-    };
-    const defFmt = (v) => (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-2 && v !== 0) ? v.toExponential(0).replace("e+", "e") : String(Number(v.toPrecision(4))));
-    const xFmt = opts.xFmt || defFmt, yFmt = opts.yFmt || defFmt;
-    ctx.save();
-    ctx.font = "11px " + getComputedStyle(document.body).getPropertyValue("--mono");
-    ctx.lineWidth = 1;
-    // bands
-    (opts.bands || []).forEach((b) => { ctx.fillStyle = b.color; ctx.fillRect(X(b.x0), box.y, X(b.x1) - X(b.x0), box.h); });
-    // grid + ticks
-    const xt = opts.xTicks || ticks(x0, x1, opts.logX, 6);
-    const yt = opts.yTicks || ticks(y0, y1, opts.logY, 5);
-    ctx.strokeStyle = P.grid; ctx.fillStyle = P.dim;
-    ctx.textAlign = "center"; ctx.textBaseline = "top";
-    xt.forEach((v) => { const px = X(v); if (px < box.x - 1 || px > box.x + box.w + 1) return; ctx.beginPath(); ctx.moveTo(px, box.y); ctx.lineTo(px, box.y + box.h); ctx.stroke(); ctx.fillText(xFmt(v), px, box.y + box.h + 6); });
-    ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    yt.forEach((v) => { const py = Y(v); if (py < box.y - 1 || py > box.y + box.h + 1) return; ctx.beginPath(); ctx.moveTo(box.x, py); ctx.lineTo(box.x + box.w, py); ctx.stroke(); ctx.fillText(yFmt(v), box.x - 6, py); });
-    ctx.strokeStyle = P.axis;
-    ctx.beginPath(); ctx.moveTo(box.x, box.y); ctx.lineTo(box.x, box.y + box.h); ctx.lineTo(box.x + box.w, box.y + box.h); ctx.stroke();
-    // labels
-    ctx.fillStyle = P.dim; ctx.font = "12px " + getComputedStyle(document.body).getPropertyValue("--font");
-    if (opts.xLabel) { ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillText(opts.xLabel, box.x + box.w / 2, box.y + box.h + 40); }
-    if (opts.yLabel) { ctx.save(); ctx.translate(Math.max(14, box.x - 44), box.y + box.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(opts.yLabel, 0, 0); ctx.restore(); }
-    // clip plot area
-    ctx.save(); ctx.beginPath(); ctx.rect(box.x, box.y - 2, box.w + 2, box.h + 4); ctx.clip();
-    (opts.series || []).forEach((s, i) => {
-      if (!s.data || !s.data.length) return;
-      ctx.strokeStyle = s.color || P.series[i % P.series.length];
-      ctx.lineWidth = s.width || 2; ctx.setLineDash(s.dash || []);
-      ctx.beginPath();
-      let started = false;
-      s.data.forEach(([x, y]) => { if (!isFinite(y) || (opts.logY && y <= 0) || (opts.logX && x <= 0)) { started = false; return; } const px = X(x), py = Y(y); started ? ctx.lineTo(px, py) : ctx.moveTo(px, py); started = true; });
-      ctx.stroke();
-      if (s.fill) {
-        ctx.lineTo(X(s.data[s.data.length - 1][0]), Y(opts.logY ? y0 : Math.max(y0, 0)));
-        ctx.lineTo(X(s.data[0][0]), Y(opts.logY ? y0 : Math.max(y0, 0)));
-        ctx.closePath(); ctx.fillStyle = s.fill; ctx.fill();
-      }
-      ctx.setLineDash([]);
-    });
-    (opts.vlines || []).forEach((l) => { ctx.strokeStyle = l.color || P.faint; ctx.setLineDash(l.dash || [4, 4]); ctx.lineWidth = l.width || 1.2; ctx.beginPath(); ctx.moveTo(X(l.x), box.y); ctx.lineTo(X(l.x), box.y + box.h); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || P.dim; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText(l.label, X(l.x) + 4, box.y + 4); } });
-    (opts.hlines || []).forEach((l) => { ctx.strokeStyle = l.color || P.faint; ctx.setLineDash(l.dash || [4, 4]); ctx.lineWidth = l.width || 1.2; ctx.beginPath(); ctx.moveTo(box.x, Y(l.y)); ctx.lineTo(box.x + box.w, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || P.dim; ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText(l.label, box.x + box.w - 4, Y(l.y) - 3); } });
-    (opts.points || []).forEach((p) => { ctx.fillStyle = p.color || P.accent; ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), p.r || 4, 0, Math.PI * 2); ctx.fill(); if (p.label) { ctx.fillStyle = P.text; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText(p.label, X(p.x) + 6, Y(p.y) - 4); } });
-    ctx.restore();
-    ctx.restore();
-    return { X, Y, box };
-  };
+  /* TF.chart는 공용 키트 shared/js/sim-kit.js가 심는다(옵션 설명도 그 파일에 있다). */
 
   /* ------------------------------------------------------------ controls */
   /**

@@ -9,7 +9,9 @@
 <title>BSI 픽셀 광학 스택: TMM 분광 QE·DTI·크로스토크 · OpticsBook</title>
 <meta name="description" content="BSI 픽셀의 광학 스택(마이크로렌즈·컬러 필터·광학 그리드·반사방지막·실리콘·DTI)을 층별로 분해하고, TMM 기반 분광 QE, 그리드와 DTI의 도파, 광학 크로스토크, NIR 광 트래핑, 메타표면 컬러 라우터를 시뮬레이터로 계산한다.">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="SB"></script>
 <script src="../js/optics.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
@@ -204,7 +206,7 @@
         <div class="stat"><span class="k">G–R 스펙트럼 겹침</span><span class="v" id="cf-o-ov">—</span></div>
         <div class="stat"><span class="k">G 백색광 이용률</span><span class="v" id="cf-o-wt">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① d를 0.3 → 1.2 µm로 늘리면서 “G 누설”과 “G 피크 투과”가 함께 줄어드는 것을 확인하자. 순도와 감도는 맞바꾸는 관계다. ② 750 nm 위에서는 세 필터가 모두 다시 열린다. 안료는 NIR을 거의 흡수하지 않으므로 IR 컷 필터(11장)가 반드시 필요하다. ③ “Si 흡수 곱하기”를 켜면 R 채널 오른쪽 꼬리가 Si의 약한 흡수 때문에 깎인다.</div>
+      <div class="sim-note">위: 흰빛이 두께 d인 세 필터를 지나 실리콘으로 내려가는 단면이다. 칸마다 가로는 파장(400–1000 nm), 밝기는 그 깊이까지 남은 빛이고, 아래 막대는 통과한 가시광의 색과 양이다(필터와 Si는 세로 축척이 다르고, NIR은 어두운 붉은색으로 표시). 해볼 것: ① d를 0.3 → 1.2 µm로 늘린다. 필터 안에서 다른 색이 사라지는 깊이가 보인다. 450 nm의 G 누설은 29.9 → 0.8%로 줄지만 G 피크 투과도 94.3 → 79.2%로 준다. 순도와 감도는 맞바꾸는 관계다. ② 750 nm를 넘으면 G부터 다시 열리고 850 nm 위에서는 세 필터가 모두 붉은 빛을 그대로 내려보낸다. 안료는 NIR을 거의 흡수하지 않으므로 IR 컷 필터(11장)가 반드시 필요하다. ③ “Si 흡수 곱하기”를 켜면 R 채널 오른쪽 꼬리가 깎인다. 장면에서도 NIR은 Si 3 µm를 거의 그대로 지나간다.</div>
     </div>
     <div class="callout tip"><strong>안료 vs 염료, 그리고 무기 필터</strong><p>염료형 필터는 분자 단위로 녹아 있어 산란이 적고 얇게 만들 수 있지만 열·광 내구성이 약하다. 안료형은 입자(수십 nm)가 분산되어 내구성이 좋은 대신 입자 산란이 생긴다. 모바일 센서는 대부분 안료형이다. 플라스모닉 필터나 다층 간섭 필터 같은 무기 필터도 연구되었지만, 각도 의존성(11장의 블루 시프트)이 커서 CRA가 큰 모바일 렌즈와 함께 쓰기 어렵다.</p></div>
   </section>
@@ -901,6 +903,7 @@
 
   /* =================================================== Sim 2: 컬러 필터 두께 */
   (function () {
+    const S = window.SimKit;
     let cv = null;
     const redraw = () => cv && cv.redraw();
     const gD = SB.range("cf-d", (v) => v.toFixed(2) + " µm", redraw);
@@ -908,20 +911,75 @@
     cSi.addEventListener("change", redraw); cRef.addEventListener("change", redraw);
     const L = OPT.linspace(400, 1000, 241);
     const aSi3 = (l) => 1 - Math.exp(-siA(l) * 3);
+    const KD = 64, KS = 18, NXI = 150;      // px/µm: 필터, Si(세로 축소)
+    // 무지개 색: 700 nm를 넘으면 눈에 보이지 않으므로 어두운 붉은색으로 표시한다
+    const RGBL = Array.from({ length: NXI }, (_, i) => {
+      const l = 400 + (600 * (i + 0.5)) / NXI, c = SB.wl2rgbArr(Math.min(l, 700)), t = SB.clamp((l - 690) / 60, 0, 1), n = [150, 52, 66];
+      return { l, c: c.map((v, k) => v + (n[k] - v) * t) };
+    });
+    const off = document.createElement("canvas");
+    /** 필터 하나에 흰빛이 내려가는 모습: 가로 = 파장, 세로 = 깊이, 밝기 = 그 깊이까지 남은 빛 */
+    function rainbow(ctx, c, x, y0, w, yF, yS, yB, d) {
+      const hh = Math.round(yB - y0); off.width = NXI; off.height = hh;
+      const o = off.getContext("2d"), im = o.createImageData(NXI, hh);
+      RGBL.forEach((q, i) => {
+        const T = cfTd(c, q.l, 1), a = siA(q.l), Tb = Math.pow(T, d);
+        for (let j = 0; j < hh; j++) {
+          const y = y0 + j + 0.5, u = y < yF ? 1 : y < yS ? Math.pow(T, (y - yF) / KD) : Tb * Math.exp(-a * (y - yS) / KS), k = 4 * (j * NXI + i);
+          for (let m = 0; m < 3; m++) im.data[k + m] = q.c[m];
+          im.data[k + 3] = 255 * u * (y < yF ? Math.min(1, (j + 6) / 22) : 1);
+        }
+      });
+      o.putImageData(im, 0, 0);
+      ctx.drawImage(off, x, y0, w, hh);
+    }
+    function scene(ctx, w, sh, d, narrow) {
+      const px = 8, pw = w - 16, gap = narrow ? 8 : 14, cw = (pw - 2 * 12 - 2 * gap) / 3, yS = 160, yF = yS - d * KD, yB = yS + 3 * KS, y0 = 44;
+      S.stage(ctx, px, 8, pw, sh, "vacuum");
+      S.caption(ctx, narrow ? "흰빛이 필터를 지나며 남는 양" : "흰빛(400–1000 nm)이 필터를 지나며 남는 양", px + 12, 16, { color: "#dce5f5" });
+      S.text(ctx, narrow ? "가로: 파장" : "가로 = 파장 · 밝기 = 남은 빛", px + pw - 12, 16, { size: 11, color: "#a9b7d0", align: "right", baseline: "top" });
+      ["B", "G", "R"].forEach((c, i) => {
+        const x = px + 12 + i * (cw + gap);
+        // 실리콘과 필터 몸체(투명한 바탕색) → 남은 빛 → 윤곽
+        ctx.fillStyle = "#2a3550"; ctx.fillRect(x - gap / 2, yS, cw + gap, yB - yS);
+        ctx.fillStyle = "#0b1222"; ctx.fillRect(x, yF, cw, yS - yF);
+        rainbow(ctx, c, x, y0, cw, yF, yS, yB, d);
+        ctx.fillStyle = S.alpha(COL[c], 0.16); ctx.fillRect(x, yF, cw, yS - yF);
+        ctx.strokeStyle = COL[c]; ctx.lineWidth = 1.6; ctx.strokeRect(x, yF, cw, yS - yF);
+        ctx.strokeStyle = "rgba(230,238,255,.55)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - gap / 2, yS + 0.5); ctx.lineTo(x + cw + gap / 2, yS + 0.5); ctx.stroke();
+        // 눈금: 700 nm 오른쪽은 눈에 보이지 않는 NIR
+        const x7 = x + cw / 2; ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(x7, y0); ctx.lineTo(x7, yB); ctx.stroke(); ctx.setLineDash([]);
+        S.text(ctx, narrow ? "가시" : "가시광", x + cw * 0.25, y0 - 1, { size: 11, weight: 650, color: "#ffffff", align: "center", baseline: "top", halo: "rgba(8,12,24,.8)" });
+        S.text(ctx, "NIR", x + cw * 0.75, y0 - 1, { size: 11, weight: 650, color: "#ffffff", align: "center", baseline: "top", halo: "rgba(8,12,24,.8)" });
+        // 통과한 가시광의 색과 양 (5000 K 흰빛)
+        let sw = 0, st = 0; const mix = [0, 0, 0];
+        for (let l = 400; l <= 700; l += 2) { const p = OPT.planck(l, 5000), t = cfTd(c, l, d), q = SB.wl2rgbArr(l); sw += p; st += p * t; for (let m = 0; m < 3; m++) mix[m] += p * t * q[m]; }
+        const mx = Math.max.apply(null, mix) || 1, yb = yB + 12;
+        S.rrect(ctx, x, yb, cw, 16, 4); ctx.fillStyle = "rgba(255,255,255,.1)"; ctx.fill();
+        S.rrect(ctx, x, yb, Math.max(4, cw * st / sw), 16, 4); ctx.fillStyle = "rgb(" + mix.map((v) => Math.round(255 * Math.pow(v / mx, 0.8))).join(",") + ")"; ctx.fill();
+        S.text(ctx, (narrow ? c + " · " : c + " 필터 · 가시광 ") + (100 * st / sw).toFixed(1) + "%" + (narrow ? "" : " 통과"), x + cw / 2, yb + 22, { size: 11.5, weight: 700, color: "#eef3ff", align: "center", baseline: "top" });
+      });
+      // 기준 두께와 치수
+      if (cRef.checked && Math.abs(d - 0.6) > 1e-6) { const y6 = yS - 0.6 * KD; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(px + 8, y6); ctx.lineTo(px + pw - 8, y6); ctx.stroke(); ctx.setLineDash([]); }
+      const xL = px + 16;
+      S.text(ctx, "d = " + d.toFixed(2) + " µm", xL, yS - 4, { size: 11, weight: 700, color: "#ffffff", align: "left", baseline: "bottom", halo: "rgba(8,12,24,.85)" });
+      S.text(ctx, "Si 3 µm", xL, yB - 4, { size: 11, weight: 700, color: "#ffffff", align: "left", baseline: "bottom", halo: "rgba(8,12,24,.85)" });
+    }
     cv = SB.canvas($("cv-cf"), (ctx, w, h) => {
-      const P = SB.palette(), d = gD(), si = cSi.checked;
+      const P = SB.palette(), d = gD(), si = cSi.checked, narrow = w < 460, sh = 264;
       const f = (c, l, dd) => cfTd(c, l, dd) * (si ? aSi3(l) : 1);
+      scene(ctx, w, sh, d, narrow);
       const series = [];
       if (cRef.checked && Math.abs(d - 0.6) > 1e-6) ["B", "G", "R"].forEach((c) => series.push({ data: L.map((l) => [l, f(c, l, 0.6)]), color: COL[c], width: 1.2, dash: [4, 4] }));
-      if (si) series.push({ data: L.map((l) => [l, aSi3(l)]), color: P.dim, width: 1.2, dash: [2, 3] });
-      ["B", "G", "R"].forEach((c) => series.push({ data: L.map((l) => [l, f(c, l, d)]), color: COL[c], width: 2.4 }));
-      SB.chart(ctx, null, {
-        x: [400, 1000], y: [0, 1], xLabel: "파장 (nm)", yLabel: si ? "T_CF × A_Si(3 µm)" : "투과율 T_CF",
+      if (si) series.push({ data: L.map((l) => [l, aSi3(l)]), color: P.dim, width: 1.4, dash: [2, 3], label: "Si 흡수" });
+      ["B", "G", "R"].forEach((c) => series.push({ data: L.map((l) => [l, f(c, l, d)]), color: COL[c], width: 2.4, label: c }));
+      const by = sh + 34;
+      SB.chart(ctx, { x: 56, y: by, w: w - 74, h: h - by - 46 }, {
+        x: [400, 1000], y: [0, 1], xLabel: "파장 (nm)", yLabel: si ? "T_CF × A_Si" : "투과율 T_CF",
         bands: [{ x0: 700, x1: 1000, color: SB.isDark() ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.045)" }],
-        series, yFmt: (v) => Math.round(v * 100) + "%",
+        after: (c, a) => S.text(c, narrow ? "IR 컷이 막을 영역" : "IR 컷 필터가 막아야 할 영역", a.X(992), a.Y(0.1), { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle", halo: true }),
+        series, yFmt: (v) => Math.round(v * 100) + "%", legend: "above",
       });
-      ctx.fillStyle = P.dim; ctx.font = font(11); ctx.textAlign = "right"; ctx.textBaseline = "top";
-      ctx.fillText("IR 컷 필터가 막아야 할 영역", w - 22, 20);
       // 수치
       let pk = 0; for (let l = 480; l <= 600; l += 2) pk = Math.max(pk, cfTd("G", l, d));
       SB.stat("cf-o-pk", pct(pk));
@@ -933,7 +991,7 @@
       }
       SB.stat("cf-o-ov", pct(sMin / sG) + " <small>(G 면적 대비)</small>");
       SB.stat("cf-o-wt", pct(sWG / sW) + " <small>(5000 K, 400–700 nm)</small>");
-    }, { aspect: 0.6, maxHeight: 380, minHeight: 250 });
+    }, { height: (w) => (w < 460 ? 540 : 520) });
   })();
 
   /* =================================================== Sim 3: TMM 분광 QE */

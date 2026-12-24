@@ -10,7 +10,9 @@
 <meta name="description" content="도펀트는 혼자 움직이지 못하고 점결함을 타고 움직인다. 픽의 법칙과 아레니우스 확산 계수, 농도가 높을수록 빨라지는 외인성 확산, 주입 손상이 만드는 과도 확산(TED)과 탄소 공동 주입을 시뮬레이터로 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -111,7 +113,7 @@
         <div class="stat"><span class="k">첨두의 확산 계수 증가</span><span class="v" id="fe-o-e">—</span></div>
         <div class="stat"><span class="k">접합 깊이 (바탕 10¹⁷)</span><span class="v" id="fe-o-j">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 도즈 10¹³. 첨두가 n<sub>i</sub>보다 낮아 페르미 효과를 켜고 끄든 같다. 가우시안이 대칭으로 퍼진다. ② 도즈 3×10¹⁵. 페르미 효과를 켜면 첨두 근처가 빨리 퍼져 지붕이 평평해지고 앞쪽이 가파른 상자 모양이 된다. ③ 온도를 900 °C로 내리면 n<sub>i</sub>가 작아지지만 고용 한계도 함께 낮아져 첨두의 p/n<sub>i</sub>는 조금만 커진다(11 → 12). 전체 확산이 느려 모양 변화가 작다.</div>
+      <div class="sim-note">위의 두 띠는 표면(왼쪽)에서 300 nm 깊이까지 자른 실리콘이고, 가로 눈금은 아래 그래프와 같다. 붕소 1100개가 30초 어닐 동안 퍼지는 모습을 되풀이해 보여 준다. 보라색이 짙은 곳은 붕소가 진해 확산이 빨라진 곳이고, 앞쪽 끝에서는 보라색이 옅어져 걸음이 느려진다. 해볼 것: ① 도즈 10¹³. 첨두가 n<sub>i</sub>보다 낮아 페르미 효과를 켜고 끄든 같다. 가우시안이 대칭으로 퍼진다. ② 도즈 3×10¹⁵. 페르미 효과를 켜면 첨두 근처가 빨리 퍼져 지붕이 평평해지고 앞쪽이 가파른 상자 모양이 된다. ③ 온도를 900 °C로 내리면 n<sub>i</sub>가 작아지지만 고용 한계도 함께 낮아져 첨두의 p/n<sub>i</sub>는 조금만 커진다(11 → 12). 전체 확산이 느려 모양 변화가 작다.</div>
       <div class="sim-note model">1차원 확산, 붕소의 진성 확산 계수 D⁰·D⁺의 대표값과 전하 중성에서 구한 p/n<sub>i</sub>. 고용 한계를 넘는 몫은 움직이지 않는다고 놓았다. 전기장 효과(자기 유도 전계)와 덩어리 형성의 세부는 넣지 않았다.</div>
     </div>
   </section>
@@ -205,35 +207,72 @@
 
   /* ---------------------------------------------------------- 1. 외인성 확산 */
   (function () {
+    const S = SimKit;
     const sD = DB.range("fe-d", (v) => DP.sci(Math.pow(10, v)) + " cm⁻²", later);
     const sT = DB.range("fe-t", (v) => v + " °C", later);
     $("fe-f").addEventListener("change", draw);
+    const xs = DP.grid(300, 900), xc = DP.grid(300, 301), ND = 1100, HOLD = [0, 3, 9, 18, 30];
+    let sim = null, clock = 0, jobs = [], pend = 0;
     function later() { draw(); }
-    const xs = DP.grid(300, 900);
-    const cv = DB.canvas("#fe-cv", (ctx, w, h) => {
-      const P = DB.palette();
+    // 붕소 1100개의 깊이: 분포의 누적 비율을 똑같이 나눈 자리
+    const quant = (g, c) => { let t = 0; c.forEach((v) => (t += v)); const z = new Float64Array(ND); let s = 0, k = 0; for (let i = 0; i < g.length && k < ND; i++) { const s0 = s; s += c[i]; while (k < ND && s >= t * (k + 0.5) / ND) { z[k] = g[i] + (c[i] > 0 ? ((t * (k + 0.5) / ND - s0) / c[i] - 0.5) * (g[1] - g[0]) : 0); k++; } } return z; };
+    const opt = (g, fe) => ({ xs: g, dop: "B", background: 1e17, fermi: fe });
+    function solve() {
       const dose = Math.pow(10, sD()), T = sT(), fe = $("fe-f").checked;
       const im = DP.implant(xs, { ion: "B", E: 10, dose });
       const hist = DP.history("rta", { peak: T, hold: 30 });
-      const r = DP.anneal(im.c, hist, { xs, dop: "B", background: 1e17, fermi: fe });
-      const rN = fe ? DP.anneal(im.c, hist, { xs, dop: "B", background: 1e17, fermi: false }) : null;
-      const bx = { x: 62, y: 16, w: w - 62 - 14, h: h - 16 - 46 };
-      const ni = DP.ni(T);
-      const series = [{ data: Array.from(xs, (x, i) => [x, im.c[i]]), color: P.faint, width: 1.4, dash: [4, 4] }];
-      if (rN) series.push({ data: Array.from(xs, (x, i) => [x, rN.c[i]]), color: P.dim, width: 1.6, dash: [7, 3] });
-      series.push({ data: Array.from(xs, (x, i) => [x, r.c[i]]), color: DB.color("p-type"), width: 2.6 });
-      DB.chart(ctx, bx, { x: [0, 300], y: [1e16, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 (cm⁻³)", yTicks: [1e16, 1e18, 1e20, 1e22], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))),
-        series, hlines: [{ y: ni, color: P.accent, label: "nᵢ(" + T + " °C)" }, { y: 1e17, color: P.faint, label: "바탕" }] });
-      if (w > 520) txt(ctx, rN ? "굵은 선: 페르미 효과 · 긴 점선: 진성 확산만 · 짧은 점선: 주입 직후" : "굵은 선: 진성 확산만 · 점선: 주입 직후", bx.x + bx.w - 4, bx.y + 12, P.dim, "right", "middle", 11);
-      else txt(ctx, rN ? "굵은: 페르미 · 긴 점선: 진성" : "굵은: 진성 확산", bx.x + bx.w - 4, bx.y + 12, P.dim, "right", "middle", 10);
-      let pk = 0; im.c.forEach((v) => (pk = Math.max(pk, v)));
-      const act = Math.min(pk, DP.solubility("B", T)), pp = act / 2 + Math.sqrt(act * act / 4 + ni * ni);
+      const r = DP.anneal(im.c, hist, opt(xs, fe)), rN = fe ? DP.anneal(im.c, hist, opt(xs, false)) : null;
+      const lane = (res, on) => ({ on, res, fr: res ? [{ t: 0, z: quant(xs, im.c), xj: DP.junction(xs, im.c, 1e17) }, { t: 1, z: quant(xs, res.c), xj: res.xj }] : [{ t: 0, z: quant(xs, im.c), xj: DP.junction(xs, im.c, 1e17) }] });
+      sim = { dose, T, fe, im, r, rN, ni: DP.ni(T), lanes: fe ? [lane(rN, false), lane(r, true)] : [lane(null, false), lane(r, false)] };
+      // 도중의 모습(유지 0·3·9·18초)은 손을 멈춘 뒤 한 장씩 성긴 격자로 계산해 끼운다
+      jobs = []; const id = sim, icc = DP.implant(xc, { ion: "B", E: 10, dose }).c;
+      sim.lanes.forEach((L) => { if (L.res) HOLD.slice(0, 4).forEach((hs) => jobs.push(() => { if (sim !== id) return; const a = DP.anneal(icc, DP.history("rta", { peak: T, hold: hs }), opt(xc, L.on)); L.fr.push({ t: 0.12 + 0.88 * hs / 30, z: quant(xc, a.c), xj: a.xj }); L.fr.sort((p, q) => p.t - q.t); })); });
+      pend = 0.5;
+    }
+    const prog = () => S.clamp(clock / 4.2, 0, 1);   // 0 주입 직후 → 0.12 승온 끝 → 1 어닐 끝
+    function step(dt) {
+      if (pend > 0) pend -= dt; else if (jobs.length) jobs.shift()();
+      clock += dt; if (clock > 8) clock = -0.7;
+    }
+    const at = (L, t) => { let i = 1; while (i < L.fr.length - 1 && L.fr[i].t < t) i++; if (L.fr.length < 2) return { a: L.fr[0], b: L.fr[0], f: 0 }; const a = L.fr[i - 1], b = L.fr[i]; let f = S.clamp((t - a.t) / (b.t - a.t), 0, 1); if (L.fr.length === 2) f = Math.sqrt(f); return { a, b, f }; };
+    function strip(ctx, L, x0, y0, w, h, name, P) {
+      const X = (z) => x0 + z / 300 * w, q = at(L, Math.max(0, prog())), col = DB.color("p-type"), dark = DB.isDark();
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 6); ctx.clip();
+      S.block(ctx, x0, y0, w, h, "si", { edge: false });
+      // 바탕의 보라: 그 깊이의 확산 계수가 진성 값의 몇 배인가(어닐 끝 분포 기준)
+      if (L.on) for (let i = 0; i < w; i += 3) { const c = Math.min(L.res.c[Math.min(899, Math.round(i / w * 899))], DP.solubility("B", sim.T)), p = c / 2 + Math.sqrt(c * c / 4 + sim.ni * sim.ni), m = DP.D("B", sim.T, p / sim.ni) / DP.D("B", sim.T); ctx.fillStyle = S.alpha(P.accent, S.clamp((m - 1) / 14, 0, 0.8)); ctx.fillRect(x0 + i, y0, 3, h); }
+      ctx.fillStyle = S.mix(col, dark ? "#ffffff" : "#000000", 0.08); ctx.strokeStyle = dark ? "rgba(10,14,28,.55)" : "rgba(90,14,10,.4)"; ctx.lineWidth = 0.7;
+      for (let k = 0; k < ND; k++) { const z = S.lerp(q.a.z[k], q.b.z[k], q.f), y = y0 + 4 + ((k * 0.61803399 + 0.07 * Math.sin(k * 12.9)) % 1 + 1) % 1 * (h - 8); ctx.beginPath(); ctx.arc(X(z), y, 2, 0, 7); ctx.fill(); ctx.stroke(); }
+      ctx.restore();
+      ctx.strokeStyle = S.mat("si")[2]; ctx.lineWidth = 1; S.rrect(ctx, x0, y0, w, h, 6); ctx.stroke();
+      const xj = X(S.lerp(q.a.xj, q.b.xj, q.f)); ctx.strokeStyle = P.text; ctx.lineWidth = 1.6; ctx.setLineDash([5, 3]); ctx.beginPath(); ctx.moveTo(xj, y0); ctx.lineTo(xj, y0 + h); ctx.stroke(); ctx.setLineDash([]);
+      S.badge(ctx, name, x0 + w - 6, y0 + 14, { align: "right", bg: P.bg, fg: L.on ? P.accent : P.dim, border: L.on ? P.accent : P.border, size: 11 });
+      S.text(ctx, "x_j", xj + 4, y0 + h - 10, { size: 11, weight: 700, color: dark ? "#fff" : "#10182a", align: "left", baseline: "middle" });
+    }
+    const cv = DB.canvas("#fe-cv", (ctx, w, h) => {
+      if (!sim) solve();
+      const P = DB.palette(), sh = w < 460 ? 84 : 98, bx = { x: 58, w: w - 58 - 18 }, y0 = 30, t = prog();
+      const sec = t <= 0 ? null : Math.max(0, (t - 0.12) / 0.88 * 30);
+      S.caption(ctx, sec == null ? "주입 직후" : t < 0.12 ? "온도 올리는 중" : sim.T + " °C에서 " + sec.toFixed(0) + "초", bx.x, 9, { color: P.text });
+      const tx = bx.x + 128, tw = bx.x + bx.w - tx; S.rrect(ctx, tx, 13, tw, 5, 2.5); ctx.fillStyle = P.grid; ctx.fill(); S.rrect(ctx, tx, 13, tw * t, 5, 2.5); ctx.fillStyle = P.warn; ctx.fill(); S.ball(ctx, tx + tw * t, 15.5, 5, P.warn);
+      strip(ctx, sim.lanes[0], bx.x, y0, bx.w, sh, sim.fe ? "진성 확산만" : "주입 직후", P);
+      strip(ctx, sim.lanes[1], bx.x, y0 + sh + 8, bx.w, sh, sim.fe ? "페르미 효과" : "진성 확산만", P);
+      bx.y = y0 + sh * 2 + 40; bx.h = h - bx.y - 46;
+      const pts = (c) => Array.from(xs, (x, i) => [x, c[i]]), series = [{ data: pts(sim.im.c), color: P.faint, width: 1.6, dash: [3, 3], label: "주입 직후" }];
+      if (sim.rN) series.push({ data: pts(sim.rN.c), color: P.dim, width: 1.8, dash: [7, 4], label: "진성만" });
+      series.push({ data: pts(sim.r.c), color: DB.color("p-type"), width: 2.8, label: sim.fe ? "페르미 효과" : "진성만" });
+      DB.chart(ctx, bx, { x: [0, 300], y: [1e16, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 (cm^{−3})", yTicks: [1e16, 1e18, 1e20, 1e22], series, legend: { pos: "above" },
+        hlines: [{ y: sim.ni, color: P.accent, label: "n_i(" + sim.T + " °C)" }, { y: 1e17, color: P.dim, label: "바탕" }], points: [{ x: sim.r.xj, y: 1e17, color: P.text, r: 4.5 }] });
+      let pk = 0; sim.im.c.forEach((v) => (pk = Math.max(pk, v)));
+      const ni = sim.ni, act = Math.min(pk, DP.solubility("B", sim.T)), pp = act / 2 + Math.sqrt(act * act / 4 + ni * ni);
       DB.stat("fe-o-ni", DP.sci(ni) + "<small>cm⁻³</small>");
       DB.stat("fe-o-r", (pp / ni).toPrecision(2));
-      DB.stat("fe-o-e", fe ? "× " + (DP.D("B", T, pp / ni) / DP.D("B", T)).toPrecision(2) : "× 1 (꺼짐)");
-      DB.stat("fe-o-j", nm(r.xj) + (rN ? "<small>nm (진성만 " + nm(rN.xj) + ")</small>" : "<small>nm</small>"));
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    function draw() { cv.redraw(); }
+      DB.stat("fe-o-e", sim.fe ? "× " + (DP.D("B", sim.T, pp / ni) / DP.D("B", sim.T)).toPrecision(2) : "× 1 (꺼짐)");
+      DB.stat("fe-o-j", nm(sim.r.xj) + (sim.rN ? "<small>nm (진성만 " + nm(sim.rN.xj) + ")</small>" : "<small>nm</small>"));
+    }, { height: (w) => (w < 460 ? 490 : 520) });
+    function draw() { solve(); clock = 4.3; cv.redraw(); }
+    draw();
+    S.animate(cv, step);
   })();
 
   /* ---------------------------------------------------------- 2. TED */

@@ -10,7 +10,9 @@
 <meta name="description" content="샤페터-거멜 이산화가 왜 필요한지, 뉴턴 반복과 거멜 반복이 어떻게 수렴하고 무너지는지, 띠 LU와 반복 풀이기, 수렴 판정, 바이어스 램프와 예측자를 실제 포아송·드리프트-확산 풀이기로 직접 돌려 보며 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TB"></script>
 <script src="../js/tcad.js"></script>
 <script src="../js/device1d.js"></script>
 <script src="../js/device2d.js"></script>
@@ -270,7 +272,7 @@
         <div class="stat"><span class="k">그때 잔차</span><span class="v" id="cr-o-r">—</span></div>
         <div class="stat"><span class="k">수렴 전류 J</span><span class="v" id="cr-o-j">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① Va 0.6 V, ε = 1(갱신이 Vt 하나, 또는 농도 상대 변화 100% 아래)로 두면 4회째에 멈추는데 그때 전류는 약 15% 틀려 있다. 전류가 e^{ψ/Vt}로 움직이므로 0.1 Vt의 전위 오차가 곧 약 10%의 전류 오차다. ② ε를 1e-3으로 조이면 반복이 단 한 번 늘고 전류 오차는 1e-9로 떨어진다. 2차 수렴 덕분에 엄격한 허용 오차가 거의 공짜다. ③ Va를 0.8 V, 1.0 V로 올린다. 고주입에서는 초반 걸음이 길어지지만(1.0 V에서 ε = 1이면 6회째, 전류 오차 1e-4) 마지막 꺾임은 그대로다. (1D DD, 10¹⁷/10¹⁷ 다이오드, 평형에서 바로 목표 전압으로, 갱신은 ψ는 Vt 단위·n, p는 상대값의 최댓값)</div>
+      <div class="sim-note">위의 세로 띠는 반복 하나하나의 해다. 세워 놓은 다이오드를 따라 전자 농도 n이 마지막 해와 얼마나 다른지를 색으로 칠했다(밝을수록 크게 틀림). 초록 테두리가 멈춘 반복이고, 띠 아래 숫자는 그때의 전류를 수렴 전류로 나눈 값이다. 해볼 것: ① Va 0.6 V, ε = 1(갱신이 Vt 하나, 또는 농도 상대 변화 100% 아래)로 두면 4회째에 멈추는데 그때 전류는 약 15% 틀려 있다. 전류가 e^{ψ/Vt}로 움직이므로 0.1 Vt의 전위 오차가 곧 약 10%의 전류 오차다. ② ε를 1e-3으로 조이면 반복이 단 한 번 늘고 전류 오차는 1e-9로 떨어진다. 2차 수렴 덕분에 엄격한 허용 오차가 거의 공짜다. ③ Va를 0.8 V, 1.0 V로 올린다. 고주입에서는 초반 걸음이 길어지지만(1.0 V에서 ε = 1이면 6회째, 전류 오차 1e-4) 마지막 꺾임은 그대로다. (1D DD, 10¹⁷/10¹⁷ 다이오드, 평형에서 바로 목표 전압으로, 갱신은 ψ는 Vt 단위·n, p는 상대값의 최댓값)</div>
     </div>
 
     <div class="table-wrap"><table>
@@ -821,6 +823,7 @@
 
   /* ---------------------------------------------------------- 7. 허용 오차와 전류 */
   (function () {
+    const SK = window.SimKit;
     const dio = TC.diode1d({ Na: 1e17, Nd: 1e17 });
     const cache = {};
     function trace(V) {
@@ -829,29 +832,55 @@
       const sv = TC.ddSolver1d(Object.assign({}, dio, { method: "newton" }));
       sv.setBias(V, 0);
       const rows = [];
-      for (let k = 0; k < 40; k++) { const r = sv.step("newton"); rows.push({ k: r.it, upd: r.upd, res: r.res, J: sv.result().J }); if (r.upd < 1e-13 || !(r.upd < 1e30)) break; }
-      const Jf = rows[rows.length - 1].J;
-      rows.forEach((r) => (r.err = Math.abs(r.J - Jf) / Math.abs(Jf)));
-      return (cache[key] = { rows, Jf });
+      for (let k = 0; k < 40; k++) {
+        const r = sv.step("newton"), q = sv.result();
+        rows.push({ k: r.it, upd: r.upd, res: r.res, J: q.J, x: q.x, n: Float64Array.from(q.n) });
+        if (r.upd < 1e-13 || !(r.upd < 1e30)) break;
+      }
+      const F = rows[rows.length - 1], Jf = F.J;
+      // map: 격자점마다 전자 농도 n이 마지막 해와 얼마나 다른가(상대값의 log10)
+      rows.forEach((r) => {
+        r.err = Math.abs(r.J - Jf) / Math.abs(Jf);
+        r.map = Float64Array.from(r.x, (_, i) => Math.log10(Math.max(1e-16, Math.abs(r.n[i] / F.n[i] - 1))));
+      });
+      return (cache[key] = { key, rows, Jf });
     }
     const Vr = TB.range("cr-v", (v) => v.toFixed(2) + " V", () => cv.redraw());
     const T = TB.range("cr-t", (v) => sup(v), () => cv.redraw());
+    const heatOf = (l) => SK.cmap("inferno", 0.04 + 0.92 * TB.clamp((l + 14) / 16, 0, 1));
     const cv = TB.canvas("#cr-cv", (ctx, w, h) => {
-      const P = TB.palette(), tr = trace(Vr()), tol = Math.pow(10, T()), R = tr.rows;
+      const P = TB.palette(), tr = trace(Vr()), tol = Math.pow(10, T()), R = tr.rows, nar = w < 460;
       let stop = R.findIndex((r, i) => i > 0 && r.upd < tol);
       if (stop < 0) stop = R.length - 1;
-      const cl = (v) => Math.max(v, 1e-16);
-      const kmax = R.length + 1;
-      TB.chart(ctx, { x: 62, y: 18, w: w - 82, h: h - 70 }, { x: [1, kmax], y: [1e-16, 1e12], logY: true, xLabel: "뉴턴 반복", yLabel: "크기", yTicks: [1e-15, 1e-10, 1e-5, 1, 1e5, 1e10],
-        series: [{ data: R.map((r) => [r.k, cl(r.upd)]), color: P.accent, width: 2 }, { data: R.map((r) => [r.k, cl(r.res)]), color: P.accent2, width: 2, dash: [5, 3] }, { data: R.map((r) => [r.k, cl(r.err)]), color: P.bad, width: 2.2 }],
-        hlines: [{ y: tol, color: P.ok, label: "ε" }], vlines: [{ x: R[stop].k, color: P.text, label: "멈춤" }],
+      const cl = (v) => Math.max(v, 1e-16), kmax = R.length, L = 64, cw = w - L - 14, X = (k) => L + ((k - 0.5) / kmax) * cw, bw = cw / kmax, my = 34, mh = 176;
+      // 왼쪽: 세워 놓은 다이오드
+      SK.block(ctx, 26, my, 30, mh / 2, "p", { r: 3, label: "p" }); SK.block(ctx, 26, my + mh / 2, 30, mh / 2, "n", { r: 3, label: "n" });
+      ctx.save(); ctx.translate(13, my + mh / 2); ctx.rotate(-Math.PI / 2); SK.text(ctx, "다이오드 속 위치", 0, 0, { size: 11, color: P.dim, align: "center", baseline: "middle" }); ctx.restore();
+      SK.text(ctx, nar ? "n에 남은 오차" : "뉴턴 반복마다 전자 농도 n에 남은 오차", L, 14, { size: 12, weight: 700, color: P.text, baseline: "middle" });
+      const cbw = nar ? 56 : 90, cx = w - 14 - cbw - 24, g = ctx.createLinearGradient(cx, 0, cx + cbw, 0);
+      for (let i = 0; i <= 10; i++) g.addColorStop(i / 10, `rgb(${heatOf(-14 + 1.6 * i)})`);
+      ctx.fillStyle = g; ctx.fillRect(cx, 10, cbw, 8);
+      SK.text(ctx, "10^{-14}", cx - 4, 15, { size: 11, color: P.dim, align: "right", baseline: "middle" }); SK.text(ctx, "100", cx + cbw + 4, 15, { size: 11, color: P.dim, baseline: "middle" });
+      R.forEach((r, i) => {
+        const x = X(r.k) - bw / 2 + 2, ww = bw - 4;
+        SK.heat(ctx, { x, y: my, w: ww, h: mh }, (u, v) => TB.clamp((TC.interp(r.x, r.map, v * 2000) + 14) / 16, 0, 1) * 0.92 + 0.04, { map: "inferno", nx: 2, ny: 88 });
+        if (i > stop) { ctx.fillStyle = SK.alpha(P.bg, 0.6); ctx.fillRect(x, my, ww, mh); SK.text(ctx, "생략", x + ww / 2, my + mh / 2, { size: 11, weight: 600, color: P.dim, align: "center", baseline: "middle" }); }
+        if (i === stop) { ctx.strokeStyle = P.ok; ctx.lineWidth = 3; ctx.strokeRect(x - 1, my - 1, ww + 2, mh + 2); }
+        const q = r.J / tr.Jf, s = q > 9.95 ? "×" + (q > 9999 ? "10^{" + Math.round(Math.log10(q)) + "}" : q.toFixed(0)) : q < 0.01 ? "×0" : r.err < 5e-4 ? "×1" : "×" + q.toFixed(2);
+        SK.text(ctx, nar && kmax > 7 ? s.replace("×", "") : s, X(r.k), my + mh + 13, { size: nar && kmax > 7 ? 11 : 12, weight: i === stop ? 750 : 600, color: i > stop ? P.faint : r.err > 0.05 ? P.bad : r.err > 0.01 ? P.warn : P.ok, align: "center", baseline: "middle" });
+      });
+      SK.text(ctx, "J/J_{∞}", L - 6, my + mh + 13, { size: 11.5, weight: 650, color: P.dim, align: "right", baseline: "middle" });
+      const by = my + mh + 32;
+      const c = TB.chart(ctx, { x: L, y: by, w: cw, h: h - by - 46 }, { x: [0.5, kmax + 0.5], y: [1e-16, 1e12], logY: true, xTicks: R.map((r) => r.k), xLabel: "뉴턴 반복", yLabel: "크기", yTicks: [1e-15, 1e-10, 1e-5, 1, 1e5, 1e10],
+        series: [{ data: R.map((r) => [r.k, cl(r.upd)]), color: P.accent, width: 2, dots: 3, label: "갱신" }, { data: R.map((r) => [r.k, cl(r.res)]), color: P.accent2, width: 2, dash: [5, 3], label: "잔차" }, { data: R.map((r) => [r.k, cl(r.err)]), color: P.bad, width: 2.2, dots: 3, label: "전류 오차" }],
+        hlines: [{ y: tol, color: P.ok, label: "허용 오차 ε", align: "left" }], vlines: [{ x: R[stop].k, color: P.ok, width: 1.6, dash: [], label: "멈춤" }],
         points: [{ x: R[stop].k, y: cl(R[stop].err), color: P.bad, r: 5 }] });
       const e = R[stop].err;
       TB.stat("cr-o-k", String(R[stop].k));
       TB.stat("cr-o-e", e < 1e-15 ? "&lt; 1e-15" : (e >= 0.01 ? tone(e > 0.05 ? "bad-t" : "warn-t", (e * 100).toPrecision(2) + " %") : ex(e)));
       TB.stat("cr-o-r", ex(R[stop].res));
       TB.stat("cr-o-j", ex(tr.Jf, 3) + " <small>A/cm²</small>");
-    }, { get height() { return narrowEl("cr-cv") ? 340 : 330; } });
+    }, { height: () => 480 });
   })();
 
   /* ---------------------------------------------------------- 2D 공통: TN-45 coarse */

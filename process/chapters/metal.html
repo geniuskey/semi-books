@@ -10,7 +10,9 @@
 <meta name="description" content="알루미늄에서 구리 다마신까지. 듀얼 다마신 공정을 단면으로 쌓고, 배리어·씨드·전해 도금, 선폭이 줄 때의 저항 크기 효과, RC 지연과 저유전막, 전자 이동 수명(Black 식)과 차세대 배선 금속을 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PB"></script>
 <script src="../js/xsec.js"></script>
 <!-- Cloudflare Web Analytics -->
 <!-- End Cloudflare Web Analytics -->
@@ -256,7 +258,7 @@
         <div class="stat"><span class="k">RC 지연</span><span class="v" id="rc-o-t">—</span></div>
         <div class="stat"><span class="k">게이트 지연(~8 ps) 대비</span><span class="v" id="rc-o-x">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 피치 40 nm(최하층급) 구리선 100 µm의 지연은 수십 ps로, 게이트 지연(~5~10 ps)보다 훨씬 크다. 그래서 짧은 하층은 국부 연결에만, 긴 신호는 굵은 상층으로 올린다. ② k를 4.0 → 2.5로 낮추면 지연이 약 40% 준다. ③ 길이를 10배로 늘리면 지연은 100배다. (높이 = 2 × 선폭, 위아래 절연막 = 선폭, 프린지 C 상수 근사)</div>
+      <div class="sim-note">왼쪽 위는 신호선과 이웃 선, 위아래 층을 자른 단면이다. 파란 전기력선의 수는 k에 비례하고, 막 속 구멍은 그 k를 내는 기공률이다. 가운데 띠는 계단 신호가 선을 따라 퍼지는 모습이고(노랑이 높은 전압), 끝 전압이 절반을 넘는 순간이 지연 τ다. 해볼 것: ① 피치 40 nm(최하층급) 구리선 100 µm의 지연은 70.5 ps로, 게이트 지연(~5~10 ps)보다 훨씬 크다. 그래서 짧은 하층은 국부 연결에만, 긴 신호는 굵은 상층으로 올린다. ② k를 4.0 → 2.5로 낮추면 지연이 약 40% 준다. 전기력선도 그만큼 성겨진다. ③ 길이를 10배로 늘리면 지연은 100배다. 띠의 신호는 같은 모양으로 퍼지지만 시간 눈금이 100배로 늘어난다. (띠의 재생 속도는 길이와 상관없이 같게 맞췄다. 높이 = 2 × 선폭, 위아래 절연막 = 선폭, 프린지 C 상수 근사)</div>
     </div>
     <p>긴 선을 살리는 방법은 끊어서 다시 구동하는 것이다. 배선만의 지연이 \(T_1\)인 선을 N등분하면 토막마다 지연이 \(T_1/N^2\)이고, 토막마다 지연 \(t_b\)인 <span class="term">리피터</span><span class="en">(Repeater)</span>를 하나씩 둔다.</p>
     <div class="formula">$$T(N) = N\,t_b + \frac{T_1}{N}, \qquad N_{\text{opt}} = \sqrt{\frac{T_1}{t_b}}, \qquad T_{\min} = 2\sqrt{T_1 t_b}$$
@@ -692,26 +694,100 @@
     function calc(p, k, m) { var w = p / 2, hgt = 2 * w, s = p - w; var R = lineR(m, w, 2, 2.5, 1); var C = e0 * k * (2 * hgt / s + 2 * w / w) * 1e-6 + 0.04e-15 * k / 4; return { R: R, C: C }; } // C: F/µm
     var tau = function (c, x) { return 0.38 * c.R * c.C * x * x * 1e12; };   // ps
     var fT = function (v) { return v >= 1000 ? PB.num(v / 1000, 3) + " ns" : PB.num(v, 3) + " ps"; };
-    cv = PB.canvas("#rc-cv", function (ctx, w, h) {
+    // 장면: 이웃 선·위아래 층과 마주 본 선의 단면(전기력선 수 ∝ k), 그리고 계단 신호가 분포 RC 선로를 퍼져 가는 모습.
+    // 끝이 열린 선로의 해 V(x, t) = 1 − Σ 4/((2n+1)π)·sin((2n+1)πx/2L)·exp(−((2n+1)π/2)²·t/R′C′L²). 끝이 50 %를 넘는 때가 0.38 R′C′L²다.
+    var S = window.SimKit, U = 0.3, TMAX = 1.5, cvEl = document.getElementById("rc-cv");
+    function volt(x, s) {
+      if (s <= 0) return x <= 0 ? 1 : 0;
+      var v = 1; for (var n = 0; n < 60; n++) { var q = (2 * n + 1) * Math.PI / 2, e = Math.exp(-q * q * s); if (e < 1e-6) break; v -= 2 / q * Math.sin(q * x) * e; }
+      return PB.clamp(v, 0, 1);
+    }
+    var WAVE = [0.25, 0.5, 1].map(function (x) { var d = []; for (var i = 0; i <= 120; i++) d.push([TMAX * i / 120, volt(x, TMAX * i / 120)]); return d; });
+    var hot = "#ffc531";
+    function section(ctx, x0, y0, w, h, P, p, k, m) {
+      var wn = p / 2, q = wire(m, wn, 2, 2.5, 1), u = Math.min(w / 6.4, (h - 4) / 5), cx = x0 + w / 2, cy = y0 + h / 2, dark = PB.isDark();
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      S.block(ctx, x0, y0, w, h, "oxide", { edge: false, alpha: 0.25 + 0.6 * (k - 1) / 3.2 });
+      // 골격 k 3.0에 섞인 기공의 몫(Bruggeman을 p에 대해 푼 값)
+      var a = (1 - k) / (1 + 2 * k), b = (3 - k) / (3 + 2 * k), por = k < 3 ? PB.clamp(b / (b - a), 0, 1) : 0, rnd = S.rng(5), np = Math.round(por * w * h / 62);
+      ctx.fillStyle = S.alpha(P.bg, dark ? 0.55 : 0.75);
+      for (var i = 0; i < np; i++) { ctx.beginPath(); ctx.arc(x0 + rnd() * w, y0 + rnd() * h, 2 + rnd() * 2.2, 0, 7); ctx.fill(); }
+      // 위아래 층
+      S.block(ctx, x0, cy - 2 * u - h, w, h, "metal", { edge: false }); S.block(ctx, x0, cy + 2 * u, w, h, "metal", { edge: false });
+      // 전기력선: 옆으로 C′의 2k씩, 위아래로 k씩
+      var ns = Math.max(2, Math.round(k * 2.6)), nv = Math.max(1, Math.round(k * 1.3)), fc = P.accent2;
+      ctx.strokeStyle = fc; ctx.lineWidth = 1.3;
+      [-1, 1].forEach(function (d) {
+        for (var i = 0; i < ns; i++) { var y = cy - u + 2 * u * (i + 0.5) / ns; S.arrow(ctx, cx + d * u / 2, y, cx + d * 1.5 * u, y, { color: fc, width: 1.2, head: 5 }); }
+        for (var j = 0; j < nv; j++) { var x = cx - u / 2 + u * (j + 0.5) / nv; S.arrow(ctx, x, cy + d * u, x, cy + d * 2 * u, { color: fc, width: 1.2, head: 5 }); }
+      });
+      [-1, 0, 1].forEach(function (i) {
+        var x = cx + i * 2 * u - u / 2, bw = q.b / wn * u;
+        if (i === 0) S.glow(ctx, cx, cy, u * 1.5, hot, 0.45);
+        S.block(ctx, x, cy - u, u, 2 * u, "w", {});
+        S.block(ctx, x + bw, cy - u, u - 2 * bw, 2 * u - bw, m === "cu" ? "cu" : "metal", { edge: false });
+        if (i === 0) { ctx.strokeStyle = hot; ctx.lineWidth = 2; ctx.strokeRect(x, cy - u, u, 2 * u); }
+      });
+      S.text(ctx, "신호", cx, cy, { size: 11.5, weight: 700, color: "#241400", align: "center", baseline: "middle", halo: "rgba(255,244,214,.75)" });
+      ctx.restore();
+      ctx.strokeStyle = P.border; ctx.lineWidth = 1; S.rrect(ctx, x0, y0, w, h, 10); ctx.stroke();
+      var o = { size: 11, weight: 650, color: "#1a2233", halo: "rgba(255,255,255,.55)" };
+      if (cy - 2 * u - y0 > 13) { S.text(ctx, "위층 배선", x0 + 10, y0 + 5, Object.assign({ baseline: "top" }, o)); }
+      S.text(ctx, "아래층 배선", x0 + 10, y0 + h - 4, Object.assign({ baseline: "bottom" }, o));
+      // 피치 치수
+      var yd = cy + 1.5 * u;
+      S.arrow(ctx, cx - 2 * u, yd, cx - 0.02 * u, yd, { both: true, color: P.text, width: 1.2, head: 6 });
+      S.badge(ctx, p + " nm", cx - u, yd, { size: 11, bg: P.bg, fg: P.text, pad: 5 });
+      S.badge(ctx, "k = " + k.toFixed(2), x0 + w - 8, cy + 1.5 * u, { size: 11, align: "right", bg: P.bg, fg: P.accent2, border: P.accent2, pad: 5 });
+    }
+    function strip(ctx, x0, y0, w, h, P, s, L) {
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      var xa = x0 + 40, xb = x0 + w - 40, cy = y0 + h - 18, th = 11, base = "#54617d";
+      [-1, 1].forEach(function (d) { ctx.fillStyle = "#2b3650"; ctx.fillRect(xa, cy + d * 13 - 2, xb - xa, 4); });
+      for (var x = xa; x < xb; x += 2) { var v = volt((x - xa) / (xb - xa), s); ctx.fillStyle = S.mix(base, hot, v); ctx.fillRect(x, cy - th / 2, 2.4, th); }
+      var tri = function (x, c) { ctx.beginPath(); ctx.moveTo(x, cy - 11); ctx.lineTo(x + 19, cy); ctx.lineTo(x, cy + 11); ctx.closePath(); ctx.fillStyle = c; ctx.fill(); ctx.strokeStyle = "#dbe5fb"; ctx.lineWidth = 1; ctx.stroke(); };
+      var on = volt(1, s) >= 0.5;
+      tri(xa - 21, s > 0 ? hot : base); if (on) S.glow(ctx, xb + 12, cy, 24, hot, 0.7); tri(xb + 1, on ? hot : base);
+      return on;
+    }
+    cv = PB.canvas(cvEl, function (ctx, w, h) {
       var P = PB.palette(), p = gP(), k = gK(), L = gL(), m = mSel.value, c = calc(p, k, m), cRef = calc(p, 3.9, m);
       var d = [], d2 = [];
       for (var x = 1; x <= 2000.001; x *= 1.08) { d.push([x, tau(c, x)]); d2.push([x, tau(cRef, x)]); }
       d.push([2000, tau(c, 2000)]); d2.push([2000, tau(cRef, 2000)]);
-      var t = tau(c, L);
-      PB.chart(ctx, { x: 62, y: 14, w: w - 62 - 18, h: h - 14 - 46 }, {
-        x: [1, 2000], y: [1e-3, 1e5], logX: true, logY: true, xLabel: "배선 길이 L (µm)", yLabel: "RC 지연 τ (ps)",
+      var t = tau(c, L), full = t / 0.38, nar = w < 460, s = Math.min(U, TMAX);
+      var sh = nar ? 178 : 206, sw = nar ? w - 16 : Math.round(w * 0.44);
+      section(ctx, 8, 8, sw, sh, P, p, k, m);
+      // 파형: 시간 축은 실제 ps(ns)
+      var ns = full * TMAX > 1500, tu = function (v) { return v * full / (ns ? 1000 : 1); };
+      var wy = nar ? sh + 86 : 30, wb = nar ? { x: 46, y: wy, w: w - 62, h: 84 } : { x: sw + 60, y: wy, w: w - sw - 78, h: sh - 60 };
+      var cs = [P.dim, P.accent2, P.accent];
+      PB.chart(ctx, wb, { x: [0, tu(TMAX)], y: [0, 1.05], xTicks: S.ticks(0, tu(TMAX), false, 4), yTicks: [0, 0.5, 1], xLabel: "시간 (" + (ns ? "ns" : "ps") + ")", yLabel: "전압 / V_{DD}",
+        series: WAVE.map(function (q, i) { return { data: q.map(function (e) { return [tu(e[0]), e[1]]; }), color: cs[i], width: i === 2 ? 2.8 : 1.8, dash: i === 2 ? [] : [5, 3], label: ["¼ 지점", "중간", "끝"][i], fmt: function (v) { return Math.round(v * 100) + " %"; } }; }),
+        legend: "br", hlines: [{ y: 0.5, color: P.faint }], vlines: [{ x: tu(0.379), color: P.accent, label: "τ" }],
+        points: [0.25, 0.5, 1].map(function (x, i) { return { x: tu(s), y: volt(x, s), color: cs[i], r: i === 2 ? 5 : 3.5 }; }) });
+      S.caption(ctx, "선 위 세 지점의 전압", wb.x, wb.y - 19);
+      var ty = nar ? sh + 14 : sh + 16, th = 50, on = strip(ctx, 8, ty, w - 16, th, P, s, L);
+      S.text(ctx, "선 " + (L >= 1000 ? PB.fmt(L / 1000, 3) + " mm" : L + " µm"), 18, ty + 9, { size: 11, weight: 650, color: "#c5d1ea", baseline: "middle" });
+      S.text(ctx, "t = " + fT(full * s) + (on ? " · 도착" : ""), w - 18, ty + 9, { size: 11, weight: 650, color: on ? hot : "#c5d1ea", align: "right", baseline: "middle" });
+      var by = nar ? wy + 84 + 60 : ty + th + 14;
+      var big = PB.chart(ctx, { x: 62, y: by, w: w - 62 - 18, h: h - by - 44 }, {
+        x: [1, 2000], y: [1e-3, 1e6], logX: true, logY: true, xLabel: "배선 길이 L (µm)", yLabel: "RC 지연 τ (ps)",
         series: [{ label: "SiO_2 (k = 3.9)", data: d2, color: P.dim, width: 1.6, dash: [5, 4], fmt: fT },
-                 { label: MN[m] + " · k = " + k.toFixed(2) + " · 피치 " + p + " nm", data: d, color: P.accent, width: 3, fmt: fT }],
-        legend: true, hover: { xLabel: "L = ", xFmt: function (v) { return PB.fmt(v, 3) + " µm"; } },
-        hlines: [{ y: 8, color: P.accent2, label: "게이트 지연 ~8 ps" }],
-        points: [{ x: L, y: t, color: P.accent, r: 5.5, label: "τ = " + fT(t) }]
+                 { label: MN[m] + " · k = " + k.toFixed(2) + (nar ? "" : " · 피치 " + p + " nm"), data: d, color: P.accent, width: 3, fmt: fT }],
+        legend: "br", hover: { xLabel: "L = ", xFmt: function (v) { return PB.fmt(v, 3) + " µm"; } },
+        hlines: [{ y: 8, color: P.accent2, label: "게이트 지연 ~8 ps", align: "left" }],
+        points: [{ x: L, y: t, color: P.accent, r: 5.5 }]
       });
+      var qx = big.X(L), rt = qx > big.box.x + 130;
+      S.text(ctx, "τ = " + fT(t), qx + (rt ? -12 : 10), big.Y(t) + (rt ? -14 : 17), { size: 12, weight: 700, color: P.accent, align: rt ? "right" : "left", baseline: "middle", halo: true });
       PB.stat("rc-o-r", small(PB.fmt(c.R, 3), "Ω/µm"));
       PB.stat("rc-o-c", small(PB.fmt(c.C * 1e15, 3), "fF/µm"));
       PB.stat("rc-o-t", t > 1000 ? small(PB.fmt(t / 1000, 3), "ns") : small(PB.fmt(t, 3), "ps"));
       var x8 = t / 8;
       PB.stat("rc-o-x", col(x8 > 1 ? P.bad : P.ok, PB.fmt(x8, 2)) + sm("배 · " + (x8 > 1 ? "배선이 더 느리다" : "게이트보다 빠르다")));
-    }, { aspect: 0.62, minHeight: 320, maxHeight: 440, hover: true });
+    }, { hover: true, get height() { return cvEl.parentElement.clientWidth < 460 ? 640 : 510; } });
+    S.animate(cv, function (dt) { U += dt * 0.32; if (U > TMAX + 0.3) U = 0; });
   })();
 
   /* ---------------- EM */

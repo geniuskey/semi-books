@@ -10,7 +10,9 @@
 <meta name="description" content="반응성 스퍼터링의 베르그 모델과 히스테리시스, 타깃 피독과 분압 피드백 제어, 이온화 PVD의 금속 이온화율과 기판 바이어스·재스퍼터, 롱스로·시준기·iPVD의 바닥·측벽 피복, 압력과 이온 충격이 만드는 압축↔인장 응력 반전, 배리어·시드 두께 예산을 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TF"></script>
 <style>
   svg .lb { fill: var(--text); font-family: var(--font); font-size: 14px; }
   svg .lb-b { fill: var(--text); font-family: var(--font); font-size: 14px; font-weight: 700; }
@@ -284,7 +286,7 @@
         <div class="stat"><span class="k">방향 유지 비율</span><span class="v" id="lt-o-bal">—</span></div>
         <div class="stat"><span class="k">수집 효율(60 mm 대비)</span><span class="v" id="lt-o-c">—</span></div>
       </div>
-      <div class="sim-note">타깃 침식은 반지름 60–210 mm에 고르게 퍼진 회전 자석 분포, 코사인 방출. 막대그래프는 반경 방향 평면에 투영한 입사 각도(+: 웨이퍼 중심 쪽에서 옴) 분포. 방향을 잃은 원자(비율 \(1 - e^{-d/\lambda_{tr}}\))는 등방 입사로 더했다. 무거운 금속 원자는 가벼운 Ar과 부딪쳐도 앞쪽으로 조금만 꺾이므로 방향을 잃는 수송 평균 자유 행로를 \(\lambda_{tr} \approx 3\lambda\), \(\lambda = 2\,\text{cm}\times 3/p\)로 잡았다. 측벽 플럭스 비는 웨이퍼 중심을 바라보는 벽(트렌치의 바깥쪽 벽)과 바깥을 바라보는 벽에 오는 플럭스의 비. 해볼 것: 거리를 60 → 300 mm로 늘리면 중심 분포는 좁아지지만 가장자리 기울기와 측벽 플럭스 비가 커진다. 압력을 올리면 기울기는 줄지만 방향성도 사라진다.</div>
+      <div class="sim-note">타깃 침식은 반지름 60–210 mm에 고르게 퍼진 회전 자석 분포, 코사인 방출. 위 장면은 타깃에서 튀어나온 원자를 실제 거리 비율로 쫓은 것이고(주황: 직진, 파랑: 충돌로 방향을 잃음), 아래 곡선과 부채꼴은 반경 방향 평면에 투영한 입사 각도(+: 웨이퍼 중심 쪽에서 옴) 분포다. 트렌치 측벽의 구리 두께는 두 벽에 오는 플럭스의 몫이다. 방향을 잃은 원자(비율 \(1 - e^{-d/\lambda_{tr}}\))는 등방 입사로 더했다. 무거운 금속 원자는 가벼운 Ar과 부딪쳐도 앞쪽으로 조금만 꺾이므로 방향을 잃는 수송 평균 자유 행로를 \(\lambda_{tr} \approx 3\lambda\), \(\lambda = 2\,\text{cm}\times 3/p\)로 잡았다. 측벽 플럭스 비는 웨이퍼 중심을 바라보는 벽(트렌치의 바깥쪽 벽)과 바깥을 바라보는 벽에 오는 플럭스의 비. 해볼 것: ① 거리를 60 → 300 mm로 늘리면 중심 분포는 좁아지지만 가장자리 기울기와 측벽 플럭스 비가 커진다. ② 압력을 올리면 기울기는 줄지만 방향성도 사라진다. 장면에서 파란 원자가 늘어나는 것을 본다.</div>
     </div>
   </section>
 
@@ -891,26 +893,95 @@
       return s / (W * 2 * Math.PI);
     }
     var c60 = colEff(60);
+    // 장면: 회전 자석 타깃(침식 반지름 60–210 mm)에서 코사인으로 튀어나온 원자를 실제 거리 비율로 쫓는다.
+    var S = window.SimKit, rnd = S.rng(11), atoms = [], film = new Float64Array(40), due = 0, sim = { h: 0, p: 0, x: 0, c: null, e: null };
+    function solve() {
+      var hh = gH(), p = gP(), x = gX();
+      if (sim.h !== hh || sim.p !== p) { atoms = []; film.fill(0); }
+      if (sim.h !== hh || sim.p !== p || sim.x !== x) sim = { h: hh, p: p, x: x, c: hist(0, hh, p), e: hist(x, hh, p), eff: colEff(hh) };
+      return sim;
+    }
+    function launch() {   // 반경 평면(2차원)에 투영한 원자 하나: 위치 mm, 방향
+      var r = 60 + 150 * rnd(), side = rnd() < 0.5 ? -1 : 1, a = Math.asin(2 * rnd() - 1);
+      atoms.push({ x: side * r, y: 0, a: a, free: -3 * 20 * 3 / gP() * Math.log(1 - rnd()), hit: false, tail: [] });
+    }
+    function step(dt) {
+      due += dt * 46;
+      while (due > 1) { due -= 1; if (atoms.length < 130) launch(); }
+      var v = 190 * dt, H = gH();
+      atoms = atoms.filter(function (q) {
+        q.tail.push([q.x, q.y]); if (q.tail.length > 9) q.tail.shift();
+        q.x += v * Math.sin(q.a); q.y += v * Math.cos(q.a); q.free -= v;
+        if (q.free < 0) { q.a = Math.PI * (2 * rnd() - 1); q.hit = true; q.free = -3 * 20 * 3 / gP() * Math.log(1 - rnd()); }   // 방향을 잃음
+        if (q.y >= H) { if (Math.abs(q.x) < 150) film[Math.min(39, Math.floor((q.x + 150) / 7.5))] += 1; return false; }
+        return q.y > -2 && Math.abs(q.x) < 290;
+      });
+    }
+    function chamber(ctx, x0, y0, w, h, P) {
+      var H = gH(), k = Math.min((w - 24) / 500, (h - 62) / 400), cx = x0 + w / 2, ty = y0 + 34, wy = ty + H * k;
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      S.plasma(ctx, cx - 230 * k, ty, 460 * k, Math.min(70 * k + 14, H * k), "#8f7bff", 0.35 + 0.06 * gP(), S.still ? 0 : performance.now() / 1000);
+      S.block(ctx, cx - 225 * k, ty - 13, 450 * k, 13, "cu");
+      ctx.fillStyle = "#0b1222";   // 침식 홈
+      [-1, 1].forEach(function (d) { ctx.beginPath(); ctx.ellipse(cx + d * 135 * k, ty, 75 * k, 5, 0, Math.PI, 0); ctx.fill(); });
+      S.block(ctx, cx - 150 * k, wy, 300 * k, 7, "si");
+      var mx = Math.max.apply(null, film) || 1;
+      ctx.fillStyle = "#f0a35e";
+      for (var b = 0; b < 40; b++) { var fh = Math.min(9, film[b] * 0.35) * (film[b] / mx * 0.4 + 0.6); ctx.fillRect(cx + (-150 + b * 7.5) * k, wy - fh, 7.5 * k + 0.4, fh); }
+      atoms.forEach(function (q) {
+        var col = q.hit ? "#7fb2ff" : "#ffb066", px = cx + q.x * k, py = ty + q.y * k;
+        if (q.tail.length > 1) { ctx.strokeStyle = S.alpha(col, 0.35); ctx.lineWidth = 1.2; ctx.beginPath(); q.tail.forEach(function (t, i) { ctx[i ? "lineTo" : "moveTo"](cx + t[0] * k, ty + t[1] * k); }); ctx.lineTo(px, py); ctx.stroke(); }
+        S.ball(ctx, px, py, 2.4, col);
+      });
+      [[0, P.accent2], [sim.x, P.accent]].forEach(function (m) { ctx.fillStyle = m[1]; ctx.beginPath(); ctx.moveTo(cx + m[0] * k, wy + 9); ctx.lineTo(cx + m[0] * k - 5, wy + 17); ctx.lineTo(cx + m[0] * k + 5, wy + 17); ctx.fill(); });
+      S.arrow(ctx, cx - 178 * k, ty + 3, cx - 178 * k, wy - 1, { color: "#93a3c4", width: 1, both: true, head: 6 });
+      S.text(ctx, H + " mm", cx - 178 * k - 6, (ty + wy) / 2, { size: 11, weight: 600, color: "#c5d1ea", align: "right", baseline: "middle" });
+      S.caption(ctx, w < 460 ? "Cu 타깃과 웨이퍼" : "Cu 타깃 · 회전 자석 침식 반지름 60–210 mm", x0 + 12, y0 + 6, { color: "#c5d1ea" });
+      S.ball(ctx, x0 + w - 104, y0 + 12.5, 3, "#ffb066"); S.caption(ctx, "직진", x0 + w - 97, y0 + 6, { color: "#c5d1ea" });
+      S.ball(ctx, x0 + w - 58, y0 + 12.5, 3, "#7fb2ff"); S.caption(ctx, "산란됨", x0 + w - 51, y0 + 6, { color: "#c5d1ea" });
+    }
+    // 트렌치 단면: 입사각 분포를 그대로 부채꼴로 세우고, 두 측벽에 오는 플럭스를 막 두께로 보인다
+    function trench(ctx, x0, y0, w, h, r, col, name, P) {
+      var tw = w * 0.3, cx = x0 + w / 2, top = y0 + h * 0.56, dep = h * 0.44 - 8, R = h * 0.5 - 16, mx = Math.max.apply(null, r.h);
+      S.block(ctx, x0, top, w, dep + 8, "oxide", { r: 3 });
+      ctx.fillStyle = P.bg; ctx.fillRect(cx - tw / 2, top - 1, tw, dep);
+      var tot = 1 + r.ratio, tIn = 8 * (isFinite(r.ratio) ? r.ratio / tot : 1), tOut = 8 - tIn;   // 바깥쪽 벽 = 중심을 보는 벽(오른쪽)
+      var cu = S.mat("cu")[1]; ctx.fillStyle = cu;
+      ctx.fillRect(cx + tw / 2 - tIn, top, tIn, dep - 1); ctx.fillRect(cx - tw / 2, top, tOut, dep - 1); ctx.fillRect(cx - tw / 2, top + dep - 7, tw, 6);
+      ctx.fillRect(x0, top - 5, (w - tw) / 2, 5); ctx.fillRect(cx + tw / 2, top - 5, (w - tw) / 2, 5);
+      for (var i = 0; i < NBIN; i++) {
+        var a0 = -Math.PI / 2 + Math.PI * i / NBIN, a1 = a0 + Math.PI / NBIN, L = R * Math.sqrt(r.h[i] / mx);   // 넓이가 플럭스에 비례
+        ctx.beginPath(); ctx.moveTo(cx, top - 6); ctx.arc(cx, top - 6, L, -Math.PI / 2 - a1, -Math.PI / 2 - a0); ctx.closePath();
+        ctx.fillStyle = S.alpha(col, 0.28); ctx.fill(); ctx.strokeStyle = S.alpha(col, 0.55); ctx.lineWidth = 0.8; ctx.stroke();
+      }
+      S.arrow(ctx, cx - Math.sin(r.mean) * R, top - 6 - Math.cos(r.mean) * R, cx, top - 7, { color: col, width: 2.2 });
+      S.text(ctx, name, x0 + 2, y0, { size: 11.5, weight: 700, color: col, align: "left", baseline: "top" });
+    }
     var cv = TF.canvas($("lt-cv"), function (ctx, w, h) {
-      var Pl = TF.palette(), hh = gH(), p = gP(), x = gX();
-      var c = hist(0, hh, p), e = hist(x, hh, p);
+      var Pl = TF.palette(), q = solve(), c = q.c, e = q.e, narrow = w < 460;
+      var sh = narrow ? 250 : Math.round(h * 0.56);
+      chamber(ctx, 8, 8, w - 16, sh - 8, Pl);
+      var by = sh + 12, bh = narrow ? 170 : h - by, tw = narrow ? (w - 40) / 2 : Math.min(130, w * 0.2), ty = narrow ? by + bh + 8 : by, th = narrow ? h - ty - 8 : bh - 10;
       var dc = c.h.map(function (v, i) { return [-90 + 180 * (i + 0.5) / NBIN, v]; }), de = e.h.map(function (v, i) { return [-90 + 180 * (i + 0.5) / NBIN, v]; });
-      var ymax = Math.max(Math.max.apply(null, c.h), Math.max.apply(null, e.h)) * 1.1;
-      TF.chart(ctx, null, {
-        x: [-90, 90], y: [0, ymax], xLabel: "반경 평면 입사각 (°, + : 중심 쪽에서)", yLabel: "상대 플럭스",
-        series: [{ data: dc, color: Pl.accent2, width: 2.2, fill: "rgba(80,140,220,.12)" }, { data: de, color: Pl.accent, width: 2.4 }],
+      TF.chart(ctx, { x: 46, y: by + 10, w: (narrow ? w : w - 2 * tw - 42) - 60, h: bh - 54 }, {
+        x: [-90, 90], y: [0, Math.max(Math.max.apply(null, c.h), Math.max.apply(null, e.h)) * 1.12], xTicks: [-90, -45, 0, 45, 90], xLabel: "입사각 (°, +는 중심 쪽에서)", yLabel: "상대 플럭스", yTicks: 3,
+        series: [{ data: dc, color: Pl.accent2, width: 2.2, fill: true, label: "웨이퍼 중심" }, { data: de, color: Pl.accent, width: 2.4, fill: true, label: "x = " + q.x + " mm" }],
         vlines: [{ x: 0, color: Pl.faint }]
       });
-      ctx.font = mono(11); ctx.textAlign = "right"; ctx.textBaseline = "top";
-      ctx.fillStyle = Pl.accent2; ctx.fillText("웨이퍼 중심", w - 24, 20); ctx.fillStyle = Pl.accent; ctx.fillText("x = " + x + " mm", w - 24, 34);
+      trench(ctx, narrow ? 12 : w - 2 * tw - 26, ty, tw, th, c, Pl.accent2, "중심", Pl);
+      trench(ctx, narrow ? tw + 28 : w - tw - 10, ty, tw, th, e, Pl.accent, "가장자리", Pl);
       TF.stat("lt-o-sc", (c.sd * 180 / Math.PI).toFixed(1) + "°");
       var tilt = e.mean * 180 / Math.PI;
       setV("lt-o-tilt", Math.abs(tilt) < 3 ? "ok" : Math.abs(tilt) < 8 ? "warn" : "bad", tilt.toFixed(1) + "°");
       setV("lt-o-asym", e.ratio < 1.3 ? "ok" : e.ratio < 2 ? "warn" : "bad", isFinite(e.ratio) ? TF.fmt(e.ratio, 3) : "∞");
       TF.stat("lt-o-bal", (c.bal * 100).toFixed(0) + " %");
-      TF.stat("lt-o-c", (colEff(hh) / c60 * 100).toFixed(0) + " %");
-    }, { aspect: 0.52, maxHeight: 380, minHeight: 250 });
-    function draw() { cv.redraw(); }
+      TF.stat("lt-o-c", (q.eff / c60 * 100).toFixed(0) + " %");
+    }, { height: function (w) { return w < 460 ? 620 : 520; } });
+    // 첫 화면과 정지 화면에도 원자가 보이도록 2초 분량을 미리 돌린다
+    function warm() { for (var i = 0; i < 100; i++) step(0.02); }
+    function draw() { solve(); if (!atoms.length) warm(); cv.redraw(); }
+    solve(); warm(); cv.redraw();
+    S.animate(cv, step);
   })();
 
   /* =============================================================

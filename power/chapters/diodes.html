@@ -10,7 +10,9 @@
 <meta name="description" content="전력 다이오드를 계산한다. PiN 다이오드의 고수준 주입과 현수선 캐리어 분포, 순방향 전압 분해와 수명, 전하 제어 역회복 시뮬레이터(t_rr, I_rrm, Q_rr, E_rr, 소프트·스냅), 수명 제어(Pt·전자선·양성자), 쇼트키 열전자 방출과 장벽 저하·누설의 온도 의존, SiC JBS·MPS와 서지 전류, 응용별 다이오드 손실 비교.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="PW"></script>
 <style>
   svg .d5-l { fill: var(--text); font-family: var(--font); font-size: 13px; }
   svg .d5-b { fill: var(--text); font-family: var(--font); font-size: 14px; font-weight: 700; }
@@ -164,7 +166,7 @@
         <div class="stat"><span class="k">처짐 n(0)/n(−d)</span><span class="v" id="dc-sag">—</span></div>
         <div class="stat"><span class="k">저장 전하 Q_s (적분 / Jτ)</span><span class="v" id="dc-Qs">—</span></div>
       </div>
-      <div class="sim-note">위 식의 해를 그리고 \(\int qn\,dx\)를 수치 적분해 \(J\tau\)와 비교한다(둘이 같아야 한다 — 정상 상태 전하 제어 관계의 검산). 이동도는 \(T\)와 가운데 밀도에 따른 캐리어-캐리어 산란으로 고친다. 점선은 드리프트 도핑 5×10¹³ cm⁻³. 해볼 것: ① τ를 0.03 µs까지 줄이면 \(d/L_a\)가 5를 넘고 가운데 밀도가 도핑 근처까지 떨어진다 — 전도도 변조가 깨지는 곳. ② W를 두 배로(2.4 kV급) 하면 같은 처짐을 유지하는 데 수명이 4배 필요하다(\(L_a \propto \sqrt\tau\)). ③ 온도를 올리면 같은 τ(25 °C) 설정에서도 τ가 늘어 분포가 평평해진다.</div>
+      <div class="sim-note">위 단면의 점은 드리프트층에 쌓인 전자와 정공이고, 아래 곡선이 그 밀도다. 큰 공은 p⁺에서 들어온 정공과 n⁺에서 들어온 전자가 만나 재결합하는 모습이며, 화살표는 양 끝에서 잰 확산 길이 \(L_a\)다. 위 식의 해를 그리고 \(\int qn\,dx\)를 수치 적분해 \(J\tau\)와 비교한다(둘이 같아야 한다 — 정상 상태 전하 제어 관계의 검산). 이동도는 \(T\)와 가운데 밀도에 따른 캐리어-캐리어 산란으로 고친다. 점선은 드리프트 도핑 5×10¹³ cm⁻³. 해볼 것: ① τ를 0.03 µs까지 줄이면 \(d/L_a\)가 7을 넘고 가운데 밀도가 도핑 아래로 떨어진다. 단면 가운데가 비는, 전도도 변조가 깨지는 곳이다. ② W를 240 µm(2.4 kV급)로 두 배 늘리면 같은 처짐 0.07을 유지하는 데 수명이 4배 필요하다(\(L_a \propto \sqrt\tau\)). ③ 온도를 올리면 같은 τ(25 °C) 설정에서도 τ가 늘어 분포가 평평해진다.</div>
     </div>
   </section>
 
@@ -704,37 +706,101 @@
      ============================================================ */
   (function () {
     if (!$("dc-cv")) return;
+    const S = window.SimKit;
     const gJ = PW.range("dc-J", (v) => Math.pow(10, v).toPrecision(3) + " A/cm²", draw);
     const gt = PW.range("dc-t", (v) => fmtT(Math.pow(10, v) * 1e-6), draw);
     const gW = PW.range("dc-W", (v) => v + " µm", draw);
     const gT = PW.range("dc-T", (v) => v + " °C", draw);
     const cLog = $("dc-log"); cLog.addEventListener("change", draw);
     const ND = 5e13;
-    const cv = PW.canvas($("dc-cv"), (ctx, w, h) => {
-      const P = PW.palette(), J = Math.pow(10, gJ()), T = gT() + 273.15, tau = tauT(Math.pow(10, gt()) * 1e-6, T), W = gW() * 1e-4;
+    // 장면 상태: 구름(저장된 전자·정공 쌍), 양 끝에서 들어와 만나는 추적 입자, 재결합 불꽃
+    const rnd = S.rng(5);
+    const seedDots = Array.from({ length: 420 }, () => ({ u: rnd(), y: rnd(), f: rnd() * 6.28, g: rnd() * 6.28, k: 0.6 + rnd() }));
+    let R = null, cdf = null, cloud = [], unit = 1, pairs = [], sparks = [], due = 0, clock = 0;
+    function solve() {
+      const J = Math.pow(10, gJ()), T = gT() + 273.15, tau = tauT(Math.pow(10, gt()) * 1e-6, T), W = gW() * 1e-4;
       const r = pin(J, tau, W, T, 0);
-      const dat = [], dat2 = [];
-      for (let k = 0; k <= 160; k++) { const x = -r.d + 2 * r.d * k / 160; const v = r.n(x); dat.push([(x + r.d) * 1e4, v]); dat2.push([(x + r.d) * 1e4, v]); }
-      const ymax = Math.max(r.n1, r.n2) * 1.15;
-      const lg = cLog.checked;
-      const ch = PW.chart(ctx, { x: 64, y: 16, w: w - 84, h: h - 62 }, {
-        x: [0, gW()], y: lg ? [1e13, Math.pow(10, Math.ceil(Math.log10(ymax)))] : [0, ymax], logY: lg,
-        xLabel: "p⁺ 양극으로부터의 깊이 (µm)", yLabel: "캐리어 밀도 (cm⁻³)",
-        series: [{ data: dat, color: P.hole, width: 3, fill: lg ? null : rgba(P.hole, 0.14) }, { data: dat2, color: P.electron, width: 2, dash: [7, 5] }],
-        hlines: [{ y: ND, color: P.dim, label: "N_D = 5×10¹³" }],
-        yFmt: (v) => v === 0 ? "0" : v.toExponential(0).replace("e+", "e"),
+      cdf = [0];
+      for (let k = 0; k < 200; k++) cdf.push(cdf[k] + r.n(-r.d + 2 * r.d * (k + 0.5) / 200));
+      const pairsCm2 = r.Qs / Q, raw = pairsCm2 / 230, e = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / e;
+      unit = (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * e;     // 점 하나가 뜻하는 쌍의 수(1·2·5 단위)
+      const N = Math.max(8, Math.min(420, Math.round(pairsCm2 / unit)));
+      cloud = seedDots.slice(0, N).map((q, i) => ({ x: where((i + q.u) / N), y: q.y, f: q.f, g: q.g, k: q.k, e: i % 2 }));
+      R = { r, J, T, tau, W };
+    }
+    function where(u) {            // 누적 분포의 역: 밀도 n(x)에 비례하는 자리(0~1)
+      const t = u * cdf[200]; let a = 0, b = 200;
+      while (b - a > 1) { const m = (a + b) >> 1; if (cdf[m] < t) a = m; else b = m; }
+      return (a + (t - cdf[a]) / Math.max(1e-30, cdf[b] - cdf[a])) / 200;
+    }
+    function step(dt) {
+      clock += dt; due += dt * 9;
+      while (due > 1) { due -= 1; if (pairs.length < 26) pairs.push({ x: where(rnd()), y: 0.1 + 0.8 * rnd(), t: 0 }); }
+      pairs = pairs.filter((q) => { q.t += dt / 1.25; if (q.t < 1) return true; sparks.push({ x: q.x, y: q.y, t: 0 }); return false; });
+      sparks = sparks.filter((q) => (q.t += dt / 0.55) < 1);
+    }
+    const dot = (ctx, x, y, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); };
+    function scene(ctx, x0, x1, y0, y1, P, narrow) {
+      const { r, W, tau } = R, X = (u) => x0 + u * (x1 - x0), H = y1 - y0;
+      S.block(ctx, x0 - 46, y0, 12, H, "metal", { r: 3 });
+      S.block(ctx, x0 - 34, y0, 34, H, "p", { label: "p^+", size: 13 });
+      S.block(ctx, x1, y0, 20, H, "n", { label: "n^+", size: 12 }); S.block(ctx, x1 + 20, y0, 9, H, "metal", { r: 3 });
+      ctx.fillStyle = S.alpha(P.electron, PW.isDark() ? 0.07 : 0.05); ctx.fillRect(x0, y0, x1 - x0, H);
+      // 밀도가 높은 곳일수록 밝은 바탕: 변조된(저항이 낮은) 자리
+      const g = ctx.createLinearGradient(x0, 0, x1, 0), top = Math.max(r.n1, r.n2);
+      for (let k = 0; k <= 24; k++) g.addColorStop(k / 24, S.alpha(P.accent, 0.3 * Math.min(1, r.n(-r.d + 2 * r.d * k / 24) / top)));
+      ctx.fillStyle = g; ctx.fillRect(x0, y0, x1 - x0, H);
+      ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.strokeRect(x0, y0, x1 - x0, H);
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, H); ctx.clip();
+      cloud.forEach((q) => {
+        const wob = S.still ? 0 : clock * 2.1 * q.k;
+        dot(ctx, X(q.x) + 2.6 * Math.sin(wob + q.f), y0 + 6 + q.y * (H - 12) + 2.6 * Math.cos(wob * 1.13 + q.g), 2, S.alpha(q.e ? P.electron : P.hole, 0.8));
       });
-      ctx.font = font(12); ctx.textAlign = "left";
-      ctx.fillStyle = P.hole; ctx.fillText("p(x)", ch.box.x + 8, ch.box.y + 16);
-      ctx.fillStyle = P.electron; ctx.fillText("n(x) ≈ p(x) (고수준 주입)", ch.box.x + 48, ch.box.y + 16);
-      ctx.fillStyle = P.dim; ctx.fillText("τ(T) = " + fmtT(tau), ch.box.x + 8, ch.box.y + 32);
+      pairs.forEach((q) => {
+        const e = q.t, y = y0 + q.y * H, xh = X(q.x * e), xe = X(1 - (1 - q.x) * e);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = S.alpha(P.hole, 0.45); ctx.beginPath(); ctx.moveTo(Math.max(x0, xh - 20), y); ctx.lineTo(xh, y); ctx.stroke();
+        ctx.strokeStyle = S.alpha(P.electron, 0.45); ctx.beginPath(); ctx.moveTo(Math.min(x1, xe + 20), y); ctx.lineTo(xe, y); ctx.stroke();
+        S.ball(ctx, xh, y, 3.8, P.hole); S.ball(ctx, xe, y, 3.8, P.electron);
+      });
+      sparks.forEach((q) => { S.glow(ctx, X(q.x), y0 + q.y * H, 7 + 15 * q.t, P.field, 1 - q.t); dot(ctx, X(q.x), y0 + q.y * H, 3 * (1 - q.t), P.field); });
+      ctx.restore();
+      // 확산 길이 자: 양 끝에서 L_a만큼
+      const ly = y1 + 13, u = Math.min(0.5, r.L / W);
+      [[0, 1], [1, -1]].forEach(([s, d]) => {
+        S.arrow(ctx, X(s), ly, X(s + d * u), ly, { color: P.accent2, width: 1.8, head: 7 });
+        ctx.strokeStyle = S.alpha(P.accent2, 0.55); ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(s + d * u), y0); ctx.lineTo(X(s + d * u), ly + 3); ctx.stroke(); ctx.setLineDash([]);
+      });
+      const cx = (x0 + x1) / 2, far = r.L >= W / 2;
+      const txt = "L_a " + (r.L * 1e4).toFixed(0) + " µm" + (far ? " ≥ d: 가운데까지 닿는다" : u < 0.34 ? (narrow ? "" : ": 가운데에 못 미친다") : "");
+      if (far || u < 0.34) S.text(ctx, txt, cx, far ? ly + 13 : ly, { size: 11.5, weight: 650, color: P.accent2, align: "center", baseline: "middle", halo: true });
+      else S.text(ctx, txt, cx, ly + 13, { size: 11.5, weight: 650, color: P.accent2, align: "center", baseline: "middle", halo: true });
+      S.caption(ctx, narrow ? "드리프트층 단면" : "드리프트층 단면 · 순방향 도통 중", x0 - 46, y0 - 19);
+      S.text(ctx, "점 1개 = " + S.num(unit, 1) + " 쌍/cm^2 · τ " + fmtT(tau), x1 + 29, y0 - 19, { size: 11.5, color: P.dim, align: "right", baseline: "top" });
+    }
+    const cv = PW.canvas($("dc-cv"), (ctx, w, h) => {
+      if (!R) solve();
+      const P = PW.palette(), { r, J, tau } = R, narrow = w < 460, x0 = 64, x1 = w - 42, sb = narrow ? 212 : 228;
+      scene(ctx, x0, x1, 30, sb, P, narrow);
+      const dat = [];
+      for (let k = 0; k <= 160; k++) { const x = -r.d + 2 * r.d * k / 160; dat.push([(x + r.d) * 1e4, r.n(x)]); }
+      const ymax = Math.max(r.n1, r.n2) * 1.15, lg = cLog.checked, cy = sb + 42;
+      PW.chart(ctx, { x: x0, y: cy, w: x1 - x0, h: h - cy - 46 }, {
+        x: [0, gW()], y: lg ? [1e13, Math.pow(10, Math.ceil(Math.log10(ymax)))] : [0, ymax], logY: lg,
+        xLabel: "p^+ 양극으로부터의 깊이 (µm)", yLabel: "밀도 n ≈ p (cm^{-3})",
+        series: [{ data: dat, color: P.hole, width: 3, fill: !lg, label: "정공 p" }, { data: dat, color: P.electron, width: 2, dash: [7, 5], label: "전자 n" }],
+        hlines: [{ y: ND, color: P.dim }], legend: { items: [{ label: "도핑 5×10^{13}", color: P.dim, dash: [4, 4] }] },
+        points: [{ x: gW() / 2, y: r.n0, color: P.accent, r: 4.5, label: "n(0)" }],
+      });
       PW.stat("dc-La", (r.L * 1e4).toFixed(1) + " µm / " + r.r.toFixed(2));
       PW.stat("dc-n0", sci(r.n0, 2) + " cm⁻³");
       PW.stat("dc-ne", sci(r.n1, 1) + " / " + sci(r.n2, 1));
       PW.stat("dc-sag", (r.n0 / r.n1).toFixed(3));
       PW.stat("dc-Qs", (r.Qs * 1e6).toPrecision(3) + " / " + (J * tau * 1e6).toPrecision(3) + " µC/cm²");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 400 });
-    function draw() { cv.redraw(); }
+    }, { height: (w) => (w < 460 ? 490 : 480) });
+    function draw() { solve(); cv.redraw(); }
+    solve(); for (let i = 0; i < 90; i++) step(0.03);
+    cv.redraw(); S.animate(cv, step);
   })();
 
   /* ============================================================

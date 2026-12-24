@@ -10,7 +10,9 @@
 <meta name="description" content="도핑이 어긋나는 방식들. 감속 모드의 에너지 오염이 만드는 깊은 꼬리, 금속·교차 오염, 촘촘한 구조의 섀도잉, 감광막 아웃개싱과 경화, 차징. 각각의 흔적과 그것을 잡는 측정을 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -72,7 +74,7 @@
         <div class="stat"><span class="k">면저항</span><span class="v" id="ec-o-r">—</span></div>
         <div class="stat"><span class="k">DB-20 규격</span><span class="v s" id="ec-o-s">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 운송 ×10, 오염 0.1%. 꼬리가 10¹⁸ 아래에 있어 접합이 거의 그대로다. ② 오염을 0.3%로 올린다. 꼬리 성분이 10¹⁸ 선을 넘는 순간 접합이 약 14 nm에서 26 nm로 뛴다. 면저항은 거의 변하지 않는다. 4점 탐침으로는 이 사고를 잡을 수 없다. ③ 운송 ×20으로 바꾼다. 오염이 더 깊고 넓게 퍼져 같은 0.3%에서는 오히려 10¹⁸에 닿지 않는다. 1%에서는 50 nm를 넘는다. ④ 어닐 전후를 비교한다. 깊은 꼬리는 어닐로 사라지지 않는다.</div>
+      <div class="sim-note">위 장면은 빔 라인의 끝이다. 붕소 이온은 높은 에너지로 날아오다 감속 전극에서 0.5 keV로 느려지고, 그 전에 전하를 잃은 노란 중성 원자는 느려지지 않은 채 웨이퍼에 꽂힌다. 가운데 조각은 웨이퍼 속 붕소 3000개의 깊이이고 노란 점이 오염된 몫이다. 해볼 것: ① 운송 ×10, 오염 0.1%. 3000개 가운데 3개가 깊이 들어갔지만 꼬리가 10¹⁸ 아래에 있어 접합이 거의 그대로다. ② 오염을 0.3%로 올린다. 꼬리 성분이 10¹⁸ 선을 넘는 순간 접합이 약 14 nm에서 26 nm로 뛴다. 면저항은 거의 변하지 않는다. 4점 탐침으로는 이 사고를 잡을 수 없다. ③ 운송 ×20으로 바꾼다. 오염이 더 깊고 넓게 퍼져 같은 0.3%에서는 오히려 10¹⁸에 닿지 않는다. 1%에서는 50 nm를 넘는다. ④ 어닐 전후를 비교한다. 깊은 꼬리는 어닐로 사라지지 않는다.</div>
       <div class="sim-note model">본 성분(B 0.5 keV, PAI로 채널링 없음)과 오염 성분(운송 에너지의 B, 비정질 가정의 피어슨 분포)을 더한 뒤 13장 조건의 플래시 어닐 모델을 적용했다. 오염 성분이 비정질층 아래에서 채널링하는 효과는 넣지 않았다(넣으면 더 깊어진다).</div>
     </div>
     <p>대책은 장비와 감시 두 갈래다. 장비 쪽에서는 감속 렌즈 바로 앞에서 빔을 살짝 꺾어 중성 입자를 걸러 내고, 감속 전 구간을 짧게 하고, 진공을 좋게 유지한다. 감시 쪽에서는 저에너지 주입마다 SIMS 모니터를 두거나, 소자 수준에서 누설과 문턱 전압 분포를 본다. 면저항과 도즈 감시만으로는 이 이슈가 보이지 않는다는 것이 핵심이다.</p>
@@ -177,30 +179,84 @@
 
   /* ---------------------------------------------------------- 1. 에너지 오염 */
   (function () {
+    const S = SimKit;
     const sF = DB.range("ec-f", (v) => (Math.pow(10, v) * 100).toPrecision(2) + " %", draw);
     const mult = DB.seg("ec-m", draw);
     $("ec-a").addEventListener("change", draw);
-    const xs = DP.grid(140, 1121);
+    const xs = DP.grid(140, 1121), NB = 3000, GAIN = 30, E1 = 0.5;
     const H = DP.history("flash", { peak: 1300 });
-    const cv = DB.canvas("#ec-cv", (ctx, w, h) => {
-      const P = DB.palette();
+    let sim = null, ions = [], due = 0, rnd = DB.rng(3), pic = null;
+    const quant = (c, n) => { let t = 0; c.forEach((v) => (t += Math.max(0, v))); const z = []; let s = 0, k = 0; for (let i = 0; i < xs.length && k < n; i++) { s += Math.max(0, c[i]); while (k < n && s >= t * (k + 0.5) / n) { z.push(xs[i]); k++; } } return z; };
+    function solve() {
       const f = Math.pow(10, sF()), m = +mult(), an = $("ec-a").checked;
-      const a = DP.implant(xs, { ion: "B", E: 0.5, dose: 1e15 * (1 - f), chan: 0.0003 });
-      const b = DP.implant(xs, { ion: "B", E: 0.5 * m, dose: 1e15 * f });
+      const a = DP.implant(xs, { ion: "B", E: E1, dose: 1e15 * (1 - f), chan: 0.0003 });
+      const b = DP.implant(xs, { ion: "B", E: E1 * m, dose: 1e15 * f });
       const c = a.c.map((v, i) => v + b.c[i]);
       const r = an ? DP.anneal(c, H, { xs, dop: "B", background: 1e18, ted: true, tedDose: 2.5e14, tedRp: 16, amorph: 16 }) : null;
-      const y = r ? r.c : c, xj = r ? r.xj : DP.junction(xs, c, 1e18);
-      const bx = { x: 62, y: 16, w: w - 62 - 14, h: h - 16 - 46 };
-      const xmax = m >= 20 ? 140 : 80;
-      DB.chart(ctx, bx, { x: [0, xmax], y: [1e15, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 (cm⁻³)", yTicks: [1e15, 1e17, 1e19, 1e21], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))),
-        series: [{ data: Array.from(xs, (x, i) => [x, b.c[i]]), color: P.warn, width: 1.6, dash: [4, 3] }, { data: Array.from(xs, (x, i) => [x, y[i]]), color: DB.color("p-type"), width: 2.6 }],
-        hlines: [{ y: 1e18, color: P.dim, label: "바탕 10¹⁸" }], vlines: [{ x: xj, color: P.accent, label: "x_j" }, { x: 20, color: P.ok, label: "규격" }] });
-      txt(ctx, "점선: 오염 성분 (" + (0.5 * m).toFixed(1) + " keV)", bx.x + bx.w - 4, bx.y + 12, P.warn, "right", "middle", 11);
-      DB.stat("ec-o-j", nm(xj) + "<small>nm</small>");
-      DB.stat("ec-o-r", r ? r.Rs.toFixed(0) + "<small>Ω/□</small>" : "어닐 전");
-      DB.stat("ec-o-s", xj <= 20 ? '<span class="ok-t">x_j 통과</span>' : '<span class="bad-t">x_j 초과</span>');
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    function draw() { cv.redraw(); }
+      const y = r ? r.c : c, xj = r ? r.xj : DP.junction(xs, c, 1e18), nc = Math.round(NB * f);
+      sim = { f, m, b: b.c, y, r, xj, xmax: m >= 20 ? 140 : 80, nc, zb: quant(b.c, nc), za: quant(y.map((v, i) => v - b.c[i]), NB - nc) };
+      pic = null;
+    }
+    // 빔: 감속 전극(x = 0.6)에서 이온은 운송 에너지 → 0.5 keV로 느려지고, 그 전에 전하를 잃은 중성 원자는 그대로 지나간다.
+    function step(dt) {
+      due += dt; while (due > 0.045) { due -= 0.045; ions.push({ x: 0, y: (rnd() - 0.5) * 0.9, n: rnd() < Math.min(0.6, GAIN * sim.f), at: 0.12 + 0.36 * rnd() }); }
+      ions = ions.filter((q) => { const v = q.x < 0.6 || q.n ? 1 : 1 / Math.sqrt(sim.m); q.x += dt * 0.42 * v; return q.x < 1; });
+    }
+    function beamline(ctx, x0, y0, w, h, P) {
+      const xa = x0 + 6, L = w - 62, X = (u) => xa + u * L, cy = y0 + h * 0.52, hh = h * 0.2, xd = X(0.6), nar = w < 420;
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      const A = "#ff8a7a", N = "#ffc83d", lt = "#c5d1ea", o = { size: 11, weight: 600, baseline: "middle" };
+      const g = ctx.createLinearGradient(X(0), 0, X(1), 0); g.addColorStop(0, S.alpha(A, 0.16)); g.addColorStop(0.58, S.alpha(A, 0.16)); g.addColorStop(0.66, S.alpha(A, 0.34)); g.addColorStop(1, S.alpha(A, 0.34));
+      ctx.fillStyle = g; ctx.fillRect(X(0), cy - hh, L, hh * 2);
+      [[0.56, "#7fa8e8"], [0.62, "#5a7fc0"]].forEach(([u, c]) => [-1, 1].forEach((d) => { ctx.fillStyle = c; S.rrect(ctx, X(u) - 4, d < 0 ? y0 + h * 0.2 : cy + hh + 3, 8, cy - hh - 3 - (y0 + h * 0.2), 2); ctx.fill(); }));
+      S.block(ctx, X(1), y0 + h * 0.2, 20, h * 0.64, "si", { r: 2 });
+      ctx.save(); ctx.beginPath(); ctx.rect(X(0), y0, L, h); ctx.clip();
+      ions.forEach((q) => { const px = X(q.x), py = cy + q.y * hh, neu = q.n && q.x > q.at, c = neu ? N : A, v = q.x < 0.6 || neu ? 1 : 1 / Math.sqrt(sim.m); ctx.strokeStyle = S.alpha(c, 0.45); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(px - 15 * v, py); ctx.lineTo(px, py); ctx.stroke(); S.ball(ctx, px, py, neu ? 4 : 2.6, c, neu ? { glow: 0.5 } : {}); });
+      ctx.restore();
+      S.text(ctx, "운송 " + (E1 * sim.m).toFixed(1) + " keV", X(0.02), y0 + 14, Object.assign({ color: lt, align: "left" }, o));
+      S.text(ctx, "감속 전극", xd - 4, y0 + 14, Object.assign({ color: "#a9c5f2", align: "center" }, o));
+      S.text(ctx, "이온 0.5 keV", X(1) - (nar ? 6 : 24), y0 + (nar ? 32 : 14), Object.assign({ color: A, align: "right" }, o));
+      const by = y0 + h - 13; S.ball(ctx, X(0.02) + 4, by, 3.6, N);
+      S.text(ctx, nar ? "중성 원자: 감속되지 않음(수 30배)" : "전하를 잃은 중성 원자는 감속되지 않는다 (개수는 30배로 그림)", X(0.02) + 13, by, Object.assign({ color: N, align: "left" }, o));
+      S.text(ctx, "웨이퍼", X(1) + 10, y0 + h * 0.2 - 10, Object.assign({ color: lt, align: "center" }, o));
+    }
+    // 웨이퍼 조각: 가로가 깊이이고 아래 그래프와 눈금이 같다
+    function slab(bx, h, P) {
+      const k = Math.min(2, window.devicePixelRatio || 1), c = document.createElement("canvas"); c.width = Math.ceil(bx.w * k); c.height = Math.ceil(h * k);
+      const x = c.getContext("2d"); x.scale(k, k); const X = (z) => z / sim.xmax * bx.w, col = DB.color("p-type"), q = DB.rng(8);
+      S.block(x, 0, 0, bx.w, h, "si", { edge: false });
+      for (let i = 0; i < bx.w; i += 2) { const v = sim.y[Math.min(xs.length - 1, Math.round(i / bx.w * sim.xmax / 140 * (xs.length - 1)))]; const a = S.clamp((Math.log10(Math.max(1, v)) - 16.5) / 5, 0, 1); if (a > 0) { x.fillStyle = S.alpha(col, a * 0.6); x.fillRect(i, 0, 2, h); } }
+      x.fillStyle = S.mix(col, DB.isDark() ? "#ffffff" : "#000000", 0.15);
+      sim.za.forEach((z) => { x.beginPath(); x.arc(X(z), q() * h, 1.25, 0, 7); x.fill(); });
+      sim.zb.forEach((z, i) => S.ball(x, X(z), 8 + ((i * 0.618 + 0.3) % 1) * (h - 16), 4, "#f5a623", { glow: 0.5 }));
+      return c;
+    }
+    const cv = DB.canvas("#ec-cv", (ctx, w, h) => {
+      if (!sim) solve();
+      const P = DB.palette(), bh = 138, y1 = 8 + bh + 30, sh = w < 460 ? 90 : 104, y2 = y1 + sh + 6;
+      beamline(ctx, 8, 8, w - 16, bh, P);
+      const bx = { x: 58, y: y2, w: w - 58 - 18, h: h - y2 - 46 }, X = (z) => bx.x + z / sim.xmax * bx.w;
+      const key = w + "|" + DB.isDark(); if (!pic || pic.key !== key) pic = { key, c: slab(bx, sh, P) };
+      // 웨이퍼에서 조각으로 키운 표시
+      const wx = 8 + 6 + (w - 16 - 62); ctx.fillStyle = S.alpha(P.accent, 0.1); ctx.beginPath(); ctx.moveTo(wx, 8 + bh * 0.84); ctx.lineTo(wx + 20, 8 + bh * 0.84); ctx.lineTo(bx.x + bx.w, y1); ctx.lineTo(bx.x, y1); ctx.closePath(); ctx.fill();
+      ctx.drawImage(pic.c, bx.x, y1, bx.w, sh); ctx.strokeStyle = S.mat("si")[2]; ctx.lineWidth = 1; ctx.strokeRect(bx.x, y1, bx.w, sh);
+      S.text(ctx, "붕소 " + NB + "개 가운데 오염 " + sim.nc + "개", bx.x, y1 - 7, { size: 11.5, weight: 650, color: P.text, align: "left", baseline: "alphabetic", halo: true });
+      S.text(ctx, "표면", bx.x - 7, y1 + sh / 2, { size: 11, color: P.dim, align: "right", baseline: "middle" });
+      DB.chart(ctx, bx, { x: [0, sim.xmax], y: [1e15, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 (cm^{−3})", yTicks: [1e16, 1e18, 1e20, 1e22],
+        series: [{ data: Array.from(xs, (x, i) => [x, sim.b[i]]), color: P.warn, width: 2, dash: [5, 3], label: "오염 성분 (" + (E1 * sim.m).toFixed(1) + " keV)" }, { data: Array.from(xs, (x, i) => [x, sim.y[i]]), color: DB.color("p-type"), width: 2.8, label: "전체" }], legend: { pos: "tr" },
+        hlines: [{ y: 1e18, color: P.dim, label: "바탕 10^{18}" }], points: [{ x: sim.xj, y: 1e18, color: P.accent, r: 5 }] });
+      // 접합과 규격선은 조각과 그래프를 함께 지난다
+      [[20, P.ok, [4, 3]], [sim.xj, P.accent, []]].forEach(([z, c, d]) => { ctx.strokeStyle = c; ctx.lineWidth = d.length ? 1.6 : 2.2; ctx.setLineDash(d); ctx.beginPath(); ctx.moveTo(X(z), y1); ctx.lineTo(X(z), bx.y + bx.h); ctx.stroke(); ctx.setLineDash([]); });
+      const right = sim.xj >= 20 && X(sim.xj) + 90 < bx.x + bx.w, sr = sim.xj < 20 || X(sim.xj) - X(20) > 72;
+      S.badge(ctx, "규격 20", X(20) + (sr ? 5 : -5), y1 + 13, { align: sr ? "left" : "right", bg: P.bg, fg: P.ok, border: P.ok });
+      S.badge(ctx, "x_j " + nm(sim.xj) + " nm", X(sim.xj) + (right ? 5 : -5), y1 + sh - 13, { align: right ? "left" : "right", bg: P.bg, fg: P.accent, border: P.accent });
+      DB.stat("ec-o-j", nm(sim.xj) + "<small>nm</small>");
+      DB.stat("ec-o-r", sim.r ? sim.r.Rs.toFixed(0) + "<small>Ω/□</small>" : "어닐 전");
+      DB.stat("ec-o-s", sim.xj <= 20 ? '<span class="ok-t">x_j 통과</span>' : '<span class="bad-t">x_j 초과</span>');
+    }, { height: (w) => (w < 460 ? 500 : 520) });
+    function draw() { solve(); ions = []; rnd = DB.rng(3); for (let i = 0; i < 250; i++) step(0.03); cv.redraw(); }
+    draw();
+    S.animate(cv, step);
   })();
 
   /* ---------------------------------------------------------- 2. 섀도잉 */

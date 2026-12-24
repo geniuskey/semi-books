@@ -10,7 +10,9 @@
 <meta name="description" content="이온이 실리콘 안에서 멈추는 과정을 핵·전자 저지에서 출발해 투사 거리와 산포, 가우시안·피어슨·이중 피어슨 프로파일, 채널링과 기울기, 스크린 산화막, 2D 측면 퍼짐과 게이트 그림자, 몬테카를로 이진 충돌 궤적, 격자 손상과 비정질화까지 엔진을 직접 돌려 익히고 TN-45의 주입 순서를 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TB"></script>
 <script src="../js/tcad.js"></script>
 <script src="../js/process.js"></script>
 <style>
@@ -274,7 +276,7 @@
         <div class="stat"><span class="k">Si 표면 농도</span><span class="v" id="sc-o-s">—</span></div>
         <div class="stat"><span class="k">Si 안의 Rp</span><span class="v" id="sc-o-rp">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 붕소 10 keV에서 산화막을 0에서 10 nm로 늘린다. 남은 도즈는 약 90%, 정점이 12 nm 얕아진다. ② 30 nm 가까이 늘린다(Si 약 36 nm 등가로 Rp와 비슷하다). 정점이 표면에 붙고 표면 농도가 정점과 같아진다. ③ 비소 20 keV로 30 nm를 둔다. 정점이 산화막 안에 들어가 도즈의 대부분을 잃는다. 얕은 주입일수록 스크린 두께의 공정 산포가 곧 도즈 산포다. (산화막 1 nm = Si 1.2 nm 등가, 산화막 안의 몫은 벗겨 낸다고 가정, 노크온 산소와 산화막 속 채널링 감소는 무시)</div>
+      <div class="sim-note">왼쪽은 스크린 산화막을 지나 들어가는 이온이다. 흰 궤적은 몬테카를로로 계산해 평균 깊이를 표의 Rp에 맞췄고, 점은 농도 분포에서 뽑은 이온 520개다. 노랑은 실리콘에, 빨강은 산화막에 멈춘 이온이다. 오른쪽 그래프는 깊이 축을 단면과 나란히 맞춘 농도다. 해볼 것: ① 붕소 10 keV에서 산화막을 0에서 10 nm로 늘린다. 남은 도즈는 약 90%, 정점이 12 nm 얕아진다. ② 30 nm 가까이 늘린다(Si 약 36 nm 등가로 Rp와 비슷하다). 정점이 표면에 붙고 표면 농도가 정점과 같아진다. ③ 비소 20 keV로 30 nm를 둔다. 정점이 산화막 안에 들어가 도즈의 대부분을 잃는다. 얕은 주입일수록 스크린 두께의 공정 산포가 곧 도즈 산포다. (산화막 1 nm = Si 1.2 nm 등가, 산화막 안의 몫은 벗겨 낸다고 가정, 노크온 산소와 산화막 속 채널링 감소는 무시)</div>
     </div>
 
     <p>스크린이 얇을 때 프로파일은 그대로 표면 쪽으로 이동할 뿐이다. 두꺼워져 정점이 경계에 오면, 실리콘에 남는 것은 분포의 깊은 쪽 절반이고 표면 농도가 최대가 된다. 얕은 접합에서는 이 효과를 일부러 쓰기도 하지만, 산화막 두께가 1 nm만 흔들려도 도즈가 수 % 바뀐다. TN-45의 할로·확장부·소스/드레인 주입은 1.2 nm 게이트 산화막(또는 같은 두께의 잔류막)을 통과하므로 엔진의 `tn45Process`는 이 단계들에 `screen: 1.2`를 넣는다.</p>
@@ -856,37 +858,79 @@
 
   /* ---------------------------------------------------------- 6. 스크린 산화막 */
   (function () {
-    const COND = { B: ["B", 10], As: ["As", 20], BF2: ["BF2", 25] }, DOSE = 1e15, YR = [1e16, 3e21], K = 1.2;
-    const ion = TB.seg("sc-ion", () => cv.redraw());
+    const COND = { B: ["B", 10], As: ["As", 20], BF2: ["BF2", 25] }, DOSE = 1e15, YR = [1e16, 3e21], K = 1.2, SK = window.SimKit, TOP = 42;
+    const ion = TB.seg("sc-ion", () => { set(); if (cv) cv.redraw(); });
     const tS = TB.range("sc-t", (v) => v.toFixed(1) + " nm", () => cv.redraw());
+    // 이온 520개의 멈춘 깊이(스크린 없는 분포에서 뽑아 고정)와 몬테카를로 궤적 36개. 이온이 바뀔 때만 계산한다.
+    const cache = {}, rnd = SK.rng(17), U = Array.from({ length: 520 }, (_, i) => [(i + 0.5) / 520, rnd()]);
+    let S = null, ph = 0.35;
+    function set() {
+      const [k, E] = COND[ion()];
+      if (!cache[k]) {
+        const m = TC.implantMoments(k, E), xm = m.Rp + 5 * m.dRp, x = TC.linspace(0, xm, 300), ref = TC.implant1d({ ion: k, E, dose: DOSE, x }), cum = [0];
+        for (let i = 1; i < 300; i++) cum.push(cum[i - 1] + 0.5 * (ref.C[i] + ref.C[i - 1]));
+        const mc = TC.mcIon(k, E, { n: 36, seed: 7, ntraj: 36 }), paths = mc.traj.filter((p) => p[p.length - 1][1] > 0.5), zm = paths.reduce((s, p) => s + p[p.length - 1][1], 0) / paths.length;
+        cache[k] = { k, E, m, xm, x, ref, stop: U.map(([u, v]) => [v, TC.interp(cum, x, u * cum[299])]), paths: paths.map((p) => p.map(([a, b]) => [a, (b * m.Rp) / zm])), x0: paths.map(() => rnd()) };
+      }
+      S = cache[k];
+    }
+    const toDepth = (z, t) => (z < K * t ? z / K - t : z - K * t);   // Si 등가 거리 → 실제 깊이(Si 표면 0, 산화막 음수)
+    const base = (() => { const c = document.createElement("canvas"); let key = ""; return (ctx, w, h, k, draw) => { const d = ctx.getTransform().a; k += "|" + w + "|" + h + "|" + d + SK.isDark(); if (k !== key) { key = k; c.width = Math.round(w * d); c.height = Math.round(h * d); const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); draw(g); } ctx.drawImage(c, 0, 0, w, h); }; })();
+    const HIT = "#ffb648", LOST = "#ff6b5e";
+    set();
     const cv = TB.canvas("#sc-cv", (ctx, w, h) => {
-      const P = TB.palette(), [k, E] = COND[ion()], t = tS(), m = TC.implantMoments(k, E);
-      const xm = m.Rp + 5 * m.dRp, x0 = -42, x = TC.linspace(0, xm, 300);
+      const P = TB.palette(), t = tS(), nar = w < 460, { k, E, m, xm, x, ref } = S;
       const si = TC.implant1d({ ion: k, E, dose: DOSE, screen: t, x });
-      const ref = TC.implant1d({ ion: k, E, dose: DOSE, x });
       const xo = t > 0 ? TC.linspace(-t, 0, 80) : [];
       const ox = xo.length ? TC.implant1d({ ion: k, E, dose: DOSE, x: xo.map((v) => K * (v + t)) }).C : [];
-      const box = chartBox(w, h), X = (v) => box.x + ((v - x0) / (xm - x0)) * box.w;
-      ctx.save(); ctx.globalAlpha = 0.5; ctx.fillStyle = TC.matColor("ox"); ctx.fillRect(X(-t), box.y, X(0) - X(-t), box.h); ctx.restore();
-      TB.chart(ctx, box, {
-        x: [x0, xm], y: YR, logY: true, xLabel: "Si 표면에서의 깊이 (nm, 음수는 산화막)", yLabel: "농도 (cm⁻³)", yFmt: logFmt,
-        series: [
-          { data: Array.from(x, (v, i) => [v, ref.C[i]]), color: P.faint, width: 1.4, dash: [4, 4] },
-          { data: xo.map((v, i) => [v, ox[i]]), color: P.bad, width: 2, dash: [3, 3] },
-          { data: Array.from(x, (v, i) => [v, si.C[i]]), color: P.accent, width: 2.6 },
-        ],
-        vlines: [{ x: 0, color: P.axis, dash: [], label: "Si 표면" }],
+      const y0 = 34, y1 = h - 48, kz = (y1 - y0) / (xm + TOP), Y = (z) => y0 + (z + TOP) * kz, sw = nar ? w * 0.47 : w * 0.54, ret = si.dose / DOSE;
+      const X = (u) => 14 + u * (sw - 20);
+      base(ctx, w, h, k + t, (g) => {
+        SK.stage(g, 6, 6, sw - 4, h - 12, "vacuum");
+        g.save(); SK.rrect(g, 6, 6, sw - 4, h - 12, 10); g.clip();
+        const gr = g.createLinearGradient(0, Y(0), 0, h); gr.addColorStop(0, "#54627a"); gr.addColorStop(1, "#2a3446"); g.fillStyle = gr; g.fillRect(6, Y(0), sw - 4, h - Y(0));
+        if (t > 0) { const go = g.createLinearGradient(0, Y(-t), 0, Y(0)); go.addColorStop(0, "#7db4e2"); go.addColorStop(1, "#4d86b8"); g.fillStyle = go; g.fillRect(6, Y(-t), sw - 4, Y(0) - Y(-t)); }
+        S.stop.forEach(([u, z]) => { const d = toDepth(z, t); g.fillStyle = d < 0 ? LOST : HIT; g.globalAlpha = 0.85; g.beginPath(); g.arc(X(u), Y(d), nar ? 1.5 : 1.8, 0, TAU); g.fill(); });
+        g.globalAlpha = 1; g.restore();
       });
-      ctx.font = TB.font(11.5); ctx.textBaseline = "top"; ctx.textAlign = "left";
-      if (t >= 6) { ctx.fillStyle = P.text; ctx.fillText("SiO₂", X(-t) + 4, box.y + 22); }
-      ctx.fillStyle = P.dim; ctx.textAlign = "right"; ctx.fillText("점선: 스크린 없음", box.x + box.w - 6, box.y + 6);
-      ctx.fillStyle = P.bad; ctx.fillText("산화막에 멈춘 몫 (벗겨 냄)", box.x + box.w - 6, box.y + 22);
-      const ret = si.dose / DOSE;
+      // 날아 들어와 멈추는 이온
+      ctx.save(); SK.rrect(ctx, 6, 6, sw - 4, h - 12, 10); ctx.clip();
+      S.paths.forEach((p, i) => {
+        const c = (ph / 3.6 + i / S.paths.length) % 1, s = c * 3.6, x0 = 0.06 + 0.88 * S.x0[i], fall = 0.45, run = 0.75, px = (a) => X(x0) + a * kz, py = (z) => Y(toDepth(z, t));
+        if (s < fall) { const y = 12 + (Y(-t) - 12) * (s / fall); ctx.strokeStyle = SK.alpha(HIT, 0.5); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(px(0), Math.max(8, y - 34)); ctx.lineTo(px(0), y); ctx.stroke(); SK.ball(ctx, px(0), y, 2.6, HIT); return; }
+        const f = Math.min(1, (s - fall) / run), n = Math.max(1, Math.round(f * (p.length - 1))), end = p[n], fade = f < 1 ? 1 : Math.max(0, 1 - (s - fall - run) / 1.7), col = toDepth(p[p.length - 1][1], t) < 0 && f >= 1 ? LOST : "#ffe2ac";
+        if (fade <= 0) return;
+        ctx.strokeStyle = SK.alpha(col, 0.85 * fade); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px(0), Y(-t)); for (let j = 0; j <= n; j++) ctx.lineTo(px(p[j][0]), py(p[j][1])); ctx.stroke();
+        ctx.globalAlpha = fade; SK.ball(ctx, px(end[0]), py(end[1]), 3, col, { glow: f >= 1 ? 0.5 * fade : false }); ctx.globalAlpha = 1;
+      });
+      ctx.restore();
+      const lab = (s, x, y, o) => SK.text(ctx, s, x, y, Object.assign({ size: 11.5, weight: 700, color: "#fff", baseline: "middle", halo: "rgba(6,10,20,.75)" }, o));
+      lab(ionLbl(k) + " " + E + " keV", 16, 20);
+      if (t >= 6) lab("SiO_2 " + t.toFixed(t % 1 ? 1 : 0) + " nm", sw - 8, (Y(-t) + Y(0)) / 2, { align: "right" });
+      lab("Si", sw - 8, Y(0) + 13, { align: "right" });
+      lab(nar ? "Si에 " + (ret * 100).toFixed(0) + "%" : "Si에 남은 도즈 " + (ret * 100).toFixed(0) + "%", 16, h - 24, { color: HIT, size: 12 });
+      if (t > 0) lab((nar ? "산화막에 " : "산화막에 멈춤 ") + (100 - ret * 100).toFixed(0) + "%", sw - 8, h - 24, { color: "#ff9a8f", size: 12, align: "right" });
+      // 농도 분포: 깊이 축을 단면과 맞춘다
+      const box = { x: sw + (nar ? 36 : 50), y: y0, w: w - sw - (nar ? 48 : 66), h: y1 - y0 }, step = xm > 90 ? 20 : 10, yt = []; for (let v = -40; v <= xm; v += step) yt.push(v);
+      TB.chart(ctx, box, {
+        x: YR, logX: true, y: [xm, -TOP], yTicks: yt, xTicks: nar ? [1e17, 1e19, 1e21] : [1e16, 1e17, 1e18, 1e19, 1e20, 1e21], xLabel: "농도 (cm^{-3})", hover: false, minor: false,
+        hbands: t > 0 ? [{ y0: -t, y1: 0, color: SK.alpha(SK.mat("oxide")[2], 0.28) }] : [],
+        series: [
+          { data: Array.from(x, (v, i) => [Math.max(ref.C[i], 1e14), v]), color: P.faint, width: 1.4, dash: [4, 4] },
+          { data: xo.map((v, i) => [Math.max(ox[i], 1e14), v]), color: P.bad, width: 2.2 },
+          { data: Array.from(x, (v, i) => [Math.max(si.C[i], 1e14), v]), color: P.accent, width: 2.8 },
+        ],
+        hlines: [{ y: 0, color: P.axis, dash: [], width: 1.4 }],
+      });
+      if (si.Rp > 0.5) { ctx.strokeStyle = P.accent; ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(sw + 4, Y(si.Rp)); ctx.lineTo(box.x + box.w, Y(si.Rp)); ctx.stroke(); ctx.setLineDash([]); SK.text(ctx, "R_p", box.x + 5, Y(si.Rp) - 8, { size: 11.5, weight: 700, color: P.accent, baseline: "middle", halo: true }); }
+      SK.text(ctx, "깊이 (nm)", box.x - (nar ? 28 : 36), 18, { size: 11, color: P.dim, baseline: "middle" });
+      SK.text(ctx, nar ? "점선: 산화막 없음" : "점선: 스크린 산화막이 없을 때", box.x + box.w, nar ? 18 : 18, { size: 11, color: P.dim, align: "right", baseline: "middle" });
       TB.stat("sc-o-d", ret < 0.5 ? tone("bad-t", (ret * 100).toFixed(0) + "%") : ret < 0.9 ? tone("warn-t", (ret * 100).toFixed(0) + "%") : (ret * 100).toFixed(1) + "%");
       TB.stat("sc-o-pk", cm3(si.peak));
       TB.stat("sc-o-s", cm3(si.C[0]));
       TB.stat("sc-o-rp", si.Rp < 0 ? tone("bad-t", "산화막 안 (" + minus(si.Rp.toFixed(1)) + ")") : nm(si.Rp));
-    }, { aspect: 0.58, minHeight: 300, maxHeight: 420 });
+    }, { height: (w) => (w < 460 ? 440 : 480) });
+    SK.animate(cv, (dt) => { ph += dt; });
   })();
 
   /* ---------------------------------------------------------- 7. 몬테카를로 */

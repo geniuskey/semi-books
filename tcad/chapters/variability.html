@@ -10,7 +10,9 @@
 <meta name="description" content="도펀트 개수의 푸아송 요동, 펠그롬 관계, 무작위 도펀트 표본을 2D 소자로 직접 풀어 보는 통계적 TCAD, 선 가장자리 거칠기와 금속 게이트 일함수 변동, SRAM 매칭, 그리고 FinFET·GAA 나노시트의 3D 정전기와 3D TCAD의 비용을 시뮬레이터로 익힌다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TB"></script>
 <script src="../js/tcad.js"></script>
 <script src="../js/device2d.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
@@ -331,7 +333,7 @@
         <div class="stat"><span class="k">직접 풀이 메모리 2D / 3D</span><span class="v" id="mc-o-m">—</span></div>
         <div class="stat"><span class="k">뉴턴 1회 연산 2D / 3D</span><span class="v" id="mc-o-t">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① h = 2 nm에서 2D와 3D의 노드 수와 메모리를 비교한다. ② h를 1 nm로 줄인다. 2D는 4배, 3D는 8배 노드가 늘고, 3D 직접 풀이 연산은 약 64배가 된다. ③ "실측"을 눌러 측정 점의 기울기를 본다. 반복 풀이(CG)는 직접 풀이보다 완만하게 늘지만 3D가 같은 노드 수에서도 2D보다 오래 걸리지는 않는다는 점, 비용 차이는 노드 수에서 온다는 점을 확인한다. (직접 풀이 비용은 중첩 분할의 상수까지 넣은 어림값으로, 미지수 3N, 블록 3 × 3, 10 GFLOP/s 기준이다. 실측은 단일 스레드 자바스크립트.)</div>
+      <div class="sim-note">위 두 칸은 소자에서 한 변 20 nm인 조각을 떼어 격자를 실제 간격 비율로 그린 것이다. 2D는 면 하나, 3D는 폭 방향까지 쌓인 덩어리다. 노드·메모리·시간은 소자 전체의 값이다. 해볼 것: ① h = 2 nm에서 2D와 3D의 노드 수와 메모리를 비교한다. ② h를 1 nm로 줄인다. 2D는 4배, 3D는 8배 노드가 늘고, 3D 직접 풀이 연산은 약 64배가 된다. ③ "실측"을 눌러 측정 점의 기울기를 본다. 반복 풀이(CG)는 직접 풀이보다 완만하게 늘지만 3D가 같은 노드 수에서도 2D보다 오래 걸리지는 않는다는 점, 비용 차이는 노드 수에서 온다는 점을 확인한다. (직접 풀이 비용은 중첩 분할의 상수까지 넣은 어림값으로, 미지수 3N, 블록 3 × 3, 10 GFLOP/s 기준이다. 실측은 단일 스레드 자바스크립트.)</div>
     </div>
 
     <p>그래서 실무에서는 도구를 섞어 쓴다. 상용 TCAD(Synopsys Sentaurus, Silvaco Victory 계열, Global TCAD Solutions 등)는 3D 공정·소자 모사, 비균일 사면체 격자, 병렬 반복 풀이기, 임피던스 필드 방법 같은 통계 기능을 제공한다. 공개 도구로는 DEVSIM, Sandia의 Charon 같은 유한 체적 소자 시뮬레이터가 있고, 양자 수송은 NEGF 기반 원자 단위 도구(예: NEMO 계열)가 맡는다. 무작위 변동의 대규모 통계 시뮬레이션은 Glasgow 대학 그룹의 연구가 대표적이다. 어느 경우든 핵심 질문은 같다. 한 표본에 얼마나 정확한 물리를 넣고, 표본은 몇 개를 풀 것인가.</p>
@@ -1123,26 +1125,64 @@
       const fl = dim === 2 ? 9 * 10 * Math.pow(n3, 1.5) / 3 : 9 * 10 * Math.pow(n3, 2) / 3;
       return { mem, s: fl / 1e10 };
     };
+    const SK = window.SimKit;
+    // 같은 20 nm 조각을 2D와 3D로 자른 격자(간격 h는 실제 비율). 조각이 h로 나누어떨어지지 않으면 끝 칸은 좁다.
+    function patch(ctx, cx, cy, S, hh, three, P) {
+      const n = 20 / hh, col = three ? P.bad : P.accent, dark = SK.isDark(), a = S, ox = three ? S * 0.42 : 0, oy = three ? S * 0.3 : 0, x0 = cx - (a + ox) / 2, y0 = cy - (a + oy) / 2 + oy;
+      const si = SK.mat("si"), lines = []; for (let i = 0; i <= n + 1e-9; i++) lines.push((i * hh) / 20); if (lines[lines.length - 1] < 1 - 1e-6) lines.push(1);
+      const face = (p, q, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(...p); ctx.lineTo(p[0] + q[0], p[1] + q[1]); ctx.lineTo(p[0] + q[0] + r[0], p[1] + q[1] + r[1]); ctx.lineTo(p[0] + r[0], p[1] + r[1]); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = SK.alpha(dark ? "#ffffff" : "#101828", hh < 1 ? 0.32 : 0.5); ctx.lineWidth = hh < 1 ? 0.5 : 0.9; ctx.beginPath(); lines.forEach((t) => { ctx.moveTo(p[0] + q[0] * t, p[1] + q[1] * t); ctx.lineTo(p[0] + q[0] * t + r[0], p[1] + q[1] * t + r[1]); ctx.moveTo(p[0] + r[0] * t, p[1] + r[1] * t); ctx.lineTo(p[0] + r[0] * t + q[0], p[1] + r[1] * t + q[1]); }); ctx.stroke(); };
+      if (three) { face([x0, y0], [a, 0], [ox, -oy], SK.mix(si[0], "#ffffff", dark ? 0.1 : 0.35)); face([x0 + a, y0], [0, a], [ox, -oy], SK.mix(si[1], "#000000", 0.12)); }
+      face([x0, y0], [a, 0], [0, a], si[0]);
+      if (hh >= 1) { const r = TB.clamp(hh * 0.75, 1.1, 3); ctx.fillStyle = col; const dot = (x, y) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
+        lines.forEach((u) => lines.forEach((v) => { dot(x0 + u * a, y0 + v * a); if (three && v > 0) { dot(x0 + u * a + v * ox, y0 - v * oy); dot(x0 + a + v * ox, y0 + u * a - v * oy); } })); }
+      return { x0, y0, a, ox, oy };
+    }
+    // 소자 전체에서 확대한 자리를 보인다
+    function whole(ctx, x, y, s, three, P) {
+      const k = s / 150, d = three ? 100 * k * 0.42 : 0, e = three ? 100 * k * 0.3 : 0, yy = y + e;
+      if (three) { const f = (c, pts) => { ctx.fillStyle = c; ctx.beginPath(); pts.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](...p)); ctx.closePath(); ctx.fill(); }; f(SK.mix(SK.mat("si")[0], "#ffffff", 0.2), [[x, yy + 50 * k], [x + s, yy + 50 * k], [x + s + d, yy + 50 * k - e], [x + d, yy + 50 * k - e]]); f(SK.mat("si")[1], [[x + s, yy + 50 * k], [x + s + d, yy + 50 * k - e], [x + s + d, yy + s - e], [x + s, yy + s]]); f(SK.mix(SK.mat("poly")[0], "#ffffff", 0.2), [[x + 52 * k, yy], [x + 97 * k, yy], [x + 97 * k + d, yy - e], [x + 52 * k + d, yy - e]]); f(SK.mat("poly")[1], [[x + 97 * k, yy], [x + 97 * k + d, yy - e], [x + 97 * k + d, yy + 48 * k - e], [x + 97 * k, yy + 48 * k]]); }
+      SK.block(ctx, x, yy + 50 * k, s, 100 * k, "si"); SK.block(ctx, x, yy + 50 * k, 48 * k, 28 * k, "n"); SK.block(ctx, x + 101 * k, yy + 50 * k, 49 * k, 28 * k, "n"); SK.block(ctx, x + 52 * k, yy, 45 * k, 47 * k, "poly"); ctx.fillStyle = SK.mat("oxide")[1]; ctx.fillRect(x + 48 * k, yy + 47 * k, 53 * k, 3 * k + 0.5);
+      const q = { x: x + 64 * k, y: yy + 50 * k, s: Math.max(6, 20 * k) }; ctx.strokeStyle = P.warn; ctx.lineWidth = 2; ctx.strokeRect(q.x, q.y, q.s, q.s);
+      return Object.assign(q, { bottom: yy + s });
+    }
+    function panels(ctx, w, hh, N2, N3, e2, e3, P, fm, ft) {
+      const nar = w < 460, gap = 10, pw = (w - 20 - gap) / 2, H = nar ? 284 : 226;
+      [[false, "2D 단면", N2, e2], [true, "3D 구조", N3, e3]].forEach(([three, name, N, e], i) => {
+        const x = 10 + i * (pw + gap), c = three ? P.bad : P.accent, S = nar ? 104 : three ? 112 : 124, th = nar ? 46 : 58;
+        SK.stage(ctx, x, 8, pw, H);
+        SK.text(ctx, name, x + 12, 25, { size: 13, weight: 750, color: c, baseline: "middle" });
+        const q = whole(ctx, x + 12, 44, th, three, P), px = nar ? x + pw / 2 : x + pw - 14 - (S * (three ? 1.42 : 1)) / 2, py = nar ? 168 : 90 + (three ? 6 : 0), g = patch(ctx, px, py, S * (nar && three ? 0.86 : 1), hh, three, P);
+        ctx.strokeStyle = SK.alpha(P.warn, 0.75); ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(q.x + q.s, q.y); ctx.lineTo(g.x0, g.y0); ctx.moveTo(q.x + q.s, q.y + q.s); ctx.lineTo(g.x0, g.y0 + g.a); ctx.stroke();
+        ctx.strokeStyle = P.warn; ctx.lineWidth = 1.6; ctx.strokeRect(g.x0, g.y0, g.a, g.a);
+        const by = 8 + H, t = (s, k, dy, o) => SK.text(ctx, s, x + k, by - dy, Object.assign({ size: nar ? 11.5 : 12, weight: 650, color: P.text, baseline: "middle" }, o));
+        if (nar) { t("노드 " + Math.round(N).toLocaleString(), 12, 32); t(fm(e.mem) + " · " + ft(e.s), 12, 14); }
+        else { t("노드 " + Math.round(N).toLocaleString(), 12, 34, { size: 13, weight: 750 }); t("메모리 " + fm(e.mem), 12, 14); t("뉴턴 1회 " + ft(e.s), pw - 12, 14, { align: "right" }); }
+      });
+      return 8 + H;
+    }
     const cv = TB.canvas("#mc-cv", (ctx, w, h) => {
       const P = TB.palette(), hh = Hh(), N2 = Math.pow(150 / hh + 1, 2), N3 = N2 * (100 / hh + 1);
       const e2 = est(N2, 2), e3 = est(N3, 3);
       const l2 = [], l3 = []; for (let lg = 2; lg <= 8; lg += 0.1) { const N = Math.pow(10, lg); l2.push([N, est(N, 2).s]); l3.push([N, est(N, 3).s]); }
       const pts = meas.d2.map((m) => ({ x: m.N, y: m.ms / 1000, color: P.accent, r: 4.5 })).concat(meas.d3.map((m) => ({ x: m.N, y: m.ms / 1000, color: P.bad, r: 4.5 })));
       pts.push({ x: N2, y: e2.s, color: P.accent, r: 6, label: "2D" }, { x: N3, y: e3.s, color: P.bad, r: 6, label: "3D" });
-      const c = TB.chart(ctx, null, { x: [1e2, 1e8], y: [1e-5, 1e7], logX: true, logY: true, xLabel: "노드 수 N", yLabel: "시간 (s)", xFmt: (v) => "1e" + Math.round(Math.log10(v)), yFmt: (v) => "1e" + Math.round(Math.log10(v)),
+      const fm = (b) => (b > 1e12 ? (b / 1e12).toFixed(1) + " TB" : b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : b > 1e6 ? (b / 1e6).toFixed(0) + " MB" : (b / 1e3).toFixed(0) + " kB");
+      const ft = (s) => (s > 3600 ? (s / 3600).toFixed(1) + " h" : s > 1 ? s.toFixed(1) + " s" : (s * 1e3).toFixed(1) + " ms");
+      const top = panels(ctx, w, hh, N2, N3, e2, e3, P, fm, ft), nar = w < 460;
+      const c = TB.chart(ctx, { x: 58, y: top + 32, w: w - 76, h: h - top - 78 }, { x: [1e2, 1e8], y: [1e-5, 1e7], logX: true, logY: true, xLabel: "노드 수 N", yLabel: "시간 (s)",
         series: [{ data: l2, color: P.accent, width: 2, dash: [6, 4] }, { data: l3, color: P.bad, width: 2, dash: [6, 4] }], points: pts,
         hlines: [{ y: 3600, color: P.faint, label: "1시간" }, { y: 1, color: P.faint, label: "1초" }] });
       ctx.font = TB.font(11); ctx.fillStyle = P.dim; ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.fillText("점선: 직접 LU 뉴턴 1회 어림 (파랑 2D ∝ N^1.5, 빨강 3D ∝ N²) · 작은 점: 이 브라우저 CG 실측", c.box.x + 6, c.box.y + 4);
+      SK.text(ctx, nar ? "직접 풀이 뉴턴 1회 어림(점선)" : "점선: 직접 풀이 뉴턴 1회 어림 · 작은 점: 이 브라우저의 CG 실측", c.box.x, c.box.y - 11, { size: 11.5, color: P.dim, align: "left", baseline: "middle" });
+      [[l2, "2D ∝ N^{1.5}", P.accent, 38, 18], [l3, "3D ∝ N^2", P.bad, 40, -14]].forEach(([l, s, q, i, dy]) => SK.text(ctx, s, c.X(l[Math.min(i, l.length - 1)][0]), c.Y(TB.clamp(l[Math.min(i, l.length - 1)][1], 1e-5, 1e7)) + dy, { size: 12, weight: 700, color: q, align: dy > 0 ? "left" : "right", baseline: "middle", halo: true }));
       const fit = (a) => { if (a.length < 2) return ""; const x = a.map((m) => Math.log10(m.N)), y = a.map((m) => Math.log10(m.ms)); const n = a.length, mx = x.reduce((s, v) => s + v) / n, my = y.reduce((s, v) => s + v) / n; let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; } return (sxy / sxx).toFixed(2); };
-      if (meas.d2.length > 1 || meas.d3.length > 1) ctx.fillText("실측 기울기: 2D N^" + (fit(meas.d2) || "—") + " · 3D N^" + (fit(meas.d3) || "—"), c.box.x + 6, c.box.y + 20);
-      const fm = (b) => (b > 1e12 ? (b / 1e12).toFixed(1) + " TB" : b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : b > 1e6 ? (b / 1e6).toFixed(0) + " MB" : (b / 1e3).toFixed(0) + " kB");
-      const ft = (s) => (s > 3600 ? (s / 3600).toFixed(1) + " h" : s > 1 ? s.toFixed(1) + " s" : (s * 1e3).toFixed(1) + " ms");
+      ctx.textAlign = "right"; ctx.textAlign = "right"; ctx.textAlign = "right"; if (meas.d2.length > 1 || meas.d3.length > 1) ctx.fillText("실측 기울기: 2D N^" + (fit(meas.d2) || "—") + " · 3D N^" + (fit(meas.d3) || "—"), c.box.x + c.box.w - 6, c.box.y + c.box.h - 18);
       TB.stat("mc-o-n2", Math.round(N2).toLocaleString());
       TB.stat("mc-o-n3", Math.round(N3).toLocaleString());
       TB.stat("mc-o-m", fm(e2.mem) + " / " + fm(e3.mem));
       TB.stat("mc-o-t", ft(e2.s) + " / " + ft(e3.s));
-    }, { aspect: 0.55, minHeight: 300, maxHeight: 420 });
+    }, { height: (w) => (w < 460 ? 560 : 510) });
     $("mc-run").addEventListener("click", () => {
       meas.d2 = []; meas.d3 = [];
       queue = [32, 48, 64, 96, 128, 160].map((n) => ({ n, dim: 2 })).concat([8, 12, 16, 20, 25, 30].map((n) => ({ n, dim: 3 })));

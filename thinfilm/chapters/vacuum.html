@@ -10,7 +10,9 @@
 <meta name="description" content="이상 기체와 맥스웰-볼츠만 분포, 평균 자유 행로와 크누센 수, 헤르츠-크누센 충돌 플럭스와 단분자층 시간, 펌핑 속도·컨덕턴스·펌프다운, 체류 시간과 ALD 퍼지, 기체 확산 계수를 TF-300 장비 조건으로 계산하는 시뮬레이터 장.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TF"></script>
 <style>
   p.small { font-size: 14px; color: var(--text-dim); }
   .vc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -407,7 +409,7 @@
         <div class="stat"><span class="k">펌프 활용률</span><span class="v" id="cd-eta">—</span></div>
         <div class="stat"><span class="k">Kn (배관)</span><span class="v" id="cd-kn">—</span></div>
       </div>
-      <div class="sim-note">N₂, 25 °C. 해볼 것: ① 압력을 내리면(왼쪽) 컨덕턴스가 일정한 분자 영역 값으로 수렴한다. 고진공에서 배관이 병목이 되는 이유다. ② 고진공 쪽에서 지름을 15 → 7.5 cm로 반으로 줄이면 컨덕턴스는 약 1/6이 된다(840 → 131 L/s). 긴 관이면 \(D^3\)에 따라 1/8에 가까워지지만, 30 cm처럼 짧은 관은 \(D^2\)에 비례하는 입구 효과가 섞인다. ③ 3 Torr(PECVD)에서는 점성 컨덕턴스가 커서 배관은 거의 문제가 안 된다. 다만 터보 펌프는 이 압력에서 못 쓰고 큰 드라이 펌프를 쓴다.</div>
+      <div class="sim-note">챔버, 배관, 펌프를 실제 비율로 그렸다(N₂, 25 °C). 배관에 들어온 분자 가운데 초록은 펌프까지 가고 주황은 벽이나 다른 분자에 부딪혀 되돌아온다. 그 비율과 부딪히는 거리는 컨덕턴스 모델과 평균 자유 행로를 따른다. 막대는 펌프 속도에서 배관이 깎아 먹고 남은 몫이다. 해볼 것: ① 압력을 내리면(왼쪽) 분자가 벽에만 부딪히고 컨덕턴스가 일정한 분자 영역 값으로 수렴한다. 고진공에서 배관이 병목이 되는 이유다. ② 고진공 쪽에서 지름을 15 → 7.5 cm로 반으로 줄이면 컨덕턴스는 약 1/6이 된다(839 → 131 L/s). 긴 관이면 \(D^3\)에 따라 1/8에 가까워지지만, 30 cm처럼 짧은 관은 \(D^2\)에 비례하는 입구 효과가 섞인다. ③ 3 Torr(PECVD)에서는 분자가 함께 밀려가 점성 컨덕턴스가 크고, 배관은 거의 문제가 안 된다. 다만 터보 펌프는 이 압력에서 못 쓰고 큰 드라이 펌프를 쓴다.</div>
     </div>
 
     <h3>펌프다운: 부피를 비우는 시간과 벽이 내놓는 기체</h3>
@@ -932,32 +934,115 @@ var VG = (function () {
 
 /* ---------- 6. 컨덕턴스 ---------- */
 (function () {
-  var gD = TF.range("cd-D", function (v) { return v + " cm"; }, function () { cv.redraw(); });
-  var gL = TF.range("cd-L", function (v) { return v + " cm"; }, function () { cv.redraw(); });
-  var gS = TF.range("cd-S", function (v) { return v + " L/s"; }, function () { cv.redraw(); });
-  var gp = TF.range("cd-p", function (v) { return VG.ptxt(Math.pow(10, v)); }, function () { cv.redraw(); });
+  var gD = TF.range("cd-D", function (v) { return v + " cm"; }, draw);
+  var gL = TF.range("cd-L", function (v) { return v + " cm"; }, draw);
+  var gS = TF.range("cd-S", function (v) { return v + " L/s"; }, draw);
+  var gp = TF.range("cd-p", function (v) { return VG.ptxt(Math.pow(10, v)); }, draw);
   var kM = Math.sqrt(29 / 28.01 * 298 / 293); // N₂ 25 °C 보정
-  function C(P, D, L) {
-    var A = Math.PI * D * D / 4;
-    var cm = 1 / (1 / (12.1 * kM * D * D * D / L) + 1 / (11.6 * kM * A));
-    return 180 * Math.pow(D, 4) / L * P + cm;
-  }
-  var cv = TF.canvas(document.getElementById("cd-cv"), function (ctx, w, h) {
-    var Pl = TF.palette(), D = gD(), L = gL(), S = gS(), P0 = Math.pow(10, gp());
+  function Cm(D, L) { return 1 / (1 / (12.1 * kM * D * D * D / L) + 1 / (11.6 * kM * Math.PI * D * D / 4)); }   // 분자 흐름 몫(긴 관 + 입구)
+  function C(P, D, L) { return 180 * Math.pow(D, 4) / L * P + Cm(D, L); }
+  // 장면: 챔버–배관–펌프를 실제 비율로. 배관에 들어온 분자가 펌프까지 갈 확률 = C_분자 / 입구 컨덕턴스.
+  var S = window.SimKit, rnd = S.rng(8), st = {}, mol = [], air = [], due = 0, clock = 0;
+  for (var i0 = 0; i0 < 60; i0++) { var a0 = 6.283 * rnd(); air.push({ x: rnd(), y: rnd(), vx: Math.cos(a0), vy: Math.sin(a0) }); }
+  function solve() {
+    var D = gD(), L = gL(), Sp = gS(), P0 = Math.pow(10, gp()), key = [D, L, Sp, P0].join();
+    if (st.key === key) return;
     var dc = [], ds = [], dsp = [];
-    for (var e = -7; e <= 0.501; e += 0.05) { var p = Math.pow(10, e), c = C(p, D, L); dc.push([p, c]); ds.push([p, 1 / (1 / S + 1 / c)]); dsp.push([p, S]); }
-    var c0 = C(P0, D, L), se = 1 / (1 / S + 1 / c0);
-    TF.chart(ctx, null, { x: [1e-7, Math.pow(10, 0.5)], y: [1, 1e6], logX: true, logY: true, xLabel: "배관 평균 압력 (Torr)", yLabel: "L/s",
-      xTicks: [1e-7, 1e-5, 1e-3, 1e-1], series: [{ data: dc, color: Pl.accent2, width: 2 }, { data: dsp, color: Pl.dim, width: 1.4, dash: [5, 4] }, { data: ds, color: Pl.accent, width: 2.6 }],
-      points: [{ x: P0, y: se, color: Pl.accent, r: 5 }], vlines: [{ x: P0, color: Pl.dim }] });
-    ctx.font = "11px " + TF.color("font"); ctx.textAlign = "left";
-    ctx.fillStyle = Pl.accent2; ctx.fillText("— 컨덕턴스 C", 66, 26); ctx.fillStyle = Pl.dim; ctx.fillText("--- 펌프 S_p", 170, 26); ctx.fillStyle = Pl.accent; ctx.fillText("— 유효 S_eff", 262, 26);
-    var lam = VG.lam(P0, 298.15, VG.GAS.N2.d);
+    for (var e = -7; e <= 0.501; e += 0.05) { var p = Math.pow(10, e), c = C(p, D, L); dc.push([p, c]); ds.push([p, 1 / (1 / Sp + 1 / c)]); dsp.push([p, Sp]); }
+    var c0 = C(P0, D, L), se = 1 / (1 / Sp + 1 / c0), lam = VG.lam(P0, 298.15, VG.GAS.N2.d), cm = Cm(D, L);
+    if (st.D !== D || st.L !== L || Math.abs(Math.log(P0 / st.P0)) > 0.05) mol = [];
+    st = { key: key, D: D, L: L, S: Sp, P0: P0, dc: dc, ds: ds, dsp: dsp, c: c0, se: se, eta: se / Sp, lam: lam * 100, pass: cm / (11.6 * kM * Math.PI * D * D / 4), visc: 1 - cm / c0, kn: lam / (D / 100) };
     TF.stat("cd-C", Math.round(c0) > 1e5 ? VG.sci(c0, 2) + " L/s" : Math.round(c0) + " L/s");
     TF.stat("cd-Se", Math.round(se) + " L/s");
-    TF.stat("cd-eta", (se / S * 100).toFixed(0) + " %");
+    TF.stat("cd-eta", (se / Sp * 100).toFixed(0) + " %");
     TF.stat("cd-kn", VG.sci(lam / (D / 100), 2));
-  }, { aspect: 0.52, minHeight: 240, maxHeight: 360 });
+  }
+  // 배관 좌표: x = 0(챔버) ~ Lp, y = ±Dp/2 (px)
+  var geo = { Lp: 100, Dp: 60, k: 5 };
+  function launch() {
+    var v = rnd() < st.visc, ok = v || rnd() < st.pass, y = (rnd() - 0.5) * geo.Dp * 0.94;
+    mol.push({ x: -geo.pre * rnd(), y: y, v: v, ok: ok, reach: ok ? 1e9 : Math.max(4, geo.Lp * Math.min(0.92, 0.12 + 0.8 * rnd() * rnd())), back: false, a: 0, free: 1e9, out: 0, tail: [] });
+    aim(mol[mol.length - 1], true);
+  }
+  function aim(q, first) {   // 코사인 분포 + 갈 방향 쪽 치우침(먼 관에서 끝까지 쫓을 수 있게)
+    var t = Math.asin(2 * rnd() - 1) * 0.92, fwd = q.ok || !q.back ? 1 : -1; if (first) { q.a = t * 0.6; return; }
+    q.a = rnd() < 0.8 ? (fwd > 0 ? Math.abs(t) : -Math.abs(t)) : t; q.wall = q.y > 0 ? -1 : 1;
+    if (rnd() < 0.5) q.a = q.a;
+  }
+  function step(dt) {
+    clock += dt; due += dt * 17; var H = geo.Dp / 2;
+    while (due > 1) { due -= 1; if (mol.length < 90) launch(); }
+    air.forEach(function (g) { g.x += g.vx * dt * 0.5; g.y += g.vy * dt * 0.35; if (g.x < 0 || g.x > 1) { g.vx = -g.vx; g.x = S.clamp(g.x, 0, 1); } if (g.y < 0 || g.y > 1) { g.vy = -g.vy; g.y = S.clamp(g.y, 0, 1); } });
+    var sp = 150 * dt;
+    mol = mol.filter(function (q) {
+      q.tail.push([q.x, q.y]); if (q.tail.length > (q.v ? 14 : 9)) q.tail.shift();
+      if (q.x > geo.Lp || (q.back && q.x < 0)) { q.out += dt; q.x += (q.back ? -1 : 1) * sp; q.y += q.oy * sp; return q.out < 0.28; }
+      if (q.v) { var u = q.y / H; q.x += sp * (0.35 + 1.35 * (1 - u * u)); q.y = S.clamp(q.y + (rnd() - 0.5) * 1.6, -H * 0.95, H * 0.95); q.oy = 0.5 * u; return true; }   // 점성: 포물선 속도
+      if (q.wall == null) { q.x += Math.cos(q.a) * sp; q.y += Math.sin(q.a) * sp; } else { q.x += Math.sin(q.a) * sp; q.y += q.wall * Math.cos(q.a) * sp; }
+      if (q.x < 0 && q.wall != null) { if (q.ok) q.a = Math.abs(q.a); else q.back = true; }   // 챔버로 되돌아옴
+      q.oy = q.wall == null ? Math.sin(q.a) : 0.5 * q.wall * Math.cos(q.a);
+      if (Math.abs(q.y) > H - 2 && q.x > 0) { q.y = S.clamp(q.y, -H + 2, H - 2); if (q.x > q.reach) q.back = true; aim(q); }
+      else if (q.x > 0 && rnd() < 1 - Math.exp(-sp / geo.k / st.lam)) { if (q.x > q.reach) q.back = true; aim(q); q.wall = rnd() < 0.5 ? 1 : -1; }   // 분자끼리 충돌
+      if (Math.abs(q.y) > H - 2) q.y = S.clamp(q.y, -H + 2, H - 2);
+      return true;
+    });
+  }
+  function rig(ctx, x0, y0, w, h, P, nar) {
+    var lt = "#c5d1ea", minC = nar ? 62 : 104, minP = nar ? 58 : 96, k = Math.min((w - minC - minP - 16) / st.L, (h - 62) / 30), Lp = Math.max(3, st.L * k);
+    k = Math.min((w - minC - minP - 16) / st.L, (h - 62) / st.D, 11); Lp = st.L * k; var Dp = Math.max(3, st.D * k), cy = y0 + 28 + (h - 62) / 2, xa = x0 + 8 + minC + (w - minC - minP - 16 - Lp) * 0.5, xb = xa + Lp, bh = Math.min(h - 56, Math.max(118, Dp + 26));
+    if (Math.abs(geo.Lp - Lp) > 0.5 || Math.abs(geo.Dp - Dp) > 0.5) mol = [];
+    geo = { Lp: Lp, Dp: Dp, k: k, pre: 26 };
+    S.stage(ctx, x0, y0, w, h, "vacuum");
+    var wall = "#8794ad", ty = cy - bh / 2, by = cy + bh / 2;
+    ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+    // 밝기 = 압력: 챔버 1, 펌프 입구 S_eff/S_p
+    var lv = function (v) { return "rgba(96,140,235," + (0.05 + 0.3 * v).toFixed(3) + ")"; };
+    ctx.fillStyle = lv(1); ctx.fillRect(x0 + 8, ty, xa - x0 - 8, bh); ctx.fillStyle = lv(st.eta); ctx.fillRect(xb, ty, x0 + w - 8 - xb, bh);
+    var g = ctx.createLinearGradient(xa, 0, xb, 0); g.addColorStop(0, lv(1)); g.addColorStop(1, lv(st.eta)); ctx.fillStyle = g; ctx.fillRect(xa, cy - Dp / 2, Lp, Dp);
+    air.slice(0, 34).forEach(function (q) { S.ball(ctx, x0 + 14 + q.x * (xa - x0 - 20), ty + 6 + q.y * (bh - 12), 2.2, "#9db8f5"); });
+    air.slice(34, 34 + Math.round(26 * st.eta)).forEach(function (q) { S.ball(ctx, xb + 6 + q.x * (x0 + w - 8 - xb - 40), ty + 6 + q.y * (bh - 12), 2.2, "#9db8f5"); });
+    // 펌프 회전 날개
+    var rx = x0 + w - 24, nb = 7; ctx.strokeStyle = "#c9d3e6"; ctx.lineWidth = 2.2;
+    for (var b = 0; b < nb; b++) { var yy = ty + 8 + ((b + clock * 2.4) % nb) / nb * (bh - 16), xx = rx - 7; ctx.beginPath(); ctx.moveTo(xx, yy - 5); ctx.lineTo(xx + 16, yy + 5); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(201,211,230,.4)"; ctx.lineWidth = 1; ctx.strokeRect(rx - 10, ty + 2, 22, bh - 4);
+    mol.forEach(function (q) {
+      var col = q.ok ? "#6fe3c4" : "#ffb066", X = xa + q.x, Y = cy + q.y, al = q.out ? Math.max(0, 1 - q.out / 0.28) : 1;
+      ctx.globalAlpha = al; ctx.strokeStyle = S.alpha(col, 0.42); ctx.lineWidth = 1.2; ctx.beginPath(); q.tail.forEach(function (t, i) { ctx[i ? "lineTo" : "moveTo"](xa + t[0], cy + t[1]); }); ctx.lineTo(X, Y); ctx.stroke();
+      S.ball(ctx, X, Y, 2.5, col); ctx.globalAlpha = 1;
+    });
+    // 벽
+    ctx.strokeStyle = wall; ctx.lineWidth = 3; ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(xa, cy - Dp / 2 - 1.5); ctx.lineTo(xa, ty); ctx.lineTo(x0 + 8, ty); ctx.lineTo(x0 + 8, by); ctx.lineTo(xa, by); ctx.lineTo(xa, cy + Dp / 2 + 1.5); ctx.lineTo(xb, cy + Dp / 2 + 1.5); ctx.lineTo(xb, by); ctx.lineTo(x0 + w - 8, by); ctx.lineTo(x0 + w - 8, ty); ctx.lineTo(xb, ty); ctx.lineTo(xb, cy - Dp / 2 - 1.5); ctx.closePath(); ctx.stroke();
+    ctx.restore();
+    S.text(ctx, "챔버", x0 + 14, y0 + 8, { size: 11.5, weight: 700, color: lt, align: "left", baseline: "top" });
+    S.text(ctx, "펌프", x0 + w - 14, y0 + 8, { size: 11.5, weight: 700, color: lt, align: "right", baseline: "top" });
+    var ty2 = y0 + 14; S.ball(ctx, x0 + w / 2 - 74, ty2, 3, "#6fe3c4"); S.text(ctx, "펌프로 나감", x0 + w / 2 - 67, ty2, { size: 11.5, color: lt, align: "left", baseline: "middle" });
+    S.ball(ctx, x0 + w / 2 + 14, ty2, 3, "#ffb066"); S.text(ctx, "되돌아옴", x0 + w / 2 + 21, ty2, { size: 11.5, color: lt, align: "left", baseline: "middle" });
+    var kn = st.kn, reg = kn > 1 ? "분자 흐름: 벽하고만 부딪침" : kn > 0.01 ? "천이 흐름" : "점성 흐름: 함께 밀려감";
+    S.text(ctx, "관 " + st.D + " × " + st.L + " cm (실제 비율) · " + reg, x0 + w / 2, y0 + h - 11, { size: 11, color: lt, align: "center", baseline: "middle" });
+  }
+  function bars(ctx, x0, y0, w, P, nar) {   // 펌프 속도에서 배관이 깎아 먹는 몫
+    var lw = nar ? 92 : 150, bw = w - lw - 74, bh = 13;
+    [["펌프 속도 S_p", st.S, 1, P.dim], [nar ? "유효 S_{eff}" : "챔버가 느끼는 S_{eff}", st.se, st.eta, P.accent]].forEach(function (r, i) {
+      var y = y0 + i * 21; S.text(ctx, r[0], x0 + lw - 8, y + bh / 2, { size: 11.5, weight: 600, color: P.text, align: "right", baseline: "middle" });
+      S.rrect(ctx, x0 + lw, y, bw, bh, 4); ctx.fillStyle = S.alpha(P.text, 0.07); ctx.fill();
+      S.rrect(ctx, x0 + lw, y, Math.max(3, bw * r[2]), bh, 4); ctx.fillStyle = S.alpha(r[3], 0.8); ctx.fill();
+      S.text(ctx, Math.round(r[1]) + " L/s", x0 + lw + bw + 8, y + bh / 2, { size: 11.5, weight: 650, color: r[3], align: "left", baseline: "middle" });
+    });
+  }
+  var cv = TF.canvas(document.getElementById("cd-cv"), function (ctx, w, h) {
+    solve();
+    var Pl = TF.palette(), nar = w < 460, sh = nar ? 220 : 246;
+    rig(ctx, 8, 8, w - 16, sh - 8, Pl, nar); bars(ctx, 8, sh + 9, w - 16, Pl, nar);
+    var by = sh + 78;
+    TF.chart(ctx, { x: 58, y: by, w: w - 76, h: h - by - 46 }, { x: [1e-7, Math.pow(10, 0.5)], y: [1, 1e6], logX: true, logY: true, xLabel: "배관 평균 압력 (Torr)", yLabel: "L/s",
+      xTicks: [1e-7, 1e-5, 1e-3, 1e-1], series: [{ data: st.dc, color: Pl.accent2, width: 2, label: "컨덕턴스 C" }, { data: st.dsp, color: Pl.dim, width: 1.4, dash: [5, 4], label: "펌프 S_p" }, { data: st.ds, color: Pl.accent, width: 2.6, label: "유효 S_{eff}" }], legend: "above",
+      points: [{ x: st.P0, y: st.c, color: Pl.accent2, r: 4 }, { x: st.P0, y: st.se, color: Pl.accent, r: 6 }], vlines: [{ x: st.P0, color: Pl.dim }] });
+  }, { height: function (w) { return w < 460 ? 520 : 510; } });
+  function draw() { solve(); cv.redraw(); warm(); cv.redraw(); }
+  function warm() { if (mol.length < 4) for (var i = 0; i < 120; i++) step(0.03); }
+  draw();
+  S.animate(cv, step);
 })();
 
 /* ---------- 7. 펌프다운 ---------- */

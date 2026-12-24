@@ -10,7 +10,9 @@
 <meta name="description" content="이온 하나가 실리콘 원자 수백 개를 밀어낸다. 충돌 연쇄와 프렌켈 쌍, 동적 회복, 손상이 쌓여 비정질이 되는 문턱 도즈, 일부러 비정질로 만드는 PAI와 그 대가인 EOR 결함을 시뮬레이터로 본다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="DB"></script>
 <script src="../js/doping.js"></script>
 <style>
   .stat .v.s { font-size: 14px; font-weight: 500; font-family: inherit; line-height: 1.45; }
@@ -93,7 +95,7 @@
         <div class="stat"><span class="k">붕소 접합 깊이 (바탕 10¹⁸)</span><span class="v" id="pai-o-j">—</span></div>
         <div class="stat"><span class="k">EOR 결함 띠</span><span class="v s" id="pai-o-eor">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① PAI를 끄고 켜며 붕소 0.5 keV(결정 실리콘, 7° / 22°)의 꼬리를 비교한다. 접합 깊이가 약 24 nm에서 12 nm 남짓으로 돌아온다. ② Ge 에너지를 3 keV로 낮춘다. 비정질층이 붕소 분포보다 얕아 꼬리의 일부가 살아난다. ③ Ge 에너지를 25 keV로 올린다. 꼬리는 완전히 사라지지만 EOR 결함 띠가 30 nm 아래로 내려간다. 접합 아래의 넓은 결함은 어닐 때 붕소를 밀어내는 격자간 원자의 저장고가 된다(12장).</div>
+      <div class="sim-note">왼쪽은 표면 아래 50 nm의 단면이고 오른쪽 그래프는 같은 깊이 눈금을 세로로 쓴다. 흐트러진 원자가 비정질층, 줄이 선 원자가 결정이다. 빨간 공은 분포에서 고르게 뽑은 붕소 430개이고, 줄이 달린 것은 채널을 타고 깊이 내려간 붕소다. 해볼 것: ① PAI를 끄고 켜며 붕소 0.5 keV(결정 실리콘, 7° / 22°)의 꼬리를 비교한다. 접합 깊이가 약 24 nm에서 12 nm 남짓으로 돌아온다. ② Ge 에너지를 3 keV로 낮춘다. 비정질층이 붕소 분포보다 얕아 꼬리의 일부가 살아난다. ③ Ge 에너지를 25 keV로 올린다. 꼬리는 완전히 사라지지만 EOR 결함 띠가 30 nm 아래로 내려간다. 접합 아래의 넓은 결함은 어닐 때 붕소를 밀어내는 격자간 원자의 저장고가 된다(12장). (원자 간격은 3배로 키워 그렸다.)</div>
       <div class="sim-note model">비정질층 깊이는 위 시뮬레이터와 같은 핵 에너지 밀도 모델, 붕소의 채널링 비율은 9장 모델에 표면 비정질층에 따른 감쇠(두께에 지수, 길이 3 nm)를 곱한 근사다. EOR 띠는 a/c 경계 바로 아래 몇 nm로 그린 개념도이고 실제 결함 분포를 계산한 것이 아니다.</div>
     </div>
 
@@ -209,32 +211,71 @@
 
   /* ---------------------------------------------------------- 2. PAI */
   (function () {
+    const S = SimKit;
     $("pai-on").addEventListener("change", draw);
     const sE = DB.range("pai-e", (v) => v.toFixed(1) + " keV", draw);
     const sD = DB.range("pai-d", (v) => DP.sci(Math.pow(10, v)) + " cm⁻²", draw);
-    const xs = DP.grid(50, 1000);
-    const cv = DB.canvas("#pai-cv", (ctx, w, h) => {
-      const P = DB.palette();
+    const xs = DP.grid(50, 1000), ZM = 50, NB = 430;
+    let sim = null;
+    function solve() {
       const on = $("pai-on").checked;
       const am = on ? amorph(xs, "Ge", sE(), Math.pow(10, sD()), 25) : { a: 0 };
       const ch = DP.channeling("B", 0.5, 7, 22, { amorph: am.a });
       const imC = DP.implant(xs, { ion: "B", E: 0.5, dose: 1e15, chan: DP.channeling("B", 0.5, 7, 22).frac });
       const im = DP.implant(xs, { ion: "B", E: 0.5, dose: 1e15, chan: ch.frac });
-      const xj = DP.junction(xs, im.c, 1e18);
-      const bx = { x: 62, y: 18, w: w - 62 - 14, h: h - 18 - 46 };
-      const bands = [];
-      if (am.a > 0) { bands.push({ x0: 0, x1: am.a, color: DB.isDark() ? "rgba(151,117,250,0.14)" : "rgba(112,72,232,0.08)" }); bands.push({ x0: am.a, x1: am.a + 4, color: DB.isDark() ? "rgba(255,123,114,0.25)" : "rgba(224,68,62,0.18)" }); }
-      const c = DB.chart(ctx, bx, { x: [0, 50], y: [1e16, 1e22], logY: true, xLabel: "깊이 (nm)", yLabel: "붕소 농도 (cm⁻³)", yTicks: [1e16, 1e18, 1e20, 1e22], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))), bands,
-        series: [{ data: Array.from(xs, (x, i) => [x, imC.c[i]]), color: P.faint, width: 1.6, dash: [5, 4] }, { data: Array.from(xs, (x, i) => [x, im.c[i]]), color: DB.color("p-type"), width: 2.6 }],
-        hlines: [{ y: 1e18, color: P.dim, label: "바탕 10¹⁸" }], vlines: xj > 0 ? [{ x: xj, color: P.accent, label: "x_j" }] : [] });
-      if (am.a > 0) { txt(ctx, "비정질", c.X(am.a / 2), bx.y + bx.h - 12, P.accent, "center", "middle", 11, false, 700); txt(ctx, "EOR", c.X(am.a + 2), bx.y + bx.h - 12, P.bad, "center", "middle", 11, false, 700); }
-      txt(ctx, "점선: PAI 없음(결정, 7°/22°)", bx.x + bx.w - 4, bx.y + 12, P.dim, "right", "middle", 11);
-      DB.stat("pai-o-a", am.a > 0 ? nm(am.a) + "<small>nm</small>" : on ? "비정질 안 됨" : "PAI 없음");
-      DB.stat("pai-o-f", (ch.frac * 100).toFixed(ch.frac < 0.01 ? 2 : 1) + "<small>%</small>");
-      DB.stat("pai-o-j", nm(xj) + "<small>nm</small>");
+      // 붕소 430개의 깊이: 분포의 누적 비율을 똑같이 나눈 자리
+      let tot = 0; im.c.forEach((v) => (tot += v));
+      const z = []; let s = 0, k = 0; for (let i = 0; i < xs.length && k < NB; i++) { s += im.c[i]; while (k < NB && s >= tot * (k + 0.5) / NB) { z.push(xs[i]); k++; } }
+      sim = { on, am, ch, imC, im, xj: DP.junction(xs, im.c, 1e18), z };
+    }
+    // 단면: 손상 에너지 밀도가 문턱을 넘은 곳은 원자가 흐트러지고, 아래는 줄이 선 결정이다
+    function section(ctx, x0, y0, w, h, P) {
+      const k = h / ZM, dark = DB.isDark(), si = S.mat("si"), am = sim.am, rnd = DB.rng(4), a = 1.63 * k, b = a / Math.SQRT2;   // 격자 간격 3배
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      S.stage(ctx, x0, y0, w, h);
+      if (am.a > 0) { const g = ctx.createLinearGradient(0, y0, 0, y0 + am.a * k); g.addColorStop(0, S.alpha(P.accent, dark ? 0.3 : 0.2)); g.addColorStop(1, S.alpha(P.accent, dark ? 0.16 : 0.1)); ctx.fillStyle = g; ctx.fillRect(x0, y0, w, am.a * k); }
+      const r = Math.max(1.3, a * 0.12), dc = document.createElement("canvas"), dn = Math.ceil(r * 2 + 3), dp = Math.min(2, window.devicePixelRatio || 1); dc.width = dc.height = dn * dp;
+      const dx = dc.getContext("2d"); dx.scale(dp, dp); S.ball(dx, dn / 2, dn / 2, r, si[1]);
+      for (let j = 0; j * a < h + a; j++) for (let i = 0; i * b < w + b; i++) [[0, 0], [0, 0.25], [0.5, 0.5], [0.5, 0.75]].forEach((q) => {
+        let x = x0 + (i + q[0]) * b, y = y0 + (j + q[1]) * a; const z = (y - y0) / k, u = rnd(), v = rnd(), g = rnd();
+        const e = am.d ? am.d.e[Math.min(xs.length - 1, Math.max(0, Math.round(z / ZM * (xs.length - 1))))] / am.th : 0;
+        const loose = z < am.a ? 1 : g < 0.35 * e * e ? 1 : 0;   // 문턱 아래에서는 드문드문 밀려난 원자만
+        x += (u - 0.5) * b * 0.95 * loose; y += (v - 0.5) * a * 0.6 * loose;
+        ctx.drawImage(dc, x - dn / 2, y - dn / 2, dn, dn);
+      });
+      if (am.a > 0) {
+        ctx.fillStyle = S.alpha(P.bad, dark ? 0.26 : 0.16); ctx.fillRect(x0, y0 + am.a * k, w, 4 * k);
+        const n = Math.round(5 + 5 * (sD() - 13.5)); for (let i = 0; i < n; i++) { const ex = x0 + (i + 0.2 + 0.6 * rnd()) * w / n, ey = y0 + (am.a + 0.9 + 2.2 * rnd()) * k; ctx.save(); ctx.translate(ex, ey); ctx.rotate((rnd() - 0.5) * 1.4); ctx.strokeStyle = P.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, 7, 2.6, 0, 0, 7); ctx.stroke(); ctx.restore(); }
+      }
+      const col = DB.color("p-type"), deep = 11.5, rb = DB.rng(21), order = sim.z.map((z, i) => [z, x0 + 8 + ((i * 0.618034 + rb() * 0.08) % 1) * (w - 16)]);
+      order.forEach(([z, x]) => { if (z > deep) { ctx.strokeStyle = S.alpha(col, 0.5); ctx.lineWidth = 1.2; ctx.beginPath(); for (let y = 0; y <= z * k; y += 3) ctx.lineTo(x + Math.sin(y * 0.16) * 1.8, y0 + y); ctx.stroke(); } });
+      order.forEach(([z, x]) => S.ball(ctx, x, y0 + z * k, z > deep ? 3.6 : 2.6, col));
+      ctx.restore();
+      const lab = (s, y, c) => S.badge(ctx, s, x0 + w - 8, y, { align: "right", bg: P.bg, fg: c, border: S.alpha(c, 0.6), size: 11 });
+      if (am.a > 0) { if (am.a * k > 44) lab("비정질 " + nm(am.a) + " nm", y0 + am.a * k - 15, P.accent); lab("EOR 결함", y0 + Math.min(h - 40, am.a * k + 2 * k), P.bad); }
+      lab(am.a > 0 ? "결정" : "결정 실리콘 (열려 있는 채널)", y0 + h - 16, P.dim);
+    }
+    const cv = DB.canvas("#pai-cv", (ctx, w, h) => {
+      if (!sim) solve();
+      const P = DB.palette(), nar = w < 460, y0 = 32, H = h - y0 - 48, sw = Math.round(w * (nar ? 0.47 : 0.5)), am = sim.am;
+      section(ctx, 8, y0, sw - 8, H, P);
+      S.caption(ctx, nar ? "단면 · 붕소 " + NB + "개" : "표면 아래 50 nm 단면 · 붕소 " + NB + "개", 10, 11);
+      const bx = { x: sw + 44, y: y0, w: w - sw - 44 - 20, h: H }, col = DB.color("p-type"), hb = [];
+      if (am.a > 0) hb.push({ y0: 0, y1: am.a, color: S.alpha(P.accent, 0.1) }, { y0: am.a, y1: am.a + 4, color: S.alpha(P.bad, 0.18) });
+      const T = (c) => Array.from(xs, (x, i) => [Math.max(c[i], 1e10), x]);
+      DB.chart(ctx, bx, { x: [1e16, 1e22], y: [ZM, 0], logX: true, xLabel: "붕소 농도 (cm^{−3})", xTicks: [1e16, 1e18, 1e20, 1e22], yTicks: [0, 10, 20, 30, 40, 50], hover: false, minor: false, hbands: hb,
+        series: [{ data: T(sim.imC.c), color: P.dim, width: 1.8, dash: [5, 4], label: "PAI 없음" }, { data: T(sim.im.c), color: col, width: 2.8, label: am.a > 0 ? "PAI 뒤" : "지금" }], legend: { pos: "br" },
+        vlines: [{ x: 1e18, color: P.dim, label: "바탕" }] });
+      S.text(ctx, "깊이 (nm)", bx.x - 28, 11, { size: 12, color: P.dim, align: "left", baseline: "top" });
+      // 접합 깊이: 단면과 그래프를 한 선으로 잇는다
+      const yj = y0 + sim.xj / ZM * H; ctx.strokeStyle = P.text; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(8, yj); ctx.lineTo(bx.x + bx.w, yj); ctx.stroke(); ctx.setLineDash([]);
+      S.badge(ctx, "x_j " + nm(sim.xj) + " nm", bx.x + bx.w - 2, yj + 14, { align: "right", bg: P.bg, size: 11.5 });
+      DB.stat("pai-o-a", am.a > 0 ? nm(am.a) + "<small>nm</small>" : sim.on ? "비정질 안 됨" : "PAI 없음");
+      DB.stat("pai-o-f", (sim.ch.frac * 100).toFixed(sim.ch.frac < 0.01 ? 2 : 1) + "<small>%</small>");
+      DB.stat("pai-o-j", nm(sim.xj) + "<small>nm</small>");
       DB.stat("pai-o-eor", am.a > 0 ? nm(am.a) + "~" + nm(am.a + 4) + " nm" + (am.a < 22 ? ' · <span class="warn-t">목표 접합(20 nm) 근처</span>' : "") : "—");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 380 });
-    function draw() { cv.redraw(); }
+    }, { height: (w) => (w < 460 ? 430 : 480) });
+    function draw() { solve(); cv.redraw(); }
   })();
 })();
 </script>

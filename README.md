@@ -60,6 +60,7 @@ shared/js/book-shell.js               모든 책의 ‘반도체 서가’ 연�
 shared/js/search-core.js              서가 홈과 책 상단 바가 함께 쓰는 검색 엔진(동의어·초성·한/영 교정)
 shared/js/search.js                   서가 홈 통합 검색 화면
 shared/js/terms.js, shared/css/terms.css  찾아보기(가나다 색인) 거르기와 모양
+shared/js/sim-kit.js, shared/css/sim-kit.css  공용 시뮬레이터 키트: 그래프·십자선·장면 도구·해설 단계 카드(지침 tools/SIMKIT.md)
 {slug}/                              각 책의 본문, 실습, 용어 데이터, 집필 도구
 migration/books.json                 원본·slug·서가 정보와 이전 경로 별칭(가져오기 기록)
 migration/import-state.json          가져오기 상태(모든 책을 이 저장소에서 집필하므로 비어 있음)
@@ -74,6 +75,7 @@ tools/katex.test.mjs                  수식 렌더링·HTML의 < 거부 규칙 
 tools/physics.test.cjs                물리 엔진의 수치 경계·전하 중성 회귀 검사
 tools/migration.test.cjs              원본 보존·덮어쓰기 거부·집필 책 보호 회귀 검사
 tools/browser-check.cjs               데스크톱·모바일 브라우저 검사
+tools/sim-check.cjs                   시뮬레이터 화면과 조작부 양 끝 검사(로컬 전용, Playwright 필요)
 tools/og.mjs                         서가 공유 이미지(og.png) 생성, Playwright 필요
 ```
 

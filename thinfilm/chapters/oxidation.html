@@ -10,7 +10,9 @@
 <meta name="description" content="Si가 산소를 만나 SiO₂가 되는 열산화를 딜-그로브 3플럭스 모델로 유도하고, 선형·포물선 영역, 건식·습식, 아레니우스, 면방위·도핑, 고압 산화, 염소 첨가, 퍼니스 레시피 적분과 산화막 색까지 시뮬레이터로 계산한다.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="stylesheet" href="../css/style.css">
+<link rel="stylesheet" href="../../shared/css/sim-kit.css">
 <script src="../js/common.js"></script>
+<script src="../../shared/js/sim-kit.js" data-kit="TF"></script>
 <style>
   p.small { font-size: 14px; color: var(--text-dim); }
   .ox-btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -385,7 +387,7 @@
         <div class="stat"><span class="k">온도 절감</span><span class="v" id="hp-o-dt">—</span></div>
         <div class="stat"><span class="k">붕소 Dt 비 (고압/1 atm)</span><span class="v" id="hp-o-dd">—</span></div>
       </div>
-      <div class="sim-note">그래프: 목표 두께를 얻는 데 필요한 시간 vs 온도(로그). 실선 1 atm, 굵은 선 선택 압력. 가로선은 허용 시간. 이분법으로 허용 시간에 목표 두께가 되는 온도를 찾고, 그 조건에서 붕소 진성 확산(\(D = 0.76\,e^{-3.46/kT}\) cm²/s)의 \(Dt\)를 비교했다. 해볼 것: 습식 500 nm, 60분에서 10 atm은 약 몇 °C를 낮춰 주는가? 그때 붕소가 움직이는 \(Dt\)는 몇 분의 일인가?</div>
+      <div class="sim-note">왼쪽은 1 atm, 오른쪽은 고른 압력의 노다. 허용 시간 안에 목표 두께가 되는 온도로 각각 달궜고, 산화막 두께와 붕소가 번진 깊이 \(2\sqrt{Dt}\)를 같은 축척으로 그렸다. 기체 점의 수는 압력에 비례한다. 그래프는 목표 두께를 얻는 데 필요한 시간과 온도의 관계다(회색 1 atm, 굵은 선 선택 압력, 가로 점선 허용 시간). 해볼 것: ① 습식 500 nm, 60분에서 10 atm은 온도를 1042 °C에서 851 °C로 191 °C 낮춘다. ② 그때 붕소의 \(Dt\)는 약 180분의 1(0.0056)이 되어 붉은 번짐이 계면에 얇게 남는다. ③ 압력을 25 atm으로 올리면 800 °C까지 내려간다. 붕소는 진성 확산 계수 \(D = 0.76\,e^{-3.46/kT}\) cm²/s로 계산했다.</div>
     </div>
   </section>
 
@@ -900,23 +902,78 @@
     var gt = TF.range("hp-t", function (v) { return v + " min"; }, draw);
     function tNeed(a, TC, p, xu) { var P = params(a, TC, { p: p }); return a === "dry" ? tOfX(P, xu, true) : (xu * xu + P.A * xu) / P.B; }
     function Tfor(a, p, xu, th) { var lo = 500, hi = 1400; for (var i = 0; i < 50; i++) { var m = (lo + hi) / 2; if (tNeed(a, m, p, xu) > th) lo = m; else hi = m; } return (lo + hi) / 2; }
-    var cv = TF.canvas($("hp-cv"), function (ctx, w, h) {
-      var Pl = TF.palette(), a = amb(), p = gp(), xu = gx() / 1000, th = gt() / 60;
+    // 장면: 두 노(1 atm, 선택 압력)에서 같은 시간 동안 자라는 산화막. 두께 x(t)와 붕소 확산 길이 2√(Dt)를 같은 축척으로 그린다.
+    var S = window.SimKit, NT = 40, st = null, prog = 0.6, hold = 0, rnd = S.rng(3), pool = [], fall = [], clock = 0;
+    for (var i0 = 0; i0 < 150; i0++) { var a0 = rnd() * 6.283; pool.push({ x: rnd(), y: rnd(), vx: Math.cos(a0), vy: Math.sin(a0) }); }
+    for (var i1 = 0; i1 < 30; i1++) fall.push([rnd(), rnd()]);
+    var fmtC = function (T) { return T > 1399 ? "> 1400 °C" : T < 501 ? "< 500 °C" : T.toFixed(0) + " °C"; };
+    function solve() {
+      var a = amb(), p = gp(), xu = gx() / 1000, th = gt() / 60, key = [a, p, xu, th].join();
+      if (st && st.key === key) return;
       var s1 = [], sp = [];
       for (var TC = 600; TC <= 1250; TC += 5) { s1.push([TC, tNeed(a, TC, 1, xu) * 60]); sp.push([TC, tNeed(a, TC, p, xu) * 60]); }
       var T1 = Tfor(a, 1, xu, th), Tp = Tfor(a, p, xu, th);
-      TF.chart(ctx, null, {
-        x: [600, 1250], y: [1, 1e5], logY: true, xLabel: "온도 (°C)", yLabel: "필요 시간 (min)",
-        series: [{ data: s1, color: Pl.dim, width: 2 }, { data: sp, color: Pl.accent, width: 3.2 }],
-        hlines: [{ y: gt(), color: Pl.warn, label: "허용 " + gt() + " min" }],
-        points: [{ x: T1, y: gt(), color: Pl.dim, r: 5, label: "1 atm" }, { x: Tp, y: gt(), color: Pl.accent, r: 6, label: p.toFixed(1) + " atm" }]
-      });
-      var fmtC = function (T) { return T > 1399 ? "> 1400 °C" : T < 501 ? "< 500 °C" : T.toFixed(0) + " °C"; };
+      var run = function (T, pp) { var o = []; for (var i = 0; i <= NT; i++) o.push(i ? thick(a, T, th * i / NT, { p: pp }) * 1000 : 0); return { T: T, p: pp, x: o, D: DB(T) }; };
+      st = { key: key, a: a, p: p, xu: xu * 1000, th: th, s1: s1, sp: sp, T1: T1, Tp: Tp, run: [run(T1, 1), run(Tp, p)] };
       TF.stat("hp-o-t1", fmtC(T1)); TF.stat("hp-o-tp", fmtC(Tp));
       TF.stat("hp-o-dt", (T1 - Tp >= 0 ? "−" : "+") + Math.abs(T1 - Tp).toFixed(0) + " °C");
       TF.stat("hp-o-dd", TF.fmt(DB(Tp) / DB(T1), 3));
-    }, { aspect: 0.58, maxHeight: 420, minHeight: 280 });
-    function draw() { cv.redraw(); }
+    }
+    function step(dt) {
+      clock += dt;
+      if (prog >= 1) { hold += dt; if (hold > 1.8) { prog = 0; hold = 0; } } else prog = Math.min(1, prog + dt / 5);
+      pool.forEach(function (q) { q.x += q.vx * dt * 0.32; q.y += q.vy * dt * 0.8; if (q.x < 0 || q.x > 1) { q.vx = -q.vx; q.x = S.clamp(q.x, 0, 1); } if (q.y < 0 || q.y > 1) { q.vy = -q.vy; q.y = S.clamp(q.y, 0, 1); } });
+    }
+    function heatCol(T) { var u = S.clamp((T - 550) / 750, 0, 1); return u < 0.5 ? S.mix("#7a1408", "#e2561a", u * 2) : S.mix("#e2561a", "#ffd27a", u * 2 - 1); }
+    function furnace(ctx, x0, y0, w, h, r, col, name, P) {
+      var gh = Math.round(h * 0.4), hc = heatCol(r.T), gas = st.a === "wet" ? "#8fd0ff" : "#ffd9a8", i;
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+      // 달군 노: 위아래 벽의 빛
+      var g = ctx.createLinearGradient(0, y0, 0, y0 + gh); g.addColorStop(0, S.alpha(hc, 0.75)); g.addColorStop(0.28, S.alpha(hc, 0.2)); g.addColorStop(1, S.alpha(hc, 0.32)); ctx.fillStyle = g; ctx.fillRect(x0, y0, w, gh);
+      for (i = 0; i * 17 < w; i++) S.ball(ctx, x0 + 9 + i * 17, y0 + 6, 4.5, hc, { glow: 0.35 });   // 히터 코일
+      var n = Math.max(1, Math.round(6 * r.p)), top = y0 + 32, bot = y0 + gh - 5;
+      for (i = 0; i < n; i++) S.ball(ctx, x0 + 8 + pool[i].x * (w - 16), top + pool[i].y * (bot - top), 2.6, gas);
+      // 단면
+      var sc = (h - gh) * 0.46 / Math.max(st.xu, 1), t = prog * NT, k = Math.min(NT - 1, Math.floor(t)), x = r.x[k] + (r.x[k + 1] - r.x[k]) * (t - k);
+      var ys = y0 + gh + 0.56 * st.xu * sc + 4, yo = ys - 0.56 * x * sc, yi = ys + 0.44 * x * sc, yb = y0 + h;
+      ctx.fillStyle = S.alpha(hc, 0.2); ctx.fillRect(x0, y0 + gh, w, h - gh);
+      S.block(ctx, x0 - 2, yi, w + 4, yb - yi + 2, "si", { edge: false });
+      var Ld = 2 * Math.sqrt(r.D * prog * st.th * 3600) * 1e7, s2 = Ld * Ld + 25 * 25, gb = ctx.createLinearGradient(0, yi, 0, yb);   // 붕소: 계면에서 가우스 꼬리
+      for (i = 0; i <= 14; i++) { var z = i / 14 * (yb - yi) / sc; gb.addColorStop(i / 14, "rgba(196,38,74," + (0.85 * Math.exp(-z * z / s2)).toFixed(3) + ")"); }
+      ctx.fillStyle = gb; ctx.fillRect(x0, yi, w, yb - yi);
+      S.block(ctx, x0 - 2, yo, w + 4, yi - yo, "oxide", {});
+      var nf = Math.max(1, Math.min(30, Math.round(1.2 * r.p)));   // 산화막을 뚫고 내려가는 산화제
+      if (yi - yo > 8) for (i = 0; i < nf; i++) { var u = (fall[i][1] + clock * 0.22) % 1; ctx.globalAlpha = 0.9 * (1 - u * 0.6); S.ball(ctx, x0 + 10 + fall[i][0] * (w - 20), yo + 3 + u * (yi - yo - 6), 2.2, gas); ctx.globalAlpha = 1; }
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x0, ys); ctx.lineTo(x0 + w, ys); ctx.stroke(); ctx.setLineDash([]);
+      ctx.restore();
+      // 글자
+      S.badge(ctx, name, x0 + 8, y0 + 24, { align: "left", size: 12, weight: 700, bg: "rgba(8,12,24,.8)", fg: "#fff", border: S.isDark() ? col : false });
+      S.badge(ctx, fmtC(r.T), x0 + w - 8, y0 + 24, { align: "right", size: 12, weight: 700, bg: "rgba(8,12,24,.8)", fg: "#ffd9a8", border: false });
+      var lab = { size: 11, bg: "rgba(8,12,24,.72)", fg: "#fff", border: false, weight: 600 };
+      S.badge(ctx, "SiO₂ " + x.toFixed(0) + " nm", x0 + w / 2, S.clamp((yo + yi) / 2, y0 + gh + 10, yb - 34), lab);
+      S.badge(ctx, "붕소 2√(Dt) " + TF.fmt(Ld, 2) + " nm", x0 + w / 2, Math.min(yb - 13, Math.max(yi + 14, yb - 30)), lab);
+      return ys;
+    }
+    var cv = TF.canvas($("hp-cv"), function (ctx, w, h) {
+      solve();
+      var Pl = TF.palette(), nar = w < 460, gap = nar ? 8 : 14, pw = (w - 16 - gap) / 2, sh = nar ? 300 : 292, pre = st.p.toFixed(1) + " atm";
+      var ys = furnace(ctx, 8, 28, pw, sh - 20, st.run[0], Pl.dim, "1 atm", Pl);
+      furnace(ctx, 8 + pw + gap, 28, pw, sh - 20, st.run[1], Pl.accent, pre, Pl);
+      S.text(ctx, "산화 " + (prog * st.th * 60).toFixed(0) + " / " + gt() + " min", 10, 7, { size: 12.5, weight: 700, color: Pl.text, align: "left", baseline: "top" });
+      S.text(ctx, nar ? "흰 점선: 처음 Si 표면" : "흰 점선: 산화 전 Si 표면 · 붉은 번짐: 붕소", w - 10, 8, { size: 11.5, color: Pl.dim, align: "right", baseline: "top" });
+      var by = sh + 26, same = Math.abs(st.T1 - st.Tp) < 45, left = Math.min(st.Tp, st.T1) > (nar ? 790 : 740);
+      TF.chart(ctx, { x: 60, y: by, w: w - 78, h: h - by - 46 }, {
+        x: [600, 1250], y: [1, 1e5], logY: true, xLabel: "온도 (°C)", yLabel: "필요 시간 (min)",
+        series: [{ data: st.s1, color: Pl.dim, width: 2 }, { data: st.sp, color: Pl.accent, width: 3.2 }],
+        hlines: [{ y: gt(), color: Pl.warn }],
+        points: [{ x: st.T1, y: gt(), color: Pl.dim, r: 5, label: same || (!left && st.T1 > 1040) ? "" : "1 atm" }, { x: st.Tp, y: gt(), color: Pl.accent, r: 6, label: pre }],
+        after: function (c, m) { S.text(c, "허용 " + gt() + " min", left ? m.X(600) + 6 : m.X(1250) - 4, m.Y(gt()) + 5, { size: 11.5, weight: 600, color: Pl.warn, align: left ? "left" : "right", baseline: "top", halo: true }); }
+      });
+    }, { height: function (w) { return w < 460 ? 540 : 520; } });
+    function draw() { solve(); if (S.still) prog = 1; cv.redraw(); }
+    draw();
+    S.animate(cv, step);
   })();
 
   /* =========================================================
