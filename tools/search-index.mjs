@@ -283,7 +283,8 @@ async function seriesIndex(root, terms) {
 function seriesTermsPage({ list, books }, origin) {
   const groups = [...new Set(list.map((t) => t.group))];
   const shared = list.filter((t) => t.books.length > 1).length;
-  const item = (t) => `<li data-k="${escHtml([t.ko, t.en, t.abbr].join(' ').toLowerCase())}" data-n="${t.books.length}"><span class="tx-term">${escHtml(t.ko)}</span>`
+  // No data-k here: terms.js reads the visible text, which keeps this page under Googlebot's 2 MB HTML limit.
+  const item = (t) => `<li${t.books.length > 1 ? ` data-n="${t.books.length}"` : ''}><span class="tx-term">${escHtml(t.ko)}</span>`
     + (t.en ? ` <span class="tx-en">${escHtml(t.en)}</span>` : '') + (t.abbr ? ` <span class="tx-abbr">${escHtml(t.abbr)}</span>` : '')
     + ` <span class="tx-books">${t.books.map((b) => `<a class="b-${b.slug}" href="${escHtml(b.href)}" title="${escHtml(b.title)}">${escHtml(b.code)}</a>`).join('')}</span></li>`;
   const body = groups.map((g) => `<section class="tx-group" id="tx-${escHtml(g)}"><h2>${escHtml(g)}</h2><ul>${list.filter((t) => t.group === g).map(item).join('')}</ul></section>`).join('\n');
@@ -384,6 +385,7 @@ export async function writeSearchIndex(root, output) {
   const series = await seriesIndex(root, terms);
   const domain = (await readFile(join(root, 'CNAME'), 'utf8')).trim();
   const seriesHtml = seriesTermsPage(series, `https://${domain}`);
+  if (Buffer.byteLength(seriesHtml) > 2_000_000) console.warn('warning: terms.html is over 2 MB, about as much as Googlebot reads of one HTML file');
   await writeFile(join(output, 'terms.html'), seriesHtml);
   const count = (t) => index.entries.filter((e) => e.t === t).length;
   return `search: ${count('c')} chapters, ${count('s')} sections, ${count('m')} simulators, ${count('g')} terms · `

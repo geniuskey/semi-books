@@ -12,7 +12,8 @@
   const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
   const cho = (s) => s.replace(/[가-힣]/g, (c) => CHO[Math.floor((c.charCodeAt(0) - 0xac00) / 588)]);
   const multi = document.getElementById("tx-multi");
-  const items = [...list.querySelectorAll("li")].map((li) => ({ li, n: +li.dataset.n || 1, k: norm(li.dataset.k), c: cho(li.dataset.k.replace(/\s+/g, "")) }));
+  const keyOf = (li) => li.dataset.k ?? [...li.querySelectorAll(".tx-term, .tx-en, .tx-abbr")].map((e) => e.textContent).join(" ").toLowerCase();
+  const items = [...list.querySelectorAll("li")].map((li) => { const key = keyOf(li); return { li, n: +li.dataset.n || 1, k: norm(key), c: cho(key.replace(/\s+/g, "")) }; });
   const jump = new Map([...document.querySelectorAll(".tx-jump a")].map((a) => [a.getAttribute("href").slice(1), a]));
   function run() {
     const raw = input.value.trim(), bare = raw.replace(/\s+/g, ""), q = norm(raw);

@@ -49,9 +49,22 @@ const mathErrors = [];
 function decode(text) {
   return text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[name]);
 }
+// Newest commit date per file, and per directory as the newest of its files, from one pass over the history.
+const commitDates = new Map();
+{
+  let date = '';
+  let log = '';
+  try { log = execFileSync('git', ['-c', 'core.quotepath=off', 'log', '--format=%x00%cs', '--name-only'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 }); } catch { /* not a git checkout */ }
+  for (const line of log.split('\n')) {
+    if (line.startsWith('\0')) { date = line.slice(1); continue; }
+    for (let path = line; path && path !== '.'; path = dirname(path)) if (!(commitDates.get(path) >= date)) commitDates.set(path, date);
+  }
+}
+// The 찾아보기 pages are generated from the books, so they are as new as the books they index.
 function lastCommitDate(path) {
-  try { return execFileSync('git', ['log', '-1', '--format=%cs', '--', path], { cwd: root, encoding: 'utf8' }).trim() || today(); }
-  catch { return today(); }
+  if (path === 'terms.html') return book.books.map((entry) => lastCommitDate(dirname(entry))).sort().at(-1);
+  if (path.endsWith('/terms.html')) return lastCommitDate(dirname(path));
+  return commitDates.get(path) || today();
 }
 function today() { return new Date().toISOString().slice(0, 10); }
 
@@ -141,7 +154,7 @@ async function pages(directory) {
     }
     html = html.replace(ICON_LINK, '').replace(/<\/head>/i, icons(rel) + tag + '\n</head>');
     await writeFile(file, html);
-    if (!/<meta name="robots" content="noindex"/i.test(html)) urls.push(url);
+    if (!/<meta name="robots" content="noindex"/i.test(html)) urls.push({ url, lastmod: lastCommitDate(rel) });
   }
 }
 // Search indexes and each book's 찾아보기 (terms.html) first, so the pages pass below gives terms.html its tags.
@@ -149,7 +162,7 @@ const searchReport = await writeSearchIndex(root, output);
 await pages(output);
 if (mathErrors.length) throw new Error(`KaTeX could not parse ${mathErrors.length} formula(s):\n${mathErrors.join('\n')}`);
 await writeFile(join(output, 'sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-  urls.sort().map((url) => `  <url><loc>${url}</loc></url>`).join('\n') + '\n</urlset>\n');
+  urls.sort((a, b) => (a.url < b.url ? -1 : 1)).map(({ url, lastmod }) => `  <url><loc>${url}</loc><lastmod>${lastmod}</lastmod></url>`).join('\n') + '\n</urlset>\n');
 await writeFile(join(output, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
 await writeFile(join(output, '.nojekyll'), '');
 console.log(searchReport);
