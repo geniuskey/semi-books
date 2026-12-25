@@ -169,7 +169,7 @@
         <div class="stat"><span class="k">최대 대비</span><span class="v" id="rf-pct">—</span></div>
         <div class="stat"><span class="k">한계</span><span class="v" id="rf-bound">—</span></div>
       </div>
-      <div class="sim-note">산술 집약도는 대략값이다. 원소별 연산(INT8 덧셈·ReLU): 1연산/3바이트. 깊이별 3×3: 출력 하나에 MAC 9개, 입출력 약 2바이트. 3×3 합성곱(64→64 채널): 출력 하나에 MAC 576개. 큰 행렬 곱 1024³: \(2N^3/3N^2\). LLM 디코드: 토큰 하나에 가중치 1바이트(INT8)당 2연산 × 배치. 프리필: 프롬프트 토큰 512개가 같은 가중치를 공유. 온칩 SRAM에 다 들어가는 작은 모델은 DRAM 루프라인보다 위로 갈 수 있다.</div>
+      <div class="sim-note">위 장면은 고른 커널이 NPU를 얼마나 먹여 살리는지 보여 준다. 관의 굵기가 DRAM 대역폭, 관 속 알갱이의 빠르기가 실제로 쓰는 몫, 켜진 칸이 일하는 MAC이다. 메모리 한계에서는 관이 꽉 차 흐르는데도 버퍼가 비어 배열이 놀고, 연산 한계에서는 버퍼가 차서 관이 천천히 흐른다. 산술 집약도는 대략값이다. 원소별 연산(INT8 덧셈·ReLU): 1연산/3바이트. 깊이별 3×3: 출력 하나에 MAC 9개, 입출력 약 2바이트. 3×3 합성곱(64→64 채널): 출력 하나에 MAC 576개. 큰 행렬 곱 1024³: \(2N^3/3N^2\). LLM 디코드: 토큰 하나에 가중치 1바이트(INT8)당 2연산 × 배치. 프리필: 프롬프트 토큰 512개가 같은 가중치를 공유. 온칩 SRAM에 다 들어가는 작은 모델은 DRAM 루프라인보다 위로 갈 수 있다.</div>
     </div>
     <p>가장 중요한 관찰은 <strong>LLM 디코드</strong>다. 대화형 AI가 단어를 하나씩 만들 때(배치 1), 매 토큰마다 모델의 모든 가중치를 DRAM에서 한 번씩 읽어야 하고, 가중치 1바이트당 연산은 2번뿐이다. 산술 집약도 2는 능선점(40 TOPS ÷ 68 GB/s ≈ 590)보다 수백 배 왼쪽이다. NPU가 아무리 커도 0.3% 남짓(2 × 68 GB/s ÷ 40 TOPS)밖에 쓰지 못한다. 배치를 키우면(여러 사용자의 요청을 묶으면) 점이 오른쪽으로 움직이지만, 휴대폰의 사용자는 한 명뿐이다.</p>
     <div class="predict"><strong>LLM 디코드를 빠르게 하려면 NPU의 TOPS를 두 배로 늘려야 할까, 대역폭을 두 배로 늘려야 할까?</strong>
@@ -607,32 +607,78 @@
     ];
     var listEl = document.getElementById("rf-list"), info = document.getElementById("rf-info");
     function att(ai) { return Math.min(peak, bw * ai / 1000); }
-    var X0 = 0.1, X1 = 3000, Y0 = 0.01, Y1 = 200;
+    var X0 = 0.1, X1 = 3000, Y0 = 0.01, Y1 = 600, SK = SimKit, flow = 0, beat = 0;
+    // 장면: DRAM → 대역폭 굵기의 관 → 칩 안 버퍼 → MAC 배열. 켜진 칸 수 = 낼 수 있는 성능
+    function scene(ctx, w, H, nar) {
+      var k = K.find(function (z) { return z.k === sel; }), a = k.ai(), v = att(a), use = v * 1000 / a, frac = use / bw, col = SB.color(k.c), mem = a < peak * 1000 / bw, dark = SB.isDark();
+      if (sel === "me" || sel === "elt") col = P["accent2"];
+      SK.stage(ctx, 0, 0, w, H);
+      var y0 = 40, bh = H - y0 - 34, cy = y0 + bh / 2, dw = nar ? 46 : 74, dx = nar ? 8 : 14, bufW = nar ? 26 : 38, gridW = Math.round(w * (nar ? 0.42 : 0.46)), gx = w - gridW - (nar ? 8 : 14), bx = gx - bufW - 12, px0 = dx + dw, pw = bx - px0;
+      // LPDDR 패키지
+      for (var i = 2; i >= 0; i--) { SK.block(ctx, dx + i * 3, y0 + 8 - i * 4, dw - 6, bh - 12, "mold", { r: 5 }); }
+      for (var b = 0; b < 4; b++) { ctx.fillStyle = "rgba(160,190,255,.16)"; SK.rrect(ctx, dx + 7, y0 + 16 + b * (bh - 30) / 4, dw - 20, (bh - 30) / 4 - 5, 3); ctx.fill(); ctx.fillStyle = SK.alpha("#9cc3ff", 0.25 + 0.6 * frac * (((beat * 3 + b * 0.25) % 1) < 0.35 ? 1 : 0.15)); ctx.fillRect(dx + 7, y0 + 16 + b * (bh - 30) / 4, dw - 20, 3); }
+      // 대역폭 관: 굵기 = GB/s, 흐르는 빠르기 = 실제로 쓰는 몫
+      var ph = 8 + 58 * bw / 200, g = ctx.createLinearGradient(0, cy - ph / 2, 0, cy + ph / 2);
+      g.addColorStop(0, SK.alpha(P.dim, 0.35)); g.addColorStop(0.3, SK.alpha(P.dim, 0.1)); g.addColorStop(1, SK.alpha(P.dim, 0.35));
+      ctx.fillStyle = g; ctx.fillRect(px0 - 2, cy - ph / 2, pw + 2, ph); ctx.strokeStyle = SK.alpha(P.dim, 0.7); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px0 - 2, cy - ph / 2); ctx.lineTo(bx, cy - ph / 2); ctx.moveTo(px0 - 2, cy + ph / 2); ctx.lineTo(bx, cy + ph / 2); ctx.stroke();
+      var rows = Math.max(1, Math.floor(ph / 8)), cols = Math.max(2, Math.round(pw / 13)), sq = 5;
+      ctx.save(); ctx.beginPath(); ctx.rect(px0 - 2, cy - ph / 2, pw + 2, ph); ctx.clip(); ctx.fillStyle = SK.alpha(col, 0.9);
+      for (var r = 0; r < rows; r++) for (var c = -1; c <= cols; c++) { var x = px0 + (((c + ((r * 0.37) % 1) + flow) % (cols + 1)) - 0.5) * 13; ctx.fillRect(x, cy - ph / 2 + (r + 0.5) * ph / rows - sq / 2, sq, sq); }
+      ctx.restore();
+      // 온칩 버퍼
+      ctx.fillStyle = SK.alpha(P.dim, 0.13); SK.rrect(ctx, bx, y0, bufW, bh, 5); ctx.fill();
+      var lv = mem ? 0.07 : 0.93; ctx.fillStyle = SK.alpha(col, 0.55); ctx.fillRect(bx + 3, y0 + 3 + (bh - 6) * (1 - lv), bufW - 6, (bh - 6) * lv); ctx.strokeStyle = SK.alpha(P.dim, 0.7); SK.rrect(ctx, bx, y0, bufW, bh, 5); ctx.stroke();
+      SK.text(ctx, mem ? "빔" : "참", bx + bufW / 2, mem ? y0 + bh / 2 : y0 + bh / 2, { size: 11.5, weight: 700, color: mem ? P.bad : (dark ? "#fff" : P.text), align: "center", baseline: "middle" });
+      // MAC 배열: 한 칸 = 0.25 TOPS(배열 전체 100 TOPS). 테두리 안이 지금 NPU의 크기
+      var NC = 25, NR = 16, cw = gridW / NC, chh = bh / NR, tot = peak / 0.25, litN = v / 0.25, sh = Math.floor(beat * 6);
+      for (var j = 0; j < NC * NR; j++) {
+        var cc = Math.floor(j / NR), rr = j % NR, X = gx + cc * cw, Y = y0 + rr * chh, own = j < tot;
+        if (!own) { ctx.fillStyle = SK.alpha(P.dim, 0.07); ctx.fillRect(X + 0.6, Y + 0.6, cw - 1.2, chh - 1.2); continue; }
+        var ord = ((j * 97 + sh * 41) % Math.max(1, Math.round(tot))), on = litN >= tot - 1e-6 ? 1 : SK.clamp(litN - ord, 0, 1);
+        ctx.fillStyle = on > 0 ? SK.alpha(col, 0.25 + 0.75 * on * (litN >= tot - 1e-6 ? 0.72 + 0.28 * Math.sin((cc + rr) * 0.55 - beat * 9) : 1)) : SK.alpha(P.dim, dark ? 0.34 : 0.26);
+        ctx.fillRect(X + 0.6, Y + 0.6, cw - 1.2, chh - 1.2);
+        if (on > 0 && litN < 6) SK.glow(ctx, X + cw / 2, Y + chh / 2, 15, col, 0.7);
+      }
+      SK.arrow(ctx, bx + bufW + 1, cy, gx - 1, cy, { color: P.dim, width: 1.6, head: 6 });
+      var o = { size: 11.5, weight: 700, color: P.text, baseline: "middle", align: "left" }, d = Object.assign({}, o, { weight: 500, color: P.dim, size: 11 });
+      SK.text(ctx, "DRAM", dx, 17, o); SK.text(ctx, nar ? "" : "대역폭 " + bw + " GB/s 중 " + (use >= 10 ? Math.round(use) : use.toFixed(1)) + " 사용", px0 + pw / 2, 17, Object.assign({}, d, { align: "center" }));
+      SK.text(ctx, "버퍼", bx + bufW / 2, nar ? 30 : 30, Object.assign({}, d, { align: "center" }));
+      SK.text(ctx, nar ? "MAC " + peak + " TOPS" : "MAC 배열 " + peak + " TOPS", gx, 17, o); if (!nar) SK.text(ctx, "한 칸 0.25 TOPS", w - 14, 17, Object.assign({}, d, { align: "right" }));
+      SK.text(ctx, nar ? "바이트당 " + (a >= 10 ? Math.round(a) : a.toFixed(2)) + "번 계산" : "1바이트를 읽어 " + (a >= 10 ? Math.round(a) : a.toFixed(2)) + "번 계산", dx, H - 15, Object.assign({}, o, { color: SK.mix(col, dark ? "#ffffff" : "#000000", 0.15) }));
+      SK.text(ctx, "일하는 MAC " + (v / peak * 100 >= 1 ? Math.round(v / peak * 100) : (v / peak * 100).toFixed(2)) + "%", w - (nar ? 8 : 14), H - 15, Object.assign({}, o, { align: "right", color: mem ? P.bad : P.ok }));
+    }
     var cv = SB.canvas("#cv-roof", function (ctx, w, h) {
-      var ridge = peak * 1000 / bw;
+      var ridge = peak * 1000 / bw, nar = w < 460, SH = nar ? 176 : 184;
+      scene(ctx, w, SH, nar);
       var line = []; for (var e = Math.log10(X0); e <= Math.log10(X1) + 1e-9; e += 0.02) { var a = Math.pow(10, e); line.push([a, att(a)]); }
-      var pts = K.map(function (k) { var a = k.ai(); return { x: a, y: att(a), color: SB.color(k.c), r: k.k === sel ? 7 : 4.5 }; });
-      var g = SB.chart(ctx, null, {
+      var pts = K.map(function (k) { var a = k.ai(); return { x: a, y: att(a), color: SB.color(k.c), r: k.k === sel ? 7 : 4.5 }; }), top = SH + 16;
+      var g = SB.chart(ctx, { x: 50, y: top, w: w - 50 - 14, h: h - top - 44 }, {
         x: [X0, X1], y: [Y0, Y1], logX: true, logY: true, xLabel: "산술 집약도 (연산/바이트)", yLabel: "성능 (TOPS)",
-        yFmt: function (v) { return v >= 1 ? String(v) : String(v); },
-        bands: [{ x0: X0, x1: ridge, color: SOC.alpha(P.bad, 0.06) }],
+        yFmt: function (v) { return String(v); },
+        bands: [{ x0: X0, x1: ridge, color: SK.alpha(P.bad, 0.07), label: "메모리 한계 (경사 " + bw + " GB/s)", labelColor: P.bad }, { x0: ridge, x1: X1, color: SK.alpha(P.ok, 0.08), label: nar ? "연산" : "연산 한계", labelColor: P.ok }],
         series: [{ data: line, color: P.text, width: 2.5 }],
-        vlines: [{ x: ridge, color: P.faint, label: "능선점 " + Math.round(ridge) }],
+        hlines: [{ y: peak, color: P.faint, label: "지붕 " + peak + " TOPS", align: "left" }],
+        vlines: [{ x: ridge, color: P.faint }],
         points: pts,
+        after: function (c, q) {
+          SK.text(c, "능선점 " + Math.round(ridge), q.X(ridge) - 5, q.box.y + q.box.h - 10, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle", halo: true });
+          // 이름표: 경사 위 점은 오른쪽 아래, 지붕 근처 점은 서로 비켜서
+          var used = [];
+          K.slice().sort(function (p, z) { return (z.k === sel) - (p.k === sel); }).forEach(function (k) {
+            var a = k.ai(), px = q.X(a), py = q.Y(att(a)), on = k.k === sel;
+            if (!on && nar && k.k !== "elt" && k.k !== "dw") return;
+            var o = { size: on ? 12 : 11, weight: on ? 700 : 600, color: on ? P.text : P.dim, baseline: "middle", halo: true, align: "left" }, x = px + 11, y = py + 9;
+            if (k.k === "gemm") { o.align = "center"; x = px - 4; y = py + 18; }
+            else if (k.k === "pre") { o.align = "center"; x = Math.min(px + 14, q.box.x + q.box.w - 32); y = py - 15; }
+            else if (k.k === "conv" || px > q.box.x + q.box.w - 90) { o.align = "right"; x = px - 11; y = py - 7; }
+            var tw = SK.textWidth(c, k.n, o), l = x - (o.align === "right" ? tw : o.align === "center" ? tw / 2 : 0);
+            if (used.some(function (u) { return l < u[1] + 4 && l + tw > u[0] - 4 && Math.abs(y - u[2]) < 13; })) return;
+            used.push([l, l + tw, y]); SK.text(c, k.n, x, y, o);
+          });
+        },
       });
       geo = g;
-      // labels
-      ctx.font = SB.font(11, false, 600); ctx.textBaseline = "bottom";
-      K.forEach(function (k, i) {
-        var a = k.ai(), px = g.X(a), py = g.Y(att(a));
-        if (k.k !== sel && (w < 520 || a > ridge * 0.35)) return;
-        ctx.fillStyle = k.k === sel ? P.text : P.dim; ctx.textAlign = px > g.box.x + g.box.w - 90 ? "right" : "left";
-        ctx.fillText(k.n, px + (ctx.textAlign === "right" ? -8 : 8), py - 6 - (i % 2) * 12);
-      });
-      ctx.fillStyle = P.dim; ctx.font = SB.font(11); ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.fillText("메모리 한계", g.box.x + 6, g.box.y + 4);
-      ctx.textAlign = "right"; ctx.textBaseline = "bottom"; ctx.fillText("연산 한계 (지붕 " + peak + " TOPS)", g.box.x + g.box.w - 4, g.Y(peak) - 16);
-    }, { aspect: 0.66, minHeight: 300, maxHeight: 460 });
+    }, { height: function (w) { return w < 460 ? 480 : 500; } });
     function list() {
       listEl.innerHTML = K.map(function (k) { return '<button data-k="' + k.k + '" class="' + (k.k === sel ? "on" : "") + '"><i style="background:' + SB.color(k.c) + '"></i>' + k.n + "</button>"; }).join("");
     }
@@ -671,6 +717,7 @@
       up: function () { drag = false; },
     }, { drag: true });
     upd();
+    SK.animate(cv, function (dt) { var a = K.find(function (z) { return z.k === sel; }).ai(); flow = (flow + dt * 5 * att(a) * 1000 / a / bw) % 1000; beat += dt; });
   })();
 
   /* ---------------------------------------------------------------- 5. 타일링 */

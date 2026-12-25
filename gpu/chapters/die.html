@@ -574,7 +574,7 @@
         <div class="stat"><span class="k">패키지 원가</span><span class="v" id="pk-tot">—</span></div>
         <div class="stat"><span class="k">HBM 비중</span><span class="v" id="pk-sh">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본값에서 패키지는 약 $3,550이고 HBM이 61 %, 로직 다이가 9 %다. ② 조립 수율을 98 → 92 %로 내리면 패키지가 약 $3,780으로 $230 오른다. 다이 값의 70 %가 넘는 증가다. 조립 손실은 HBM까지 버린다. ③ 스택을 8개·36 GB로 바꾸면(288 GB) HBM이 $4,320으로 75 % 비중이 된다. 메모리 용량이 원가를 정한다.</div>
+      <div class="sim-note">왼쪽 위: 300 mm 웨이퍼에 놓이는 로직 다이. 초록이 양품, 빨강이 불량이며 불량 개수는 수율을 따른다. 오른쪽 위: 그 다이 하나와 HBM을 올린 패키지(평면은 mm 비율, 높이는 과장). 가운데: 패키지 100개를 조립할 때 버리는 개수. 하나를 버리면 다이·HBM·인터포저가 함께 버려진다. 아래: 원가를 차례로 쌓은 막대다. 해볼 것: ① 기본값에서 패키지는 약 $3,550이고 HBM이 61 %, 로직 다이가 9 %다. ② 조립 수율을 98 → 92 %로 내리면 패키지가 약 $3,780으로 $230 오른다. 다이 값의 70 %가 넘는 증가다. 조립 손실은 HBM까지 버린다. ③ 스택을 8개·36 GB로 바꾸면(288 GB) HBM이 $4,320으로 75 % 비중이 된다. 메모리 용량이 원가를 정한다.</div>
     </div>
 
     <div class="callout fab"><strong>GX-1 패키지 원가 약 $3,550</strong>교육용 가정으로 계산하면: 양품 로직 다이 <b>$319</b>(웨이퍼 $18,000 ÷ (70 × 0.807)), HBM 6 × 24 GB × $15 = <b>$2,160</b>, 인터포저·조립·테스트 <b>$1,000</b>, 합 $3,479를 조립 수율 0.98로 나누면 <b>약 $3,550</b>이다. 비중은 HBM 약 61 %, 인터포저·조립·테스트 약 28 %, 로직 다이 약 9 %, 조립 손실 약 2 %. 하베스팅이 없다면 다이 $480, 패키지 약 $3,714다. 로직 다이는 패키지 원가의 10분의 1이지만, 다이 크기가 대역폭(HBM PHY를 놓을 가장자리 길이)과 연산량을 정하므로 다이를 줄여 아낄 수 있는 원가는 생각보다 작다. 이 값은 제조 원가이며 보드·전원·냉각판·설계 비용(NRE)·마진은 포함하지 않는다(<a href="roadmap.html">16장</a>).</div>
@@ -1122,28 +1122,53 @@ function pkgCost(o) {
       GP.stat("pk-sh", pct(res.hbmShare, 0) + " <small>다이 " + pct(res.dieShare, 0) + "</small>");
     }
     compute();
+    // 등각 상자: 모서리 (x, y, z)에서 크기 (a, b, c)(mm). 윗면·왼쪽 면·오른쪽 면
+    function box3(ctx, V, x, y, z, a, b, c, col) {
+      const K = SimKit, p = (u, v, t) => [V.x + (u - v) * 0.866 * V.s, V.y + (u + v) * 0.42 * V.s - t * V.s], face = (q, f) => { ctx.beginPath(); q.forEach((k, i) => (i ? ctx.lineTo(k[0], k[1]) : ctx.moveTo(k[0], k[1]))); ctx.closePath(); ctx.fillStyle = f; ctx.fill(); ctx.strokeStyle = K.mix(col, "#000000", 0.45); ctx.lineWidth = 0.7; ctx.stroke(); };
+      face([p(x, y + b, z), p(x + a, y + b, z), p(x + a, y + b, z + c), p(x, y + b, z + c)], K.mix(col, "#000000", 0.18));
+      face([p(x + a, y, z), p(x + a, y + b, z), p(x + a, y + b, z + c), p(x + a, y, z + c)], K.mix(col, "#000000", 0.36));
+      face([p(x, y, z + c), p(x + a, y, z + c), p(x + a, y + b, z + c), p(x, y + b, z + c)], K.mix(col, "#ffffff", 0.16));
+      return p(x + a / 2, y + b / 2, z + c);
+    }
+    let grid = null, gridKey = "";
     cv = GP.canvas("#pk-cv", (ctx, w, h) => {
-      const P = GP.palette();
-      const items = [["로직 다이", res.die, P.compute], ["HBM " + gN() + "스택", res.hbm, P.dram], ["인터포저·조립·테스트", res.other, P.link], ["조립 수율 손실", res.loss, P.bad]];
-      const x0 = 12, bw = w - 24, y0 = 34, bh = 34, tot = res.total;
-      GP.text(ctx, "GX-1 패키지 원가 " + usd(tot), x0, 14, { size: 13, weight: 700, color: P.text, baseline: "middle" });
+      const K = SimKit, P = GP.palette(), nar = w < 460, A = gA(), N = gN(), gb = Number(gC()), tot = res.total, wd = Math.sqrt((A * 26) / 30), hd = A / wd, dark = K.isDark();
+      const hs = nar ? 214 : 246, r = nar ? 56 : 80, wx = 16 + r, wy = 40 + r;
+      K.stage(ctx, 6, 4, w - 12, hs);
+      // 웨이퍼: 다이 수는 원가 계산과 같은 배치, 불량은 수율만큼 무작위로 골랐다
+      if (gridKey !== String(A)) { gridKey = String(A); const b = bestOffset({ D: 300, edge: GX.edge, w: wd, h: hd, s: GX.s }, 16); grid = dieGrid({ D: 300, edge: GX.edge, w: wd, h: hd, s: GX.s, ox: b.ox, oy: b.oy, list: true }).dies.filter((q) => q.full); const rnd = K.rng(23); grid.forEach((q) => { q.u = rnd(); }); }
+      K.wafer(ctx, wx, wy, r); const k = r / 150, bad = Math.round(grid.length * (1 - die.y)), cut = grid.map((q) => q.u).sort((a, b) => a - b)[bad] ?? 2;
+      grid.forEach((q) => { ctx.fillStyle = q.u < cut ? K.alpha(P.bad, 0.85) : K.alpha(P.compute, 0.85); ctx.fillRect(wx + q.x * k + 0.4, wy + q.y * k + 0.4, wd * k - 0.8, hd * k - 0.8); });
+      K.text(ctx, "웨이퍼 $18,000", 16, 20, { size: 12, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      K.text(ctx, "양품 " + die.good.toFixed(1) + "개", wx, wy + r + 14, { size: 11.5, weight: 650, color: P.compute, align: "center", baseline: "middle" });
+      K.text(ctx, "하나에 " + usd(res.die), wx, wy + r + 30, { size: 11.5, weight: 650, color: P.compute, align: "center", baseline: "middle" });
+      // 패키지: 기판·인터포저·다이·HBM (평면 치수는 mm 비율, 높이는 과장)
+      const x0 = 16 + 2 * r + (nar ? 4 : 16), pw = w - 12 - x0, V = { x: x0 + pw * 0.5, y: nar ? 72 : 48, s: pw / (nar ? 122 : 130) }, hz = 3 + gb / 24 * 9;
+      box3(ctx, V, 0, 0, -4, 68, 62, 3, K.mat("sic")[1]); box3(ctx, V, 5, 7, 0, 58, 48, 1.6, dark ? K.mix(P.link, "#000000", 0.25) : K.mix(P.link, "#ffffff", 0.35));
+      const dx = 34 - hd / 2, dy = 31 - wd / 2, back = Math.ceil(N / 2), front = N - back, hb = [], put = (n, y) => { for (let i = 0; i < n; i++) { const L = 58 / Math.max(3, n), px = 5 + L * (i + 0.5) - 5.5; let c; const m = 4; for (let q = 0; q < m; q++) c = box3(ctx, V, px, y, 1.6 + q * hz / m, 11, 8.6, hz / m, P.dram); hb.push(c); } };
+      put(back, 31 - wd / 2 - 10); const dc = box3(ctx, V, dx, dy, 1.6, hd, wd, 4, P.compute); put(front, 31 + wd / 2 + 1.4);
+      K.text(ctx, "다이", dc[0], dc[1], { size: 11.5, weight: 700, color: "#fff", align: "center", baseline: "middle", halo: "rgba(0,0,0,.4)" });
+      if (nar) { K.text(ctx, "HBM " + N + " × " + gb + " GB", w - 18, 20, { size: 12, weight: 700, color: P.dram, align: "right", baseline: "middle" }); K.text(ctx, usd(res.hbm), w - 18, 37, { size: 12, weight: 700, color: P.dram, align: "right", baseline: "middle" }); }
+      else { K.text(ctx, "HBM " + N + " × " + gb + " GB  " + usd(res.hbm), w - 18, 20, { size: 12, weight: 700, color: P.dram, align: "right", baseline: "middle" }); }
+      K.text(ctx, "인터포저·조립·테스트 " + usd(res.other), w - 18, hs - 12, { size: nar ? 11 : 12, weight: 700, color: P.link, align: "right", baseline: "middle" });
+      // 조립 100개: 불량 하나는 다이·HBM·인터포저를 모두 버린다
+      const y1 = hs + 24, lost = 100 - gY(), cell = (w - 28) / 50;
+      K.text(ctx, "패키지 100개를 조립하면 " + (lost % 1 ? lost.toFixed(1) : lost.toFixed(0)) + "개를 버린다: 양품 하나에 +" + usd(res.loss), 14, y1 - 8, { size: nar ? 11 : 12, weight: 650, color: P.dim, align: "left", baseline: "middle" });
+      for (let i = 0; i < 100; i++) { const cx = 14 + (i % 50) * cell, cy = y1 + 3 + Math.floor(i / 50) * (cell + 1), s = cell - 1.6, f = K.clamp(lost - (99 - i), 0, 1); ctx.fillStyle = K.alpha(P.ok, 0.45); ctx.fillRect(cx, cy, s, s); if (f > 0) { ctx.fillStyle = P.bad; ctx.fillRect(cx + s * (1 - f), cy, s * f, s); } }
+      // 원가 쌓기: 앞 항목이 끝난 곳에서 다음 항목이 시작한다
+      const items = [["로직 다이", res.die, P.compute], ["HBM " + N + "스택", res.hbm, P.dram], [nar ? "인터포저·조립" : "인터포저·조립·테스트", res.other, P.link], ["조립 손실", res.loss, P.bad]];
+      const ya = y1 + 2 * cell + 20, lx = nar ? 86 : 138, bw = w - lx - 16, step = [500, 1000, 2000, 5000].find((q) => tot * 1.12 / q <= 5.5) || 5000, mx = Math.max(tot * 1.12, 1), rh = (h - ya - 24) / 5, X = (v) => lx + bw * v / mx;
+      ctx.strokeStyle = P.grid; ctx.lineWidth = 1; for (let v = 0; v <= mx; v += step) { ctx.beginPath(); ctx.moveTo(X(v), ya); ctx.lineTo(X(v), h - 22); ctx.stroke(); if (X(v) < w - 24) K.text(ctx, "$" + v.toLocaleString("en-US"), X(v), h - 11, { size: 11, color: P.dim, align: v ? "center" : "left", baseline: "middle", mono: true }); }
       let acc = 0;
-      items.forEach((it) => {
-        const v = isFinite(it[1]) ? Math.max(0, it[1]) : 0, ww = (bw * v) / tot;
-        ctx.fillStyle = GP.alpha(it[2], 0.78); ctx.fillRect(x0 + acc, y0, ww, bh);
-        if (ww > 44) GP.text(ctx, pct(v / tot, 0), x0 + acc + ww / 2, y0 + bh / 2, { size: 12, weight: 700, color: P.text, align: "center", baseline: "middle", halo: true });
-        acc += ww;
+      items.concat([["패키지", tot, P.text]]).forEach((it, i) => {
+        const v = isFinite(it[1]) ? Math.max(0, it[1]) : 0, yy = ya + i * rh, from = i < 4 ? acc : 0, bh = rh * 0.62;
+        K.text(ctx, it[0], lx - 8, yy + rh / 2, { size: i === 4 ? 12.5 : 11.5, weight: i === 4 ? 750 : 600, color: P.text, align: "right", baseline: "middle" });
+        if (i < 4) { ctx.fillStyle = K.alpha(it[2], 0.82); ctx.fillRect(X(from), yy + rh * 0.19, Math.max(1.5, X(from + v) - X(from)), bh); acc += v; ctx.strokeStyle = K.alpha(P.text, 0.35); ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(X(acc), yy + rh * 0.19 + bh); ctx.lineTo(X(acc), yy + rh * 1.19); ctx.stroke(); ctx.setLineDash([]); }
+        else { let s = 0; items.forEach((q) => { ctx.fillStyle = K.alpha(q[2], 0.82); ctx.fillRect(X(s), yy + rh * 0.19, X(s + q[1]) - X(s), bh); s += q[1]; }); }
+        const t = usd(v) + (i < 4 ? " (" + pct(v / tot, 0) + ")" : ""), tw = K.textWidth(ctx, t, { size: 11.5, weight: 700 }), end = X(from + v) + 7, inside = end + tw > w - 8;
+        K.text(ctx, t, inside ? X(from) - 7 > lx + tw ? X(from) - 7 : X(from + v) - 7 : end, yy + rh / 2, { size: 11.5, weight: 700, color: P.text, align: inside ? "right" : "left", baseline: "middle", halo: true });
       });
-      const ly = y0 + bh + 22, rh = Math.min(30, (h - ly - 8) / items.length), maxV = Math.max(...items.map((it) => it[1]));
-      const lx = Math.min(170, w * 0.36), barW = w - lx - 100;
-      items.forEach((it, i) => {
-        const yy = ly + i * rh;
-        ctx.fillStyle = it[2]; ctx.fillRect(x0, yy + rh * 0.2, 10, 10);
-        GP.text(ctx, it[0], x0 + 16, yy + rh * 0.2 + 5, { size: 12, color: P.text, baseline: "middle" });
-        ctx.fillStyle = GP.alpha(it[2], 0.55); ctx.fillRect(lx, yy + rh * 0.1, (barW * Math.max(0, it[1])) / maxV, rh * 0.55);
-        GP.text(ctx, usd(it[1]), lx + (barW * Math.max(0, it[1])) / maxV + 6, yy + rh * 0.1 + rh * 0.28, { size: 12, color: P.text, baseline: "middle", mono: true });
-      });
-    }, { height: 230 });
+    }, { height: (w) => (w < 460 ? 450 : 500) });
   })();
 })();
 

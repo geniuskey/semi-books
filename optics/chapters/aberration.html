@@ -394,7 +394,7 @@
         <div class="stat"><span class="k">코너 블러 (T/S 최악)</span><span class="v" id="o-fc-e">—</span></div>
         <div class="stat"><span class="k">초점 허용 ±2λN²</span><span class="v" id="o-fc-tol">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본값은 페츠발이 상당히 보정된 모바일 렌즈 수준(코너 −8 µm)이다. 참고로 같은 f′ = 5 mm를 양렌즈 하나(n = 1.54)로 만들면 반높이 4 mm에서 페츠발 새그가 약 −1,040 µm — 수차 보정이 얼마나 극적인지 감이 온다. ② "센서 위치 최적화"는 필드 전체에서 최악 블러를 최소화한다. 센터를 희생하고 코너를 살리는 절충을 확인하자. ③ 비점 S−P를 0으로 만들어도 페츠발이 남으면 평탄 센서에서는 코너가 흐리다. ④ 곡면 센서를 켜면 페츠발 성분이 사라지고 비점수차만 남는다. 오른쪽(좁은 화면에서는 아래) 그래프의 초록 띠는 블러 지름 ≤ 2 픽셀 영역. 단위 µm, 최대 상 높이 4 mm(1/2″급).</div>
+      <div class="sim-note">위 단면은 상 높이마다 모이는 빛다발이다. 자오 다발(T, 청록)과 구결 다발(S, 초록)이 서로 다른 깊이에서 모이고, 센서면에 닿을 때의 폭이 그대로 블러 지름이다(다발의 폭과 깊이는 같은 배율이고, S 다발은 90° 돌려 그렸다). 가운데는 그 자리에 찍히는 2화소 굵기 줄무늬를 화소마다 계산한 화면이다. T 블러는 가로줄을, S 블러는 세로줄을 뭉갠다. 해볼 것: ① 기본값은 페츠발이 상당히 보정된 모바일 렌즈 수준(코너 −8 µm)이다. 참고로 같은 f′ = 5 mm를 양렌즈 하나(n = 1.54)로 만들면 반높이 4 mm에서 페츠발 새그가 약 −1,040 µm — 수차 보정이 얼마나 극적인지 감이 온다. ② "센서 위치 최적화"는 필드 전체에서 최악 블러를 최소화한다. 센터를 희생하고 코너를 살리는 절충을 확인하자. ③ 비점 S−P를 0으로 만들어도 페츠발이 남으면 평탄 센서에서는 코너가 흐리다. ④ 곡면 센서를 켜면 페츠발 성분이 사라지고 비점수차만 남는다. 맨 아래 그래프의 초록 띠는 블러 지름 ≤ 2 픽셀 영역. 단위 µm, 최대 상 높이 4 mm(1/2″급).</div>
     </div>
 
     <div class="callout deep">
@@ -1184,48 +1184,80 @@
       }
       gS.set(Math.max(-20, Math.min(10, (mn + mx) / 2)));
     });
+    const K = SimKit, TW = 20, TH = 14, tile = document.createElement("canvas"); tile.width = TW; tile.height = TH;
+    // 굵기 2화소 줄무늬를 T(세로)·S(가로) 블러 타원과 회절로 뭉갠 뒤 화소마다 적분한 화면
+    function barTile(P, dT, dS, pp, N) {
+      const c = tile.getContext("2d"), im = c.createImageData(TW, TH), sg = 0.42 * LAM * N / pp, F = (u) => 1 / (1 + Math.exp(-1.7 * u)), pts = [];
+      const n = Math.max(dT, dS) / pp > 6 ? 400 : 60; for (let i = 0; i < n; i++) { const r = Math.sqrt((i + 0.5) / n) / 2, a = i * 2.39996; pts.push([r * Math.cos(a) * dS / pp, r * Math.sin(a) * dT / pp]); }
+      const e = Math.hypot(sg, 0.3), box = (u, a, b) => F((u - a) / e) - F((u - b) / e), bars = (u, a) => box(u, a, a + 2) + box(u, a + 4, a + 6) + box(u, a + 8, a + 10);
+      for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+        let v = 0; pts.forEach((q) => { const X = x + 0.5 + q[0], Y = y + 0.5 + q[1]; v += box(X, 1, 8) * bars(Y, 2) + bars(X, 9) * box(Y, 2, 12); });
+        const g = Math.round(255 * Math.pow(K.clamp(0.05 + 0.9 * v / n, 0, 1), 1 / 2.2)), o = 4 * (y * TW + x); im.data[o] = im.data[o + 1] = im.data[o + 2] = g; im.data[o + 3] = 255;
+      }
+      c.putImageData(im, 0, 0);
+    }
     function draw(ctx, w, h) {
-      const P = SB.palette();
+      const P = SB.palette(), nar = w < 460;
       const N = gN(), pp = gpp();
-      const [pa, pb] = split(w, h);
       const T = [], Sg = [], Pz = [], Sen = [], bT = [], bS = [], bW = [];
       let zmn = 0, zmx = 0, cB = 0, eB = 0;
       for (let i = 0; i <= 60; i++) {
         const Hn = i / 60, hmm = Hn * HMAX, s = surfaces(Hn), sz = sensorZ(Hn);
-        T.push([s.zT, hmm]); Sg.push([s.zS, hmm]); Pz.push([s.zP, hmm]); Sen.push([sz, hmm]);
+        T.push([hmm, s.zT]); Sg.push([hmm, s.zS]); Pz.push([hmm, s.zP]); Sen.push([hmm, sz]);
         zmn = Math.min(zmn, s.zT, s.zS, s.zP, sz); zmx = Math.max(zmx, s.zT, s.zS, s.zP, sz);
         const dT = Math.abs(s.zT - sz) / N, dS = Math.abs(s.zS - sz) / N;
         bT.push([hmm, dT]); bS.push([hmm, dS]); bW.push([hmm, Math.max(dT, dS)]);
         if (i === 0) cB = Math.max(dT, dS);
         if (i === 60) eB = Math.max(dT, dS);
       }
-      const pad = Math.max(2, (zmx - zmn) * 0.1);
-      chartTitle(ctx, pa, "초점면 (T · S · P) 과 센서");
-      pchart(ctx, pa, {
-        x: [zmn - pad, zmx + pad], y: [0, HMAX], xLabel: "초점 위치 z (µm, − = 렌즈 쪽)", yLabel: "상 높이 h (mm)",
-        series: [
-          { data: Pz, color: P.dim, width: 1.6, dash: [5, 4] },
-          { data: Sg, color: P.ok, width: 2.4 },
-          { data: T, color: P.accent, width: 2.4 },
-          { data: Sen, color: P.text, width: 3.5 },
-        ],
+      /* 센서 부근 단면: 가로는 상 높이, 각 광다발의 폭과 세로는 같은 배율(µm) */
+      const Lm = nar ? 74 : 92, cw = w - Lm - (nar ? 48 : 56), hs = nar ? [0, 2, 4] : [0, 1, 2, 3, 4], X = (v) => Lm + v / HMAX * cw, y0 = 24, sh = nar ? 168 : 176;
+      const pad = Math.max(2, (zmx - zmn) * 0.1), sc = (sh - 30) / (zmx - zmn + 1.6 * pad), Y = (z) => y0 + 14 + (z - zmn + pad) * sc;
+      K.caption(ctx, nar ? "초점면과 센서 (위가 렌즈 쪽)" : "센서 부근 단면: 상 높이마다 모이는 빛 (위가 렌즈 쪽)", 8, 6);
+      ctx.save(); K.rrect(ctx, 8, y0, w - 16, sh, 7); ctx.clip();
+      ctx.fillStyle = K.alpha(P.accent, 0.05); ctx.fillRect(8, y0, w - 16, sh);
+      const zs = [1, 2, 5, 10, 20].find((q) => q * sc >= 26) || 20;
+      for (let z = Math.ceil((zmn - 4 * pad) / zs) * zs; z < zmx + 4 * pad; z += zs) { const y = Y(z); if (y < y0 + 22 || y > y0 + sh - 8) continue; line(ctx, 44, y, w - 8, y, K.alpha(P.dim, 0.18), 1); K.text(ctx, String(z).replace("-", "−"), 40, y, { size: 11, color: P.dim, align: "right", baseline: "middle", mono: true }); }
+      // 센서 몸체
+      const g = ctx.createLinearGradient(0, y0, 0, y0 + sh); g.addColorStop(0, K.isDark() ? "#66758f" : "#aab6c8"); g.addColorStop(1, K.isDark() ? "#2c3850" : "#7d8ba3");
+      const xl = X(0) - 34, xr = X(HMAX) + 34; ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(xl, Y(Sen[0][1])); Sen.forEach((q) => ctx.lineTo(X(q[0]), Y(q[1]))); ctx.lineTo(xr, Y(Sen[60][1])); ctx.lineTo(xr, Y(Sen[60][1]) + 15); for (let i = 60; i >= 0; i--) ctx.lineTo(X(Sen[i][0]), Y(Sen[i][1]) + 15); ctx.lineTo(xl, Y(Sen[0][1]) + 15); ctx.closePath(); ctx.fill();
+      const path = (D, col, lw, dash) => { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash || []); ctx.beginPath(); D.forEach((q, i) => ctx[i ? "lineTo" : "moveTo"](X(q[0]), Y(q[1]))); ctx.stroke(); ctx.setLineDash([]); };
+      const fan = (hh, zf, zs, col) => {
+        const x = X(hh), top = y0, k = 1 / (2 * N), yf = Y(zf), ys = Y(zs), wt = (yf - top) * k, wb = (ys - yf) * k;
+        ctx.save(); ctx.fillStyle = K.alpha(col, 0.2); ctx.strokeStyle = K.alpha(col, 0.85); ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        if (yf <= ys) { ctx.moveTo(x - wt, top); ctx.lineTo(x + wt, top); ctx.lineTo(x - wb, ys); ctx.lineTo(x + wb, ys); ctx.closePath(); ctx.fill(); }
+        else { ctx.moveTo(x - wt, top); ctx.lineTo(x + wt, top); ctx.lineTo(x - wb, ys); ctx.lineTo(x + wb, ys); ctx.closePath(); ctx.fill(); }
+        ctx.beginPath(); ctx.moveTo(x - wt, top); ctx.lineTo(x + wb, ys); ctx.moveTo(x + wt, top); ctx.lineTo(x - wb, ys); ctx.stroke();
+        if (yf > ys) { ctx.setLineDash([3, 3]); ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(x + wb, ys); ctx.lineTo(x, yf); ctx.lineTo(x - wb, ys); ctx.stroke(); }
+        ctx.restore(); ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x - Math.abs(wb) - 0.5, ys); ctx.lineTo(x + Math.abs(wb) + 0.5, ys); ctx.stroke();
+      };
+      hs.forEach((v) => { const s = surfaces(v / HMAX), z = sensorZ(v / HMAX), two = [[s.zS, P.ok], [s.zT, P.accent]].sort((a, b) => Math.abs(b[0] - z) - Math.abs(a[0] - z)); two.forEach((q) => fan(v, q[0], z, q[1])); });
+      path(Pz, P.dim, 1.6, [5, 4]); path(Sg, P.ok, 2.2); path(T, P.accent, 2.2); path(Sen, P.text, 2);
+      hs.forEach((v) => { const s = surfaces(v / HMAX); [[s.zS, P.ok], [s.zT, P.accent]].forEach((q) => { ctx.fillStyle = q[1]; ctx.beginPath(); ctx.arc(X(v), Y(q[0]), 3, 0, 7); ctx.fill(); }); });
+      ctx.restore(); ctx.strokeStyle = P.border; ctx.lineWidth = 1; K.rrect(ctx, 8, y0, w - 16, sh, 7); ctx.stroke();
+      K.text(ctx, "z µm", 14, y0 + 11, { size: 11, color: P.dim, align: "left", baseline: "middle" });
+      /* 자리마다 찍힌 줄무늬 */
+      const tw = Math.min(cw / (hs.length - 1) - 10, 2 * (w - 9 - X(HMAX))), th = tw * TH / TW, ty = y0 + sh + 26;
+      K.caption(ctx, nar ? "찍힌 줄무늬 (굵기 2화소)와 번짐 타원" : "그 자리에 찍힌 줄무늬 (굵기 2화소)와 번짐 타원", 8, ty - 18);
+      hs.forEach((v) => {
+        const i = Math.round(v / HMAX * 60), x = X(v) - tw / 2; barTile(P, bT[i][1], bS[i][1], pp, N);
+        ctx.save(); K.rrect(ctx, x, ty, tw, th, 5); ctx.clip(); ctx.imageSmoothingEnabled = false; ctx.drawImage(tile, x, ty, tw, th);
+        const s = tw / TW; ctx.strokeStyle = P.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x + tw / 2, ty + th / 2, Math.max(1.2, bS[i][1] / pp * s / 2), Math.max(1.2, bT[i][1] / pp * s / 2), 0, 0, 7); ctx.stroke(); ctx.restore();
+        ctx.strokeStyle = P.border; ctx.lineWidth = 1; K.rrect(ctx, x, ty, tw, th, 5); ctx.stroke();
       });
-      const bx = chartBox(pa);
-      text(ctx, "T 자오", bx.x + 8, bx.y + bx.h - 40, P.accent, "left", "alphabetic", font(12, false, 700));
-      text(ctx, "S 구결", bx.x + 8, bx.y + bx.h - 24, P.ok, "left", "alphabetic", font(12, false, 700));
-      text(ctx, "P 페츠발 · 굵은 선 센서", bx.x + 8, bx.y + bx.h - 8, P.dim, "left", "alphabetic", font(12, false, 700));
-      const airyD = 2.44 * LAM * N;
+      const airyD = 2.44 * LAM * N, yc = ty + th + 30;
       let bmax = 0; bW.forEach((p) => (bmax = Math.max(bmax, p[1])));
-      chartTitle(ctx, pb, "기하 블러 지름 vs 상 높이");
-      pchart(ctx, pb, {
-        x: [0, HMAX], y: [0, Math.max(bmax * 1.15, 2.5 * pp, airyD * 1.3)], xLabel: "상 높이 h (mm)", yLabel: "블러 지름 (µm)",
-        bands: [],
+      SB.chart(ctx, { x: Lm, y: yc, w: cw, h: h - yc - 44 }, {
+        x: [0, HMAX], y: [0, Math.max(bmax * 1.15, 2.5 * pp, airyD * 1.3)], xLabel: "상 높이 h (mm)", yLabel: nar ? "블러 (µm)" : "블러 지름 (µm)", xTicks: [0, 1, 2, 3, 4], legend: "above",
         series: [
-          { data: [[0, 2 * pp], [HMAX, 2 * pp]], color: P.faint, width: 1, fill: P.ok + "22" },
-          { data: bT, color: P.accent, width: 2.2 },
-          { data: bS, color: P.ok, width: 2.2 },
+          { data: [[0, 2 * pp], [HMAX, 2 * pp]], color: P.faint, width: 1, fill: K.alpha(P.ok, 0.13) },
+          { data: bT, color: P.accent, width: 2.2, label: nar ? "T" : "T 자오 (세로 번짐)" },
+          { data: bS, color: P.ok, width: 2.2, label: nar ? "S" : "S 구결 (가로 번짐)" },
+          { data: [[0, -9], [0, -9]], color: P.dim, width: 1.6, dash: [5, 4], label: nar ? "P 면" : "P 페츠발 면" },
         ],
-        hlines: [{ y: airyD, color: P.warn, label: "에어리 지름 2.44λN" }],
+        hlines: [{ y: airyD, color: P.warn }],
+        after: (c, A) => K.text(c, "에어리 지름 2.44λN", A.X(0) + 7, A.Y(airyD) - 9, { size: 11, weight: 700, color: P.warn, align: "left", baseline: "middle" }),
       });
       const Rp = (HMAX * HMAX) / (2 * gP() * 1e-3);
       SB.stat("o-fc-rp", Math.abs(gP()) < 0.05 ? "∞ (평탄)" : (Rp / 1000).toFixed(2) + "<small>m</small>");
@@ -1233,7 +1265,7 @@
       SB.stat("o-fc-e", eB.toFixed(2) + "<small>µm</small> (" + (eB / pp).toFixed(1) + " px)");
       SB.stat("o-fc-tol", "±" + (2 * LAM * N * N).toFixed(2) + "<small>µm</small>");
     }
-    cv = SB.canvas($("cv-field"), draw, { aspect: 0.5, minHeight: 420, maxHeight: 440 });
+    cv = SB.canvas($("cv-field"), draw, { height: (w) => (w < 460 ? 490 : 500) });
   })();
 
   /* =================================================== Sim 5: 왜곡 격자 & ISP 보정 */

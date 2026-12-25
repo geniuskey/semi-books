@@ -241,7 +241,7 @@
         <div class="stat"><span class="k">그때 CPI</span><span class="v" id="dp2-cpi">—</span></div>
         <div class="stat"><span class="k">5단 대비 성능</span><span class="v" id="dp2-sp">—</span></div>
       </div>
-      <div class="sim-note">교육용 모델: 전체 로직 지연 3,000 ps를 N단으로 나눈다. 이상적인 CPI는 1/발행 폭이고(다음 장의 슈퍼스칼라), 분기는 파이프라인의 약 70% 지점에서 결정되어 벌점 ≈ 0.7N 사이클, 데이터 거품은 단 수에 비례해 는다고 가정했다(Hartstein·Puzak 2002 모델의 단순화). 발행 폭이 넓을수록 거품 한 사이클에 잃는 명령이 많아 최적 깊이가 얕아진다. 전력은 클럭 × (1 + 플립플롭 비중 N/15)에 비례한다고 보고, 성능³/전력(같은 전력에서 전압 조절로 얻을 수 있는 성능을 반영한 지표)을 쓰면 최적 깊이가 얕아진다.</div>
+      <div class="sim-note">위 장면은 같은 논리 회로를 5단과 최적 단 수로 자른 두 파이프라인을 같은 시계로 돌린 것이다. 칸의 폭이 한 클럭의 길이이고 회색 막대가 단 사이 레지스터의 몫이다. 깊게 자르면 칸이 빨리 넘어가지만, 분기가 틀릴 때 버리는 칸(빗금)도 길어진다. 오른쪽 숫자는 같은 시간에 완료한 명령 수다. 교육용 모델: 전체 로직 지연 3,000 ps를 N단으로 나눈다. 이상적인 CPI는 1/발행 폭이고(다음 장의 슈퍼스칼라), 분기는 파이프라인의 약 70% 지점에서 결정되어 벌점 ≈ 0.7N 사이클, 데이터 거품은 단 수에 비례해 는다고 가정했다(Hartstein·Puzak 2002 모델의 단순화). 발행 폭이 넓을수록 거품 한 사이클에 잃는 명령이 많아 최적 깊이가 얕아진다. 전력은 클럭 × (1 + 플립플롭 비중 N/15)에 비례한다고 보고, 성능³/전력(같은 전력에서 전압 조절로 얻을 수 있는 성능을 반영한 지표)을 쓰면 최적 깊이가 얕아진다.</div>
     </div>
     <div class="table-wrap">
       <table>
@@ -1005,27 +1005,70 @@
     var to = 30, mp = 6, hz = 0.1, W = 4, goal = "perf", LOG = 3000;
     function m(N) { var Tc = LOG / N + to, cpi = 1 / W + mp / 1000 * 0.7 * N + hz * N / 5, perf = 1 / (cpi * Tc), pw = (1 / Tc) * (1 + N / 15); return { Tc: Tc, cpi: cpi, perf: perf, eff: perf * perf * perf / pw }; }
     function best() { var b = 1, bv = -1; for (var N = 1; N <= 50; N++) { var v = m(N)[goal]; if (v > bv) { bv = v; b = N; } } return b; }
+    // 장면용 파이프라인: 한 칸 = 한 단, 클럭마다 한 칸씩 밀린다. 거품은 모델의 CPI 항(분기 0.7N, 데이터 N/5)만큼 끼워 넣어 평균 CPI가 식과 같다
+    var SK = SimKit, pipes = [], real = 0;
+    function mkPipe(N) {
+      var s = { N: N, Tc: m(N).Tc, c: [], debtB: 0, debtD: hz * 2, q: [], done: 0, acc: 0, tick: 0 };
+      for (var i = 0; i < N; i++) s.c.push(null);
+      // 첫 화면에 예측 실패 한 번이 파이프라인을 지나는 중이 되도록 출발점을 맞춘다
+      var F = Math.max(1, Math.round(0.7 * N)); s.debtB = SK.clamp(F - (14000 / s.Tc - 0.55 * N) / (m(N).cpi * W) * W * mp / 1000 * 0.7 * N, 0, F * 0.99);
+      return s;
+    }
+    function clock(s) {
+      var out = s.c.pop(), F = Math.max(1, Math.round(0.7 * s.N)); if (out && out.k === 0) s.done += W;
+      if (!s.q.length) { s.q.push({ k: 0 }); s.debtB += W * mp / 1000 * 0.7 * s.N; s.debtD += W * hz * s.N / 5; if (s.debtB >= F) { s.debtB -= F; s.q[0].br = true; for (var i = 0; i < F; i++) s.q.push({ k: 1 }); } while (s.debtD >= 1) { s.debtD -= 1; s.q.push({ k: 2 }); } }
+      s.c.unshift(s.q.shift()); s.tick++;
+    }
+    function run(ps) { real += ps; pipes.forEach(function (s) { s.acc += ps; while (s.acc >= s.Tc) { s.acc -= s.Tc; clock(s); } }); }
+    function reset() { pipes = [mkPipe(5), mkPipe(best())]; real = 0; run(14000); }
+    function drawPipe(ctx, s, x, y, w, ps, name, col) {
+      var r = m(s.N), px = w / ps, H = 46, cw = s.Tc * px, rg = Math.max(1, to * px), lane = (H - 4) / W, dark = SB.isDark(), gapY = lane > 7 ? 1.5 : 0.8;
+      SK.text(ctx, name, x, y - 9, { size: 12.5, weight: 700, color: col, align: "left", baseline: "middle" });
+      var nw = SK.textWidth(ctx, name, { size: 12.5, weight: 700 });
+      SK.text(ctx, (w < 460 ? "" : "한 클럭 " + Math.round(s.Tc) + " ps · ") + (1000 / s.Tc).toFixed(2) + " GHz · CPI " + r.cpi.toFixed(2), x + nw + 10, y - 9, { size: 11.5, color: P.dim, align: "left", baseline: "middle" });
+      SK.text(ctx, "완료 " + SB.fmt(s.done, 4) + "개", x + w, y - 9, { size: 12.5, weight: 700, color: col, align: "right", baseline: "middle" });
+      s.c.forEach(function (c, i) {
+        var cx = x + i * cw, lw = cw - rg;
+        ctx.fillStyle = SK.alpha(P.dim, dark ? 0.16 : 0.1); ctx.fillRect(cx, y, lw, H);
+        if (c && c.k === 0) { for (var j = 0; j < W; j++) { var g = ctx.createLinearGradient(cx, 0, cx + lw, 0); g.addColorStop(0, SK.alpha(col, 0.55)); g.addColorStop(1, col); ctx.fillStyle = c.br && j === W - 1 ? P.warn : g; SK.rrect(ctx, cx + 1, y + 2 + j * lane, Math.max(1, lw - 2), Math.max(1, lane - gapY), Math.min(3, lane / 3)); ctx.fill(); } }
+        else if (c) {
+          ctx.fillStyle = SK.alpha(c.k === 1 ? P.bad : P.warn, c.k === 1 ? 0.2 : 0.18); ctx.fillRect(cx, y, lw, H);
+          ctx.save(); ctx.beginPath(); ctx.rect(cx, y, lw, H); ctx.clip(); ctx.strokeStyle = SK.alpha(c.k === 1 ? P.bad : P.warn, 0.75); ctx.lineWidth = 1.1; ctx.beginPath(); for (var d = -H; d < lw; d += 7) { ctx.moveTo(cx + d, y + H); ctx.lineTo(cx + d + H, y); } ctx.stroke(); ctx.restore();
+        }
+        ctx.fillStyle = dark ? "#c3cbdb" : "#5b6780"; ctx.fillRect(cx + lw, y - 1, rg, H + 2);
+      });
+      // 분기 결정 지점
+      var bx = x + 0.7 * s.N * cw; ctx.strokeStyle = P.bad; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(bx, y - 1); ctx.lineTo(bx, y + H + 6); ctx.stroke(); ctx.setLineDash([]);
+      SK.arrow(ctx, bx, y + H + 9, x + 3, y + H + 9, { color: P.bad, width: 1.3, head: 6 });
+      SK.text(ctx, (w < 460 ? "버림 " : "분기가 틀리면 버리는 ") + (0.7 * s.N).toFixed(1) + "단", bx + 6, y + H + 10, { size: 11, weight: 600, color: P.bad, align: "left", baseline: "middle" });
+      ctx.strokeStyle = SK.alpha(P.dim, 0.5); ctx.lineWidth = 1; ctx.strokeRect(x, y, s.N * cw, H);
+    }
     var cv = SB.canvas("#cv-depth", function (ctx, w, h) {
-      var ref = m(5), data = [], fq = [], bN = best(), mx = 0;
+      var ref = m(5), data = [], fq = [], bN = best(), mx = 0, nar = w < 460;
+      if (!pipes.length) return;
+      var pad = nar ? 8 : 14, span = Math.max(5 * m(5).Tc, bN * m(bN).Tc), SH = 206;
+      SK.stage(ctx, 0, 0, w, SH);
+      drawPipe(ctx, pipes[0], pad, 26, w - 2 * pad, span, "5단", P["accent2"]);
+      drawPipe(ctx, pipes[1], pad, 114, w - 2 * pad, span, "최적 " + bN + "단", P.accent);
+      var lg = nar ? [["명령", 0], ["버림", 1], ["거품", 2], ["레지스터", 3]] : [["일하는 명령 (한 단에 " + W + "개)", 0], ["예측 실패로 버린 칸", 1], ["데이터를 기다리는 거품", 2], ["단 사이 레지스터 " + to + " ps", 3]], lx = pad;
+      lg.forEach(function (q) { var c = [P.accent, P.bad, P.warn, P.dim][q[1]]; ctx.fillStyle = SK.alpha(c, q[1] === 0 ? 0.85 : q[1] === 3 ? 1 : 0.35); ctx.fillRect(lx, 189, q[1] === 3 ? 4 : 12, 10); if (q[1] === 1 || q[1] === 2) { ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.strokeRect(lx + 0.5, 189.5, 11, 9); } lx += (q[1] === 3 ? 4 : 12) + 5; lx += SK.text(ctx, q[0], lx, 194.5, { size: 11, color: P.dim, align: "left", baseline: "middle" }) + (nar ? 10 : 18); });
       for (var N = 1; N <= 50; N++) { var r = m(N), v = goal === "perf" ? r.perf / ref.perf : Math.cbrt(r.eff / ref.eff); data.push([N, v]); mx = Math.max(mx, v); fq.push([N, 1000 / r.Tc]); }
       var fmax = Math.max.apply(null, fq.map(function (p) { return p[1]; }));
-      var ymax = Math.max(2, Math.ceil(mx * 1.15 * 2) / 2);
-      var ch = SB.chart(ctx, null, {
-        x: [1, 50], y: [0, ymax], xLabel: "파이프라인 단 수 N", xTicks: [1, 10, 20, 30, 40, 50],
-        series: [{ data: fq.map(function (p) { return [p[0], p[1] / fmax * ymax * 0.95]; }), color: P.faint, width: 1.5, dash: [5, 4] }, { data: data, color: P.accent, width: 2.6 }],
-        vlines: [{ x: bN, color: P.accent, label: "최적 " + bN + "단" }, { x: 5, color: P.faint, label: "5단" }],
-        points: [{ x: bN, y: data[bN - 1][1], color: P.accent, r: 5.5 }],
+      var ymax = Math.max(2, Math.ceil(mx * 1.15 * 2) / 2), top = SH + 28;
+      SB.chart(ctx, { x: 40, y: top, w: w - 40 - 16, h: h - top - 44 }, {
+        x: [1, 50], y: [0, ymax], xLabel: "파이프라인 단 수 N", xTicks: [1, 10, 20, 30, 40, 50], legend: "above",
+        series: [{ data: fq.map(function (p) { return [p[0], p[1] / fmax * ymax * 0.95]; }), color: P.faint, width: 1.5, dash: [5, 4], label: "클럭 (최대 " + fmax.toFixed(1) + " GHz)", hover: false }, { data: data, color: P.accent, width: 2.8, fill: true, label: goal === "perf" ? "성능 (5단 = 1)" : "효율 반영 성능 (5단 = 1)" }],
+        vlines: [{ x: bN, color: P.accent }, { x: 5, color: P["accent2"] }],
+        points: [{ x: 5, y: 1, color: P["accent2"], r: 5, label: "5단" }, { x: bN, y: data[bN - 1][1], color: P.accent, r: 5.5, label: "최적 " + bN + "단" }],
       });
-      T(ctx, goal === "perf" ? "성능 (5단 = 1)" : "효율 반영 성능 (5단 = 1)", ch.box.x + 8, ch.box.y + 10, { size: 11, color: P.accent, weight: 700 });
-      T(ctx, "점선: 클럭 (최대 " + fmax.toFixed(1) + " GHz)", ch.box.x + ch.box.w - 6, ch.box.y + ch.box.h - 12, { size: 11, color: P.dim, align: "right" });
-    }, { aspect: 0.45, minHeight: 260, maxHeight: 380 });
+    }, { height: function (w) { return w < 460 ? 440 : 480; } });
     function upd() {
       var b = best(), r = m(b), ref = m(5);
       SB.stat("dp2-n", b + "<small>단" + (b === 50 ? " 이상 (그래프 끝)" : "") + "</small>");
       SB.stat("dp2-f", (1000 / r.Tc).toFixed(2) + "<small>GHz</small>");
       SB.stat("dp2-cpi", r.cpi.toFixed(2));
       SB.stat("dp2-sp", (r.perf / ref.perf).toFixed(2) + "<small>×</small>");
-      cv.redraw();
+      reset(); cv.redraw();
     }
     SB.range("dp2-o", function (v) { return v + " ps"; }, function (v) { to = v; upd(); });
     SB.range("dp2-m", function (v) { return v.toFixed(1); }, function (v) { mp = v; upd(); });
@@ -1033,6 +1076,7 @@
     SB.range("dp2-w", function (v) { return v + "개"; }, function (v) { W = v; upd(); });
     SB.seg("dp2-goal", function (v) { goal = v; upd(); });
     upd();
+    SK.animate(cv, function (dt) { run(dt * 700); });
   })();
 })();
 </script>

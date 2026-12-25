@@ -615,7 +615,7 @@
         <div class="stat"><span class="k">이 W에서 최적 깊이</span><span class="v" id="pp-o-b">—</span></div>
         <div class="stat"><span class="k">주기 중 래치 몫</span><span class="v" id="pp-o-v">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본값(\(n\) = 4, \(W\) = 4)은 1.6 GHz, 처리량 1.6명령/ns이고 최적 깊이도 4다. ② \(n\)을 8로 올리면 클럭은 2.96 GHz지만 독립 워프가 4개뿐이라 처리량은 1.48로 오히려 준다. ③ \(W\)를 1로 내리면(의존 사슬 하나) 처리량은 \(n\)을 늘려도 오르지 않고 1/지연 ≈ 0.4명령/ns에 묶인다(20단이면 래치 몫이 커져 0.30으로 준다). CPU가 의존 명령의 지연을 줄이려 애쓰는 이유이고, GPU가 워프를 많이 두는 이유다.</div>
+      <div class="sim-note">위: FMA의 논리를 \(n\)단으로 자른 파이프라인. 가로 길이가 곧 시간이라 래치(짙은 막대)를 더할수록 전체가 길어진다. 색은 워프이고, 명령은 한 클럭에 한 단씩 나아간다. 같은 워프의 다음 명령은 앞 결과가 나와 되돌아온 뒤에야 들어갈 수 있으므로, 워프가 모자라면 빗금 친 빈칸이 흐른다. 띠는 최근 8 ns 동안 끝난 명령의 기록이다. 해볼 것: ① 기본값(\(n\) = 4, \(W\) = 4)은 1.6 GHz, 처리량 1.6명령/ns이고 최적 깊이도 4다. 네 단이 모두 차 있다. ② \(n\)을 8로 올리면 클럭은 2.96 GHz지만 독립 워프가 4개뿐이라 절반이 빈칸이고, 처리량은 1.48로 오히려 준다. ③ \(W\)를 1로 내리면(의존 사슬 하나) 처리량은 \(n\)을 늘려도 오르지 않고 1/지연 ≈ 0.4명령/ns에 묶인다(20단이면 래치 몫이 커져 0.30으로 준다). CPU가 의존 명령의 지연을 줄이려 애쓰는 이유이고, GPU가 워프를 많이 두는 이유다.</div>
     </div>
     <p class="why"><b>왜 이렇게 설계하는가.</b> GPU는 워프가 많아 파이프라인을 깊게 해도 채울 수 있지만, 클럭을 올리는 대신 전력을 아낀다. 동적 전력은 \(f\)에, 그리고 높은 \(f\)를 내기 위한 \(V_{DD}^2\)에 비례하므로(12장) 같은 FLOPS를 낮은 클럭·많은 레인으로 내는 편이 에너지가 적다. GX-1이 약 1.6 GHz에서 4단 안팎의 FMA를 쓰고 레인을 18,432개 두는 것은 이 계산의 결과다. 단마다 붙는 래치도 면적과 클럭 전력을 먹는다.</p>
   </section>
@@ -1233,23 +1233,55 @@
       cv && cv.redraw();
     }
     upd();
+    let tNow = 9.3;   // 장면의 시각(ns). 처음부터 정상 상태로 채워 둔다
     cv = GP.canvas("#pp-cv", (ctx, w, h) => {
-      const P = GP.palette(), narrow = w < NARROW, T = gT(), tov = gO(), W = gW(), n0 = gN();
+      const K = SimKit, P = GP.palette(), narrow = w < 460, T = gT(), tov = gO(), W = gW(), n0 = gN(), m = pipeModel({ T, tov, n: n0, W }), hs = 222;
+      const tc = T / n0 + tov, col = (k) => `hsl(${(k * 137.5 + 150) % 360} ${K.isDark() ? "62% 62%" : "58% 45%"})`;
+      const warpAt = (i) => (W >= n0 ? ((i % W) + W) % W : (((i % n0) + n0) % n0 < W ? ((i % n0) + n0) % n0 : -1));   // i번째 주기에 발행한 워프(-1은 빈칸)
+      const c = Math.floor((tNow * 1000) / tc), ph = (tNow * 1000) / tc - c, x0 = 18, WW = w - 36, sc = WW / (T + 20 * tov), yp = 72, hp = 48;
+      K.stage(ctx, 6, 4, w - 12, hs - 4);
+      // 워프 줄: 파이프라인 안에 명령이 있으면 속이 빈 동그라미, 기다리면 채운 동그라미
+      const busy = new Set(); for (let s = 0; s < n0; s++) { const k = warpAt(c - s); if (k >= 0) busy.add(k); }
+      const wx = x0 + 62, pitch = Math.min(17, (w - 24 - wx) / W);
+      K.text(ctx, "워프 " + W + "개", x0, 24, { size: 12, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      for (let k = 0; k < W; k++) { ctx.beginPath(); ctx.arc(wx + pitch * (k + 0.5), 24, Math.min(5.5, pitch * 0.4), 0, 7); if (busy.has(k)) { ctx.strokeStyle = col(k); ctx.lineWidth = 1.6; ctx.stroke(); } else { ctx.fillStyle = col(k); ctx.fill(); } }
+      K.text(ctx, "FMA 논리 " + int(T) + " ps를 " + n0 + "단으로 자름: 주기 " + int(tc) + " ps", x0, 52, { size: 11.5, weight: 600, color: P.dim, align: "left", baseline: "middle" });
+      // 파이프라인: 가로 길이가 곧 시간(ps). 회색 막대가 래치 오버헤드
+      ctx.strokeStyle = K.alpha(P.text, 0.18); ctx.setLineDash([2, 4]); ctx.strokeRect(x0 + 0.5, yp + 0.5, WW, hp); ctx.setLineDash([]);
+      for (let s = 0; s < n0; s++) {
+        const x = x0 + s * tc * sc, wl = (T / n0) * sc, wo = Math.max(1, tov * sc), k = warpAt(c - s), adv = Math.min(1, (ph * tc) / (T / n0));
+        ctx.fillStyle = K.alpha(P.compute, K.isDark() ? 0.16 : 0.09); ctx.fillRect(x, yp, wl, hp);
+        if (k >= 0) { ctx.save(); ctx.fillStyle = col(k); ctx.globalAlpha = 0.28; ctx.fillRect(x, yp, wl, hp); ctx.globalAlpha = 0.92; ctx.fillRect(x, yp, wl * adv, hp); ctx.restore(); }
+        else if (wl > 6) { ctx.strokeStyle = K.alpha(P.bad, 0.45); ctx.lineWidth = 1; ctx.save(); ctx.beginPath(); ctx.rect(x, yp, wl, hp); ctx.clip(); ctx.beginPath(); for (let q = -hp; q < wl; q += 8) { ctx.moveTo(x + q, yp + hp); ctx.lineTo(x + q + hp, yp); } ctx.stroke(); ctx.restore(); }
+        ctx.fillStyle = K.mat("mold")[1]; ctx.fillRect(x + wl, yp - 4, wo, hp + 8);
+        if (k >= 0 && wl > 26) K.text(ctx, "W" + k, x + wl / 2, yp + hp / 2, { size: 11, weight: 700, color: "#fff", align: "center", baseline: "middle", halo: "rgba(0,0,0,.45)", haloWidth: 2.5 });
+      }
+      const xe = x0 + n0 * tc * sc, yr = yp + hp + 14;
+      // 되돌아가는 길: 결과가 나와야 같은 워프의 다음 명령이 들어간다
+      ctx.strokeStyle = P.dim; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(xe, yp + hp + 5); ctx.lineTo(xe, yr); ctx.lineTo(x0 + 4, yr); ctx.stroke(); K.arrow(ctx, x0 + 4, yr, x0 + 4, yp + hp + 3, { color: P.dim, width: 1.5, head: 6 });
+      K.text(ctx, "명령 지연 " + GP.fmt(m.lat / 1000, 3) + " ns", (x0 + xe) / 2, yr, { size: 11.5, weight: 700, color: P.clock, align: "center", baseline: "middle", halo: true, haloWidth: 6 });
+      if (W < n0) K.text(ctx, "빈칸 " + (n0 - W) + "단", w - 20, 52, { size: 11.5, weight: 700, color: P.bad, align: "right", baseline: "middle" });
+      // 완료 기록지: 지난 8 ns 동안 나온 결과. 촘촘할수록 처리량이 높다
+      const ys = yr + 34, span = 8000, tN = tNow * 1000; ctx.fillStyle = K.alpha(P.text, 0.06); ctx.fillRect(x0, ys, WW, 20);
+      for (let i = c - n0; i * tc + n0 * tc > tN - span; i--) { const te = (i + n0) * tc, k = warpAt(i); if (te > tN || k < 0) continue; const x = x0 + WW * (1 - (tN - te) / span); ctx.fillStyle = col(k); ctx.fillRect(x - 2.5, ys + 2, 5, 16); }
+      K.text(ctx, "최근 8 ns에 끝난 명령", x0, ys - 9, { size: 11, weight: 600, color: P.dim, align: "left", baseline: "middle" }); K.text(ctx, GP.fmt(m.thr, 3) + "명령/ns", w - 18, ys - 9, { size: 12, weight: 700, color: P.compute, align: "right", baseline: "middle" });
+      K.text(ctx, "−8 ns", x0, ys + 30, { size: 11, color: P.faint, align: "left", baseline: "middle" }); K.text(ctx, "지금", w - 18, ys + 30, { size: 11, color: P.faint, align: "right", baseline: "middle" });
       const thr = [], inf = [], lat = [];
       for (let n = 1; n <= 20; n++) { const r = pipeModel({ T, tov, n, W }); thr.push([n, r.thr]); inf.push([n, r.f]); lat.push([n, r.lat / 1000]); }
-      const ymax = Math.max(1, Math.ceil(Math.max.apply(null, inf.map((p) => p[1])) * 1.1));
-      const b1 = narrow ? { x: 52, y: 26, w: w - 66, h: (h - 110) / 2 } : { x: 52, y: 26, w: (w - 120) * 0.6, h: h - 70 };
-      const b2 = narrow ? { x: 52, y: b1.y + b1.h + 70, w: w - 66, h: (h - 110) / 2 } : { x: b1.x + b1.w + 62, y: 26, w: w - (b1.x + b1.w + 62) - 12, h: h - 70 };
+      const ymax = Math.max(1, Math.ceil(Math.max.apply(null, inf.map((p) => p[1])) * 1.1)), y1 = hs + 28, room = h - y1 - 44;
+      const b1 = narrow ? { x: 46, y: y1, w: w - 60, h: (room - 62) / 2 } : { x: 46, y: y1, w: (w - 116) * 0.58, h: room };
+      const b2 = narrow ? { x: 46, y: b1.y + b1.h + 62, w: w - 60, h: (room - 62) / 2 } : { x: b1.x + b1.w + 58, y: y1, w: w - (b1.x + b1.w + 58) - 14, h: room };
       GP.chart(ctx, b1, {
         x: [1, 20], y: [0, ymax], xLabel: "깊이 n", yLabel: "처리량(명령/ns)",
         series: [{ data: inf, color: P.faint, dash: [4, 4], width: 1.4, label: "워프 무한(= 클럭)" }, { data: thr, color: P.compute, width: 2.4, label: "W = " + W }],
-        vlines: [{ x: n0, color: P.warn }], points: [{ x: n0, y: pipeModel({ T, tov, n: n0, W }).thr, color: P.compute, r: 4 }], legend: "above",
+        vlines: [{ x: n0, color: P.warn }], points: [{ x: n0, y: m.thr, color: P.compute, r: 4 }], legend: "above",
       });
       GP.chart(ctx, b2, {
         x: [1, 20], y: [0, Math.ceil((T + 20 * tov) / 1000 + 0.5)], xLabel: "깊이 n", yLabel: "지연(ns)",
-        series: [{ data: lat, color: P.clock, width: 2.2, label: "명령 지연" }], vlines: [{ x: n0, color: P.warn }], legend: "above",
+        series: [{ data: lat, color: P.clock, width: 2.2, label: "명령 지연" }], vlines: [{ x: n0, color: P.warn }], points: [{ x: n0, y: m.lat / 1000, color: P.clock, r: 4 }], legend: "above",
       });
-    }, { height: (w) => (w < NARROW ? 420 : 250) });
+    }, { height: (w) => (w < 460 ? 590 : 470) });
+    SimKit.animate(cv, (dt) => { tNow += dt * 0.8; if (tNow > 1e4) tNow = 10; });
   })();
 })();
 </script>

@@ -116,7 +116,7 @@
         <div class="stat"><span class="k">R(λ₀) 공식 / TMM</span><span class="v" id="o-sg-r">—</span></div>
         <div class="stat"><span class="k">가시광 평균 R (맨 기판)</span><span class="v" id="o-sg-avg">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① '공기/Si'에서 n₁ = 1.46(SiO₂)은 37% → 약 10%까지만 줄지만, n₁ ≈ 2.02(Si₃N₄)로 올리면 λ₀에서 거의 0이 된다. ② '산화막/Si'로 바꾸면 SiO₂ 막은 아무 효과가 없고(같은 재료), 2.4 이상이 필요하다. ③ 두께 배수를 3, 5로 올리면(3/4, 5/4 파장 막) λ₀에서는 여전히 최소지만 V자 골이 좁아져 대역이 줄어든다. 실리콘은 분산(n이 400 nm에서 5.6, 1000 nm에서 3.6)이 커서 한 층으로는 전 대역을 덮을 수 없다.</div>
+      <div class="sim-note">왼쪽은 막 단면에 λ₀ 빛의 파동을 실제 두께 비율로 겹쳐 그린 것이다. 윗면에서 되돌아온 파동(청록)과 막 속을 다녀온 파동(보라)의 마루와 골이 엇갈릴수록 합(빨강)이 작아진다. 화살표 그림은 같은 두 진폭을 이은 것이고, 빨간 화살 길이의 제곱이 반사율이다. 원판은 고른 백색광 아래에서 보이는 반사색으로, 아래 스펙트럼에서 색칠한 부분을 눈의 감도로 더해 구했다. 해볼 것: ① '공기/Si'에서 n₁ = 1.46(SiO₂)은 37% → 약 10%까지만 줄지만, n₁ ≈ 2.02(Si₃N₄)로 올리면 λ₀에서 거의 0이 된다. ② '산화막/Si'로 바꾸면 SiO₂ 막은 아무 효과가 없고(같은 재료), 2.4 이상이 필요하다. ③ 두께 배수를 3, 5로 올리면(3/4, 5/4 파장 막) λ₀에서는 여전히 최소지만 V자 골이 좁아져 대역이 줄어든다. 실리콘은 분산(n이 400 nm에서 5.6, 1000 nm에서 3.6)이 커서 한 층으로는 전 대역을 덮을 수 없다.</div>
     </div>
   </section>
 
@@ -785,44 +785,106 @@
   /* =================================================== Sim 1: single layer AR */
   (function () {
     let cv;
-    const sub = SB.seg("sg-sub", () => cv && cv.redraw());
-    const gN = SB.range("sg-n", (v) => v.toFixed(2), () => cv && cv.redraw());
-    const gL = SB.range("sg-l", (v) => v + " nm", () => cv && cv.redraw());
-    const gM = SB.range("sg-m", (v) => "×" + v.toFixed(2), () => cv && cv.redraw());
+    const sub = SB.seg("sg-sub", () => solve());
+    const gN = SB.range("sg-n", (v) => v.toFixed(2), () => solve());
+    const gL = SB.range("sg-l", (v) => v + " nm", () => solve());
+    const gM = SB.range("sg-m", (v) => "×" + v.toFixed(2), () => solve());
     const CFG = { airglass: ["air", "BK7"], airsi: ["air", "Si"], oxsi: ["SiO2", "Si"] };
-    function draw(ctx, w, h) {
-      const P = SB.palette();
-      const [m0, ms] = CFG[sub()];
-      const n1 = gN(), l0 = gL(), d = (gM() * l0) / (4 * n1);
-      const bare = [], coat = [];
+    const K = SimKit;
+    // 고른 백색광 아래 반사색: CIE 1931 등색 함수의 가우시안 근사로 R(λ)를 적분한다
+    const lobe = (l, m, a, b) => Math.exp(-0.5 * Math.pow((l - m) * (l < m ? a : b), 2));
+    const CMF = []; let Yw = 0;
+    for (let l = 400; l <= 700; l += 10) {
+      const c = [1.056 * lobe(l, 599.8, 0.0264, 0.0323) + 0.362 * lobe(l, 442, 0.0624, 0.0374) - 0.065 * lobe(l, 501.1, 0.049, 0.0382), 0.821 * lobe(l, 568.8, 0.0213, 0.0247) + 0.286 * lobe(l, 530.9, 0.0613, 0.0322), 1.217 * lobe(l, 437, 0.0845, 0.0278) + 0.681 * lobe(l, 459, 0.0385, 0.0725)];
+      CMF.push([l, c]); Yw += c[1];
+    }
+    function reflColor(Rf) {
+      let X = 0, Y = 0, Z = 0; CMF.forEach(([l, c]) => { const r = Rf(l); X += r * c[0]; Y += r * c[1]; Z += r * c[2]; });
+      X /= Yw; Y /= Yw; Z /= Yw;
+      const lin = [3.2406 * X * 0.95 - 1.5372 * Y - 0.4986 * Z * 1.089, -0.9689 * X * 0.95 + 1.8758 * Y + 0.0415 * Z * 1.089, 0.0557 * X * 0.95 - 0.204 * Y + 1.057 * Z * 1.089];
+      return "rgb(" + lin.map((v) => { v = K.clamp(v, 0, 1); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)); }).join(",") + ")";
+    }
+    let S = null, ph = 0.7;
+    function solve() {
+      const [m0, ms] = CFG[sub()], n1 = gN(), l0 = gL(), d = (gM() * l0) / (4 * n1), bare = [], coat = [];
+      const Rb = (l) => OPT.tmm([{ m: m0 }, { m: ms }], l).R, Rc = (l) => OPT.tmm([{ m: m0 }, { m: n1, d }, { m: ms }], l).R;
       let avB = 0, avC = 0, cnt = 0, ymax = 0;
       for (let l = 350; l <= 1100; l += 4) {
-        const rb = OPT.tmm([{ m: m0 }, { m: ms }], l).R, rc = OPT.tmm([{ m: m0 }, { m: n1, d }, { m: ms }], l).R;
+        const rb = Rb(l), rc = Rc(l);
         bare.push([l, rb]); coat.push([l, rc]); ymax = Math.max(ymax, rb, rc);
         if (l >= 420 && l <= 680) { avB += rb; avC += rc; cnt++; }
       }
-      ymax = Math.min(1, Math.ceil(ymax * 10 + 0.3) / 10);
-      const box = { x: 54, y: 14, w: w - 70, h: h - 62 };
-      SB.chart(ctx, box, {
-        x: [350, 1100], y: [0, ymax], xLabel: "파장 λ (nm)", yLabel: "반사율 R",
-        bands: [{ x0: 420, x1: 680, color: "rgba(127,127,127,0.08)" }],
-        series: [{ data: bare, color: P.faint, width: 1.6, dash: [5, 4] }, { data: coat, color: P.accent, width: 2.4 }],
-        vlines: [{ x: l0, color: P.warn, label: "λ₀" }],
-      });
-      ctx.font = font(12); ctx.textAlign = "right"; ctx.textBaseline = "top";
-      ctx.fillStyle = P.faint; ctx.fillText("맨 기판 (점선)", box.x + box.w - 6, box.y + 4);
-      ctx.fillStyle = P.accent; ctx.fillText("n₁ = " + n1.toFixed(2) + ", d = " + d.toFixed(0) + " nm", box.x + box.w - 6, box.y + 20);
-      const n0 = nre(m0, l0), nsv = nre(ms, l0);
-      const ideal = Math.sqrt(n0 * nsv);
-      const Rf = Math.pow((n0 * nsv - n1 * n1) / (n0 * nsv + n1 * n1), 2);
-      const Rt = OPT.tmm([{ m: m0 }, { m: n1, d }, { m: ms }], l0).R;
+      const n0 = nre(m0, l0), nsv = nre(ms, l0), ideal = Math.sqrt(n0 * nsv);
+      const Rf = Math.pow((n0 * nsv - n1 * n1) / (n0 * nsv + n1 * n1), 2), Rt = Rc(l0);
+      // λ₀에서 윗면 반사 r1과 막을 다녀온 나머지 r2(안에서 여러 번 튄 몫 포함)
+      const r1 = (n0 - n1) / (n0 + n1), r12 = (n1 - nsv) / (n1 + nsv), D2 = 4 * PI * n1 * d / l0, cr = r12 * Math.cos(D2), ci = r12 * Math.sin(D2);
+      const dr = 1 + r1 * cr, di = r1 * ci, nr = r1 + cr, q = dr * dr + di * di, rt = [(nr * dr + ci * di) / q, (ci * dr - nr * di) / q];
+      S = { Rt, m0, ms, n1, l0, d, bare, coat, ymax: Math.min(1, Math.ceil(ymax * 10 + 0.3) / 10), n0, ns: nsv, r1, r2: [rt[0] - r1, rt[1]], rt, t01: 2 * n0 / (n0 + n1), t12: 2 * n1 / (n1 + nsv), cB: reflColor(Rb), cC: reflColor(Rc) };
       SB.stat("o-sg-d", d.toFixed(1) + "<small> nm</small>");
       SB.stat("o-sg-ideal", ideal.toFixed(2) + "<small> @λ₀</small>");
       const odd = Math.abs(gM() - Math.round(gM())) < 0.01 && Math.round(gM()) % 2 === 1;
       SB.stat("o-sg-r", (odd ? pct(Rf, 2) : "—") + " / " + pct(Rt, 2));
       SB.stat("o-sg-avg", pct(avB / cnt) + " → " + pct(avC / cnt));
+      if (cv) cv.redraw();
     }
-    cv = SB.canvas($("cv-single"), draw, { aspect: 0.62, minHeight: 300, maxHeight: 420 });
+    // 막 단면: 세로는 실제 비율, 칸마다 λ₀ 파동 하나씩
+    function waves(ctx, P, x, y, w, h) {
+      const s = Math.min(0.24, 88 / S.d), yt = y + h * 0.56, fh = S.d * s, yb = yt + fh, cw = w / 4, A = cw * 0.36, k0 = TAU * S.n0 / S.l0, k1 = TAU * S.n1 / S.l0, ks = TAU * S.ns / S.l0;
+      ctx.save(); K.rrect(ctx, x, y, w, h, 8); ctx.clip();
+      ctx.fillStyle = P.bg; ctx.fillRect(x, y, w, h);
+      if (S.m0 === "SiO2") K.block(ctx, x, y, w, yt - y, "oxide", { alpha: 0.55 });
+      K.block(ctx, x, yb, w, y + h - yb, S.ms === "Si" ? "si" : "glass");
+      const t = SB.clamp((S.n1 - 1.2) / 1.6, 0, 1); ctx.fillStyle = K.isDark() ? K.mix("#2b5d6b", "#8a5a1f", t) : K.mix("#a9dbe6", "#f0b45c", t); ctx.fillRect(x, yt, w, fh);
+      ctx.strokeStyle = P.text; ctx.globalAlpha = 0.6; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, yt); ctx.lineTo(x + w, yt); ctx.moveTo(x, yb); ctx.lineTo(x + w, yb); ctx.stroke(); ctx.globalAlpha = 1;
+      const wave = (i, col, ya, ye, f, lw) => { const cx = x + (i + 0.5) * cw; ctx.strokeStyle = col; ctx.lineWidth = lw || 2.2; ctx.beginPath(); for (let v = ya; v <= ye; v += 1) { const u = (v - yt) / s; ctx.lineTo(cx + A * f(u), v); } ctx.stroke(); };
+      ctx.setLineDash([2, 4]); ctx.strokeStyle = P.faint; ctx.lineWidth = 1; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(x + (i + 0.5) * cw, y + 24); ctx.lineTo(x + (i + 0.5) * cw, i === 1 || i === 3 ? yt : i === 2 ? yb : y + h); ctx.stroke(); } ctx.setLineDash([]);
+      const inc = SB.wl2rgb(Math.min(S.l0, 700));
+      const bl = (u, c) => K.clamp((u - c) * s / 12 + 0.5, 0, 1), amp = (u) => K.lerp(K.lerp(1, S.t01, bl(u, 0)), S.t01 * S.t12, bl(u, S.d));   // 경계에서 진폭이 바뀌는 자리는 12 px에 걸쳐 잇는다
+      wave(0, inc, y + 26, y + h, (u) => amp(u) * Math.cos((u < 0 ? k0 * u : u < S.d ? k1 * u : k1 * S.d + ks * (u - S.d)) - ph));
+      wave(1, P.accent, y + 26, yt, (u) => S.r1 * Math.cos(-k0 * u - ph));
+      const r2 = (k) => (u) => S.r2[0] * Math.cos(-k * u - ph) - S.r2[1] * Math.sin(-k * u - ph);
+      wave(2, P.accent2, y + 26, yt, r2(k0)); wave(2, P.accent2, yt, yb, r2(k1));
+      wave(3, P.bad, y + 26, yt, (u) => S.rt[0] * Math.cos(-k0 * u - ph) - S.rt[1] * Math.sin(-k0 * u - ph), 2.8);
+      K.arrow(ctx, x + 9, y + 30, x + 9, y + 54, { color: P.dim, width: 1.5 }); [1, 2, 3].forEach((i) => K.arrow(ctx, x + i * cw + 9, y + 54, x + i * cw + 9, y + 30, { color: P.dim, width: 1.5 }));
+      ctx.restore(); ctx.strokeStyle = P.border; ctx.lineWidth = 1; K.rrect(ctx, x, y, w, h, 8); ctx.stroke();
+      [["입사", P.text], ["윗면 반사", P.accent], ["아랫면 반사", P.accent2], ["합 = 반사", P.bad]].forEach(([s1, c], i) => K.text(ctx, s1, x + (i + 0.5) * cw, y + 8, { size: 11, weight: 650, color: c, align: "center", baseline: "top", halo: true }));
+      K.text(ctx, "막 n_1 = " + S.n1.toFixed(2) + ", d = " + S.d.toFixed(0) + " nm", x + w - 6, fh > 20 ? yt + fh / 2 : yb + 11, { size: 11, weight: 650, color: P.text, align: "right", baseline: "middle", halo: true });
+      K.text(ctx, S.ms === "Si" ? "실리콘" : "유리 (BK7)", x + w - 6, y + h - 10, { size: 11, weight: 650, color: P.text, align: "right", baseline: "middle", halo: true });
+    }
+    function disc(ctx, P, cx, cy, r, col, label) {
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0.5 * PI + 0.09, 2.5 * PI - 0.09); ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+      const g = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r); g.addColorStop(0.32, "rgba(255,255,255,0)"); g.addColorStop(0.45, "rgba(255,255,255,.16)"); g.addColorStop(0.58, "rgba(255,255,255,0)"); ctx.fillStyle = g; ctx.fill();
+      ctx.strokeStyle = P.dim; ctx.lineWidth = 1.2; ctx.stroke(); K.text(ctx, label, cx, cy + r + 13, { size: 11, weight: 600, color: P.dim, align: "center", baseline: "middle" });
+    }
+    function phasor(ctx, P, cx, cy, R) {
+      const k = R / 0.7; ctx.lineWidth = 1; [0.25, 0.5, 0.7].forEach((v) => { ctx.strokeStyle = P.grid; ctx.beginPath(); ctx.arc(cx, cy, v * k, 0, TAU); ctx.stroke(); });
+      ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+      const p1 = [cx + S.r1 * k, cy], p2 = [cx + S.rt[0] * k, cy - S.rt[1] * k], flat = Math.abs(p2[1] - cy) < 6 ? 5 : 0;
+      K.arrow(ctx, cx, cy - flat, p1[0], cy - flat, { color: P.accent, width: 2.6 }); K.arrow(ctx, p1[0], cy, p2[0], p2[1], { color: P.accent2, width: 2.6 }); K.arrow(ctx, cx, cy + flat, p2[0], p2[1] + flat, { color: P.bad, width: 2.6 });
+      if (Math.hypot(p2[0] - cx, p2[1] - cy) < 4) { ctx.beginPath(); ctx.arc(cx, cy, 4, 0, TAU); ctx.fillStyle = P.bad; ctx.fill(); }
+      K.text(ctx, "|r|^2 = " + (100 * S.Rt).toFixed(1) + " %", cx, cy + R + 13, { size: 11, weight: 650, color: P.bad, align: "center", baseline: "middle" });
+    }
+    function draw(ctx, w, h) {
+      if (!S) return;
+      const P = SB.palette(), nar = w < 460, sw = nar ? w - 16 : Math.round(w * 0.58), sh = nar ? 224 : 246;
+      K.caption(ctx, "막의 단면과 λ₀ 파동 (세로는 실제 비율)", 10, 6); waves(ctx, P, 8, 24, sw, sh);
+      const rx = nar ? 8 : sw + 22, rw = w - rx - 10, ry = nar ? 24 + sh + 14 : 6;
+      if (nar) { const r = 36, cy = ry + 58; K.caption(ctx, "백색광 아래 색", rx + 2, ry); disc(ctx, P, rx + 40, cy, r, S.cB, "맨 기판"); disc(ctx, P, rx + 124, cy, r, S.cC, "코팅"); K.caption(ctx, "반사 진폭의 합", rx + 196, ry); phasor(ctx, P, rx + 252, cy, 38); }
+      else { const r = Math.min(42, rw / 4.6); K.caption(ctx, "백색광 아래 색", rx, ry); disc(ctx, P, rx + rw * 0.25, ry + 24 + r, r, S.cB, "맨 기판"); disc(ctx, P, rx + rw * 0.75, ry + 24 + r, r, S.cC, "코팅"); const py = ry + 2 * r + 60; K.caption(ctx, "반사 진폭의 합 (λ₀)", rx, py); phasor(ctx, P, rx + rw / 2, py + 66, 44); }
+      const top = nar ? ry + 134 : 24 + sh + 34, box = { x: 54, y: top, w: w - 70, h: h - top - 46 };
+      SB.chart(ctx, box, {
+        x: [350, 1100], y: [0, S.ymax], xLabel: "파장 λ (nm)", yLabel: "반사율 R",
+        series: [{ data: S.bare, color: P.faint, width: 1.6, dash: [5, 4], label: "맨 기판" }, { data: S.coat, color: P.accent, width: 2.4, label: "코팅" }],
+        vlines: [{ x: S.l0, color: P.warn, label: "λ₀" }], points: [{ x: S.l0, y: S.Rt, color: P.bad, r: 4 }], legend: "above",
+        after: (c, A) => {   // 눈이 보는 만큼 곡선 아래를 그 파장의 색으로 칠한다
+          c.globalAlpha = 0.32; for (let i = 1; i < S.coat.length; i++) { const [l, r] = S.coat[i]; if (l < 400 || l > 700) continue; c.fillStyle = SB.wl2rgb(l); const xa = Math.round(A.X(l - 4)), xb = Math.round(A.X(l)); c.fillRect(xa, A.Y(r), xb - xa, A.Y(0) - A.Y(r)); }
+          c.globalAlpha = 1;
+        },
+      });
+    }
+    solve();
+    cv = SB.canvas($("cv-single"), draw, { height: (w) => (w < 460 ? 600 : 490) });
+    K.animate(cv, (dt) => { ph = (ph + Math.min(dt, 0.1) * 2.6) % TAU; });
   })();
 
   /* =================================================== Sim 2: admittance locus */

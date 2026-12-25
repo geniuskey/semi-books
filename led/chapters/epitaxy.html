@@ -154,7 +154,7 @@
         <div class="stat"><span class="k">물질 전달 한계 G_mt</span><span class="v" id="mo-gm">—</span></div>
         <div class="stat"><span class="k">실제 성장 속도</span><span class="v" id="mo-g">—</span></div>
       </div>
-      <div class="sim-note">위에서 내려오는 점은 TMGa 분자, 아래의 색 띠는 경계층(두께는 화면 비율로 과장). 오른쪽 그래프는 경계층 안 농도 C(z)/C_b. 운반 기체 H₂, 전체 유량 60 slm. 해볼 것: ① 기본값(1,050 °C, 300 Torr, 1,000 rpm, TMGa 160 µmol/min): δ ≈ 0.36 cm, 물질 전달 한계 약 2.74 µm/h, 분해를 빼면 약 2.63 µm/h — LX 표의 2–3 µm/h. ② 회전을 100 rpm으로 내리면 경계층이 두꺼워져 약 1.2 µm/h, 1,500 rpm이면 약 3.2 µm/h(G ∝ √ω 근처). ③ 온도를 900–1,100 °C로 움직여도 성장 속도는 몇 %만 변한다. 물질 전달 제한 영역이 두께 균일도에 유리한 이유다.</div>
+      <div class="sim-note">샤워헤드와 서셉터 사이 2 cm를 옆에서 본 단면이다. TMGa(파란 점)가 흐름을 타고 내려오다 점선 아래 경계층에서는 확산으로만 웨이퍼에 닿는다(보라 반짝임이 성장). 닿지 못한 몫은 회색으로 바뀌어 옆으로 빠진다. 파란 바탕의 짙기와 오른쪽 곡선은 같은 높이축의 농도 C(z)/C<sub>b</sub>다. 해볼 것: ① 기본값(1,050 °C, 300 Torr, 1,000 rpm, TMGa 160 µmol/min): δ ≈ 0.36 cm, 물질 전달 한계 2.74 µm/h, 분해를 빼면 2.63 µm/h로 LX 표의 2–3 µm/h 안이다. ② 회전을 100 rpm으로 내리면 경계층이 0.82 cm로 두꺼워져 한계가 1.20 µm/h, 1,500 rpm이면 3.24 µm/h다(G ∝ √ω 근처). ③ 온도를 900–1,100 °C로 움직여도 성장 속도는 2.5–2.6 µm/h로 몇 %만 변한다. 물질 전달 제한 영역이 두께 균일도에 유리한 이유다. ④ 500 °C로 내리면 닿은 분자 대부분이 반응하지 못하고 튕겨 나가 0.4 µm/h로 떨어진다(반응 제한). (운반 기체 H₂, 전체 유량 60 slm. 높이는 실제 비율, 회전과 입자 속도는 느리게 그렸다. 농도 곡선은 표면 농도가 0인 물질 전달 제한 조건이다.)</div>
     </div>
   </section>
 
@@ -796,60 +796,98 @@
   /* ================================================================ 1. 회전 디스크 반응기 */
   (function () {
     var el = $("mo-cv"); if (!el) return;
-    var cv, rd = function () { if (cv) cv.redraw(); };
+    var cv, rd = function () { update(); };
     var gR = LD.range("mo-rpm", function (v) { return v + " rpm"; }, rd);
     var gP = LD.range("mo-p", function (v) { return v + " Torr"; }, rd);
     var gF = LD.range("mo-f", function (v) { return v + " µmol/min"; }, rd);
     var gT = LD.range("mo-t", function (v) { return v + " °C"; }, rd);
-    var run = $("mo-run"), parts = [], phase = 0, rnd = RNG(21), flashes = [];
+    // 장면: 높이 0–2 cm(실제 비율)의 반응기 단면. 바탕색과 오른쪽 곡선이 모두 C/C_b다.
+    // 입자: 경계층 위에서는 회전이 빨아들이는 속도(∝ √ω 근사)로 내려오고, 경계층 안에서는 C(z)가 직선이 되도록 속도 ∝ δ/z로 확산한다. 도달률이 G_mt에 비례한다.
+    var K = window.SimKit, run = $("mo-run"), parts = [], phase = 0, rnd = K.rng(21), flashes = [], off = [], cur = null, ups = 0;
     function opts() { return { rpm: gR(), P: gP(), tmga: gF(), T: gT() }; }
+    function born(p) { p.x = rnd(); p.y = rnd() * 0.02; p.s = 0; p.h = rnd(); p.f = undefined; return p; }
+    function step(dt) {
+      var m = cur.m, g = cur.g, bl = Math.min(1, m.delta / EPI.Hgap), w = Math.max(0, cur.o.rpm) * 2 * Math.PI / 60;
+      phase += dt * (w / 40);
+      var v = 0.22 + 0.034 * Math.sqrt(w), u0 = cur.o.tmga > 0 ? 6 * m.G / cur.o.tmga : 0, N = Math.round(cur.o.tmga * 0.75), stick = m.G > 0 ? K.clamp(g.Gs / m.G, 0, 1) : 0;
+      while (parts.length < N) { var q = born({}); q.y = -rnd() * 1.2; parts.push(q); }
+      if (parts.length > N) parts.length = N;
+      parts.forEach(function (p) {
+        if (p.s === 0) { p.y += v * dt * (p.y > 0 ? 1 : 1.2); p.x += (p.x - 0.5) * dt * 0.25 * Math.max(0, p.y); if (p.y >= 1 - bl - p.h * 0.16) { if (p.f === undefined) p.f = rnd() < u0 / v; if (!p.f) { p.s = 2; p.q = 1 - bl * (1.05 - 0.75 * p.h); } else if (p.y >= 1 - bl) p.s = 1; } }
+        else if (p.s === 1) { var z = Math.max(0.03 * bl, 1 - p.y); p.y += dt * u0 * bl / z; p.x += (rnd() - 0.5) * 0.35 * Math.sqrt(dt) * 0.3 + (p.x - 0.5) * dt * 0.08; if (p.y >= 1) { if (rnd() < stick) { flashes.push({ x: p.x, a: 1 }); born(p); } else { p.s = 2; p.q = 1 - 0.4 * bl; } } }
+        else { p.x += ((p.x - 0.5) * 1.4 + (p.x < 0.5 ? -0.12 : 0.12)) * dt * (0.5 + v); p.y += (p.q - p.y) * Math.min(1, dt * 2.5); }
+        if (p.x < -0.04 || p.x > 1.04) born(p);
+      });
+      ups += dt * 4.5 * g.Gd; while (ups > 1) { ups -= 1; off.push({ x: 0.12 + 0.76 * rnd(), y: 1 }); }
+      off.forEach(function (p) { p.y -= dt * 0.3; p.x += (p.x - 0.5) * dt * 0.7; }); off = off.filter(function (p) { return p.y > 1 - bl * 1.3 && p.x > 0 && p.x < 1; });
+      flashes.forEach(function (f) { f.a -= dt * 1.1; }); flashes = flashes.filter(function (f) { return f.a > 0; });
+    }
+    function reactor(ctx, x, y, w, h, nar) {
+      K.stage(ctx, x, y, w, h, "vacuum");
+      var m = cur.m, g = cur.g, o = cur.o, pw = nar ? 74 : 112, rx = x + 40, rw = w - 40 - pw - 26, top = y + 38, sus = y + h - 58, H = sus - top, bl = Math.min(1, m.delta / EPI.Hgap);
+      var tx = { size: 11.5, weight: 600, color: "#dfe7f5", align: "left", baseline: "middle" };
+      // 농도 바탕
+      var gd = ctx.createLinearGradient(0, top, 0, sus), CB = "#4f9dff", full = K.clamp(o.tmga / 400, 0, 1) * 0.42 + (o.tmga > 0 ? 0.08 : 0);
+      gd.addColorStop(0, K.alpha(CB, full)); gd.addColorStop(K.clamp(1 - bl, 0, 0.999), K.alpha(CB, full)); gd.addColorStop(1, K.alpha(CB, 0)); ctx.fillStyle = gd; ctx.fillRect(rx, top, rw, H);
+      // 서셉터(위에서 비스듬히 본 원판)
+      var ry = 17, hot = K.clamp((o.T - 450) / 750, 0, 1), hc = K.mix("#7a1f14", "#ffab4a", hot), cx = rx + rw / 2, cy = sus + 6;
+      ctx.fillStyle = "#33405a"; ctx.fillRect(cx - 10, cy + 18, 20, Math.max(0, y + h - 1 - (cy + 18)));
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); K.glow(ctx, cx, cy + 6, rw * 0.62, hc, 0.12 + 0.3 * hot); ctx.restore();
+      var sg = ctx.createLinearGradient(0, cy, 0, cy + 24); sg.addColorStop(0, K.mix(hc, "#000000", 0.35)); sg.addColorStop(1, K.mix(hc, "#000000", 0.72));
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(cx, cy + 14, rw / 2, ry, 0, 0, Math.PI); ctx.lineTo(cx - rw / 2, cy); ctx.lineTo(cx + rw / 2, cy); ctx.fill(); ctx.fillRect(cx - rw / 2, cy, rw, 14);
+      ctx.fillStyle = K.mix(hc, "#000000", 0.25); ctx.beginPath(); ctx.ellipse(cx, cy, rw / 2, ry, 0, 0, 6.2832); ctx.fill();
+      var wf = []; for (var k = 0; k < 6; k++) { var a = phase + (k * Math.PI) / 3; wf.push([cx + Math.cos(a) * rw * 0.33, cy + Math.sin(a) * ry * 0.62]); }
+      wf.forEach(function (q) { ctx.fillStyle = K.mix("#c9b3ff", hc, 0.25); ctx.beginPath(); ctx.ellipse(q[0], q[1], rw * 0.125, ry * 0.3, 0, 0, 6.2832); ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 0.8; ctx.stroke(); });
+      // 샤워헤드
+      K.block(ctx, rx - 6, top - 14, rw + 12, 14, "metal", { r: 3 }); ctx.fillStyle = "#0b1220"; for (k = 0; k < Math.floor(rw / 14); k++) ctx.fillRect(rx + 6 + k * 14, top - 5, 3, 5);
+      // 유선: 내려와 옆으로 빠지는 흐름
+      ctx.strokeStyle = "rgba(190,215,255,.16)"; ctx.lineWidth = 1.1;
+      [-0.42, -0.3, -0.18, -0.07, 0.07, 0.18, 0.3, 0.42].forEach(function (u) { ctx.beginPath(); for (var q = 0; q <= 40; q++) { var f = q / 40, yy = f * (1 - bl * 0.45), sp = u * (1 + 0.5 * f * f + 1.4 * Math.pow(f, 9)); if (Math.abs(sp) > 0.5) break; q ? ctx.lineTo(cx + sp * rw, top + yy * H) : ctx.moveTo(cx + sp * rw, top + yy * H); } ctx.stroke(); });
+      // 경계층
+      var by = sus - bl * H; ctx.strokeStyle = "#8fd0ff"; ctx.lineWidth = 1.4; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(rx, by); ctx.lineTo(x + w - 12, by); ctx.stroke(); ctx.setLineDash([]);
+      ctx.save(); ctx.beginPath(); ctx.rect(rx, top, rw, H + 24); ctx.clip();
+      parts.forEach(function (p) { if (p.y < 0) return; K.ball(ctx, rx + p.x * rw, top + p.y * H + (p.y > 0.97 ? 4 : 0), 2.7, p.s === 2 ? "#7f8ea8" : "#58b0ff"); });
+      flashes.forEach(function (f) { K.glow(ctx, rx + f.x * rw, cy, 4 + 10 * f.a, "#c79bff", f.a); K.ball(ctx, rx + f.x * rw, cy, 2.6, "#b98cff"); });
+      off.forEach(function (p) { K.ball(ctx, rx + p.x * rw, top + p.y * H, 2.4, "#ff9d4d"); });
+      ctx.restore();
+      // 높이 눈금
+      ctx.strokeStyle = "rgba(223,231,245,.6)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(rx - 5, top); ctx.lineTo(rx - 5, sus); ctx.stroke();
+      [0, 1, 2].forEach(function (z) { var yy = sus - (z / EPI.Hgap) * H; ctx.beginPath(); ctx.moveTo(rx - 9, yy); ctx.lineTo(rx - 5, yy); ctx.stroke(); K.text(ctx, z + (z === 2 ? " cm" : ""), rx - 11, yy + (z === 2 ? 0 : 0), { size: 11, color: "#b9c6dc", align: "right", baseline: "middle" }); });
+      // 농도 곡선(같은 높이축)
+      var px = x + w - pw - 10; ctx.fillStyle = "rgba(255,255,255,.04)"; ctx.fillRect(px, top, pw, H); ctx.strokeStyle = "rgba(223,231,245,.35)"; ctx.strokeRect(px + 0.5, top + 0.5, pw, H);
+      ctx.strokeStyle = CB; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(px, sus); ctx.lineTo(px + pw * 0.92, by); ctx.lineTo(px + pw * 0.92, top); ctx.stroke();
+      K.text(ctx, "C/C_b", px + pw / 2, top - 9, Object.assign({}, tx, { align: "center" }));
+      K.text(ctx, "0", px, sus + 11, { size: 11, color: "#b9c6dc", align: "center", baseline: "middle" }); K.text(ctx, "1", px + pw * 0.92, sus + 11, { size: 11, color: "#b9c6dc", align: "center", baseline: "middle" });
+      var above = by - top > 24; K.text(ctx, "δ " + m.delta.toFixed(2) + " cm", above ? px + pw * 0.92 - 6 : px + 5, above ? by - 10 : by + 14, Object.assign({}, tx, { align: above ? "right" : "left", color: "#a9dcff" }));
+      // 이름표
+      K.text(ctx, nar ? "H₂ + TMGa + NH₃" : "H₂ + TMGa + NH₃ (샤워헤드)", rx - 4, y + 13, tx);
+      K.text(ctx, o.T + " °C · " + o.rpm + " rpm", x + 12, y + h - 13, Object.assign({}, tx, { color: "#ffd0a0" }));
+      if (!nar) K.text(ctx, "GaN 성장 " + g.G.toFixed(2) + " µm/h", x + w - 12, y + h - 13, Object.assign({}, tx, { color: "#d8c2ff", align: "right" }));
+      else K.text(ctx, g.G.toFixed(2) + " µm/h", x + w - 12, y + h - 13, Object.assign({}, tx, { color: "#d8c2ff", align: "right" }));
+    }
     cv = LD.canvas(el, function (ctx, w, h) {
-      var P = LD.palette(), o = opts(), m = mtGrowth(o), g = growthRate(o);
-      var narrow = w < 520, rw = narrow ? w - 16 : w * 0.66, x0 = 8, top = 26, sus = h - 46, head = top + 14;
-      ctx.fillStyle = P.surface; ctx.fillRect(x0, top, rw, 12);
-      ctx.strokeStyle = P.border; ctx.strokeRect(x0, top, rw, 12);
-      LD.text(ctx, "샤워헤드 / 주입구", x0 + 6, top - 8, { size: 12, color: P.dim });
-      var bl = Math.min(1, m.delta / EPI.Hgap) * (sus - head);
-      ctx.fillStyle = LD.alpha(P.accent2, 0.16); ctx.fillRect(x0, sus - bl, rw, bl);
-      ctx.strokeStyle = LD.alpha(P.accent2, 0.8); ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x0, sus - bl); ctx.lineTo(x0 + rw, sus - bl); ctx.stroke(); ctx.setLineDash([]);
-      LD.text(ctx, "경계층 δ = " + m.delta.toFixed(2) + " cm", x0 + rw - 6, sus - bl - 6, { size: 12, color: P.text, align: "right", halo: true });
-      ctx.fillStyle = LD.alpha(P.heat, 0.55); ctx.fillRect(x0, sus, rw, 18);
-      for (var k = 0; k < 3; k++) LD.matRect(ctx, x0 + rw * (0.1 + k * 0.3), sus - 5, rw * 0.22, 5, "sapph");
-      ctx.strokeStyle = P.text; ctx.lineWidth = 2;
-      for (k = 0; k < 8; k++) { var xx = x0 + ((phase * 0.15 + k / 8) % 1) * rw; ctx.beginPath(); ctx.moveTo(xx, sus + 6); ctx.lineTo(xx + 8, sus + 6); ctx.stroke(); }
-      ctx.lineWidth = 1;
-      LD.text(ctx, "서셉터 " + o.T + " °C · " + o.rpm + " rpm", x0 + 6, sus + 34, { size: 12, color: P.dim });
-      parts.forEach(function (p) { ctx.fillStyle = P.elec; ctx.beginPath(); ctx.arc(x0 + p.x * rw, head + p.y * (sus - head), 2.4, 0, 7); ctx.fill(); });
-      flashes.forEach(function (f) { ctx.fillStyle = LD.alpha(P.accent, f.a); ctx.beginPath(); ctx.arc(x0 + f.x * rw, sus - 2, 4, 0, 7); ctx.fill(); });
-      var box = narrow ? null : { x: w * 0.66 + 54, y: top, w: w * 0.34 - 66, h: sus - top };
-      if (box) {
-        var d = [], z;
-        for (z = 0; z <= EPI.Hgap; z += 0.02) d.push([Math.min(1, z / m.delta), z]);
-        LD.chart(ctx, box, { x: [0, 1.05], y: [0, EPI.Hgap], xLabel: "C/C_b", yLabel: "높이 z (cm)", series: [{ data: d, color: P.elec, width: 2.4 }], hlines: [{ y: m.delta, color: P.accent2, dash: [5, 4], label: "δ" }] });
-      }
+      if (!cur) return;
+      var P = LD.palette(), nar = w < 460, sh = nar ? 268 : 282, by = 6 + sh + 28;
+      reactor(ctx, 6, 6, w - 12, sh, nar);
+      var ym = Math.max(0.5, Math.ceil(Math.max(cur.curve[cur.curve.length - 1][1], 0.1) * 1.12 * 2) / 2);
+      LD.chart(ctx, { x: 50, y: by, w: w - 50 - 20, h: h - by - 44 }, { x: [0, 1500], y: [0, ym], xLabel: "회전 속도 (rpm)", yLabel: "성장 속도 (µm/h)",
+        series: [{ data: cur.curve, color: P.accent2, width: 1.8, dash: [6, 4], label: "물질 전달 한계 G_{mt}" }, { data: cur.real, color: P.accent, width: 2.8, label: "실제 성장 속도" }],
+        points: [{ x: cur.o.rpm, y: cur.g.G, color: P.accent, r: 6 }], legend: "above" });
+    }, { height: function (w) { return w < 460 ? 500 : 500; } });
+    function update() {
+      var o = opts(), m = mtGrowth(o), g = growthRate(o), a = [], b = [];
+      for (var r = 0; r <= 1500; r += 25) { var q = Object.assign({}, o, { rpm: r }); a.push([r, mtGrowth(q).G]); b.push([r, growthRate(q).G]); }
+      cur = { o: o, m: m, g: g, curve: a, real: b };
       LD.stat("mo-d", m.delta.toFixed(3) + " cm");
       LD.stat("mo-x", sci(m.x, 2));
       LD.stat("mo-dn", m.D.toFixed(1) + " · " + m.nu.toFixed(1) + " cm²/s");
       LD.stat("mo-gm", m.G.toFixed(2) + " µm/h");
       LD.stat("mo-g", g.G.toFixed(2) + " µm/h · " + (g.regime === "kin" ? "반응 제한" : g.regime === "des" ? "탈착" : "물질 전달"));
-    }, { height: function (w) { return w < 520 ? 300 : Math.min(380, Math.max(280, w * 0.46)); } });
-    LD.loop(el, function (dt) {
-      if (!run.checked) return;
-      var o = opts(), m = mtGrowth(o), bl = Math.min(1, m.delta / EPI.Hgap), w = Math.max(0, o.rpm) * 2 * Math.PI / 60;
-      phase += dt * (0.3 + w / 30);
-      var nNew = dt * o.tmga * 0.25;
-      while (nNew > 0) { if (rnd() < nNew) parts.push({ x: rnd(), y: 0 }); nNew -= 1; }
-      var v = 0.25 + w / 300;
-      parts.forEach(function (p) {
-        var inBL = p.y > 1 - bl;
-        if (inBL) { p.y += dt * (0.08 + 0.5 * (1 - bl)) + (rnd() - 0.5) * 0.02; p.x += (p.x - 0.5) * dt * 0.6 + (rnd() - 0.5) * 0.01; }
-        else p.y += dt * v;
-      });
-      parts = parts.filter(function (p) { if (p.y >= 1) { flashes.push({ x: p.x, a: 0.9 }); return false; } return p.x > 0 && p.x < 1; });
-      if (parts.length > 400) parts.splice(0, parts.length - 400);
-      flashes.forEach(function (f) { f.a -= dt * 2; }); flashes = flashes.filter(function (f) { return f.a > 0; });
-      cv.redraw();
-    });
+      if (K.still || !run.checked) warm(); cv.redraw();
+    }
+    function warm() { parts = []; flashes = []; off = []; for (var i = 0; i < 260; i++) step(0.03); }
+    update(); warm(); cv.redraw();
+    K.animate(cv, function (dt) { if (run.checked) step(dt); });
   })();
 
   /* ================================================================ 2. 성장 영역 */

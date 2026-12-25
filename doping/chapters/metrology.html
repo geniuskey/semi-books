@@ -66,7 +66,7 @@
         <div class="stat"><span class="k">컨덕턴스 절반이 쌓이는 깊이</span><span class="v" id="rs-o-h">—</span></div>
       </div>
       <div class="sim-note">해볼 것: ① DB-20 플래시. 컨덕턴스의 대부분이 표면 10 nm 안에서 쌓인다. 접합 근처의 꼬리는 농도는 낮고 이동도는 높지만 거의 기여하지 않는다. ② 스파이크로 바꾼다. 활성 지붕은 낮지만 두꺼워서 면저항이 비슷하거나 낮다. 면저항만 보고는 접합 깊이를 알 수 없다. ③ 직접 만들기에서 농도를 열 배 올린다(2×10¹⁹ → 2×10²⁰). 면저항은 열 배가 아니라 8배 남짓만 준다. 이동도가 함께 떨어지기 때문이다. ④ n형으로 바꾼다. 같은 분포에서 면저항이 약 1.5배 작다(DB-20 플래시 약 290 → 190 Ω/□, 직접 만들기 기본값 약 430 → 280 Ω/□). 진한 쪽에서 전자와 정공의 이동도 차이가 1.5배 정도로 줄기 때문이다.</div>
-      <div class="sim-note model">이동도는 300 K 코헤이-토머스형 경험식(전체 이온화 불순물 = 활성 + 바탕), 바탕(반대형 10¹⁸ cm⁻³)을 뺀 순 농도를 접합까지 적분했다. DB-20 분포는 11~13장의 어닐 모델 결과(Ge PAI, 탄소, TED 포함)다. 4점 탐침 식은 무한히 넓고 얇은 층, 같은 간격의 탐침을 가정한다.</div>
+      <div class="sim-note model">왼쪽은 4점 탐침을 댄 웨이퍼 단면이고 오른쪽 세 그래프와 깊이 축을 함께 쓴다. 바깥 두 탐침이 전류를 흘리고 안쪽 두 탐침이 전압을 읽는다. 흐르는 점(캐리어)의 깊이는 순 농도 분포에서, 빠르기는 그 깊이의 이동도에서 정했다. 노란 점선은 컨덕턴스의 절반이 쌓이는 깊이, 그 아래 점선은 접합이다. 이동도는 300 K 코헤이-토머스형 경험식(전체 이온화 불순물 = 활성 + 바탕), 바탕(반대형 10¹⁸ cm⁻³)을 뺀 순 농도를 접합까지 적분했다. DB-20 분포는 11~13장의 어닐 모델 결과(Ge PAI, 탄소, TED 포함)다. 4점 탐침 식은 무한히 넓고 얇은 층, 같은 간격의 탐침을 가정한다.</div>
     </div>
     <p>면저항은 빠르고 웨이퍼 전체를 지도로 그릴 수 있어 생산 라인의 기본 계측이다. 하지만 한 숫자에 도즈, 활성화, 이동도, 깊이가 모두 섞여 있다. 면저항이 바뀌었을 때 원인이 도즈인지, 어닐 온도인지, 접합 깊이인지는 다른 측정으로 갈라야 한다.</p>
   </section>
@@ -188,33 +188,68 @@
       const act = new Float64Array(xs.length); for (let i = 0; i < xs.length; i++) act[i] = N * 0.5 * DP.erfc((xs[i] - W) / (0.12 * W + 1)) + 0;
       return { act, chem: act };
     }
+    // 장면: 4점 탐침을 댄 웨이퍼 단면. 캐리어의 깊이는 순 농도 분포에서 뽑고, 흐르는 속도는 그 깊이의 이동도에 비례한다. 오른쪽 세 그래프와 깊이 축을 함께 쓴다.
+    const S = SimKit, NC = 210; let memo = null, tm = 0.4;
+    function carriers(M) {   // 순 도즈를 같은 몫으로 나눈 깊이마다 캐리어 하나
+      const key = [src(), type(), sN(), sW()].join(); if (memo && memo.key === key) return memo.car;
+      const dx = (xs[1] - xs[0]) * 1e-7, r = S.rng(12), car = [], cd = []; let g = 0, j = 0;
+      for (let i = 0; i < xs.length && xs[i] <= M.xj; i++) cd.push((g += Math.max(0, M.act[i] - BG) * dx));
+      if (g > 0) for (let k = 0; k < NC; k++) { const t = g * (k + 0.5) / NC; while (j < cd.length - 1 && cd[j] < t) j++; car.push({ d: xs[j] + (r() - 0.5) * 0.12, u: r(), v: M.mu[j] }); }
+      memo = { key, car }; return car;
+    }
+    function scene(ctx, M, x0, w, y0, sy, sh, P) {
+      const n = M.tp === "n", col = DB.color(n ? "n-type" : "p-type"), sub = DB.color(n ? "p-type" : "n-type"), dark = DB.isDark(), Y = (d) => sy + d / M.xmax * sh, X = (u) => x0 + u * w, pr = [0.12, 0.38, 0.62, 0.88];
+      // 단면: 도핑층(농도의 로그로 짙게)과 반대형 바탕
+      S.block(ctx, x0, sy, w, sh, "si", { edge: false }); ctx.fillStyle = S.alpha(sub, 0.16); ctx.fillRect(x0, Y(Math.min(M.xj, M.xmax)), w, sy + sh - Y(Math.min(M.xj, M.xmax)));
+      for (let i = 0; i < sh; i += 2) { const a = S.clamp((Math.log10(Math.max(1, M.act[Math.min(xs.length - 1, Math.round(i / sh * M.xmax / (xs[1] - xs[0])))])) - 17.6) / 3.6, 0, 1); if (a > 0) { ctx.fillStyle = S.alpha(col, 0.72 * a); ctx.fillRect(x0, sy + i, w, 2); } }
+      ctx.strokeStyle = S.mat("si")[2]; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, sy + 0.5, w - 1, sh - 1);
+      // 캐리어: 바깥 두 탐침 사이를 흐른다(정공은 전류 방향, 전자는 반대)
+      ctx.save(); ctx.beginPath(); ctx.rect(X(pr[0]) - 4, sy, w * 0.76 + 8, sh); ctx.clip();
+      carriers(M).forEach((q) => { let u = (q.u + tm * 0.00125 * q.v / (n ? 1.7 : 1)) % 1; if (n) u = 1 - u; const px = X(pr[0] + 0.76 * u), py = Y(q.d) + 2, L = 4 + q.v / (n ? 26 : 15); ctx.strokeStyle = S.alpha("#ffffff", 0.55); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px - (n ? -L : L), py); ctx.lineTo(px, py); ctx.stroke(); ctx.fillStyle = n ? "#eaf1ff" : "#fff1ec"; ctx.strokeStyle = n ? "#1c4fb5" : "#a3231c"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(px, py, 2.4, 0, 7); ctx.fill(); ctx.stroke(); });
+      ctx.restore();
+      const tag = (d, s, c) => { ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x0, Y(d)); ctx.lineTo(x0 + w, Y(d)); ctx.stroke(); ctx.setLineDash([]); };
+      if (M.hasLayer) { tag(M.half, "", "#ffc83d"); tag(M.xj, "", dark ? "#ffffff" : "#1a1f2c"); }
+      const lo = { size: 11.5, weight: 700, align: "left", color: dark ? "#ffffff" : "#1a1f2c", halo: dark ? "rgba(16,22,36,.75)" : "rgba(255,255,255,.75)" };
+      if (M.hasLayer) S.text(ctx, (n ? "p" : "n") + "형 바탕 · 접합 " + nm(M.xj) + " nm", x0 + 8, Y(M.xj) + 5, Object.assign({ baseline: "top" }, lo));
+      // 탐침 4개: 바깥은 전류, 안쪽은 전압
+      const top = y0 + 30, mc = P.dim, wire = (a, b, yy, c, lab) => { ctx.strokeStyle = c; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(X(a), sy - 26); ctx.lineTo(X(a), yy); ctx.lineTo(X(b), yy); ctx.lineTo(X(b), sy - 26); ctx.stroke(); S.badge(ctx, lab, (X(a) + X(b)) / 2, yy, { bg: P.bg, fg: c, border: c, size: 11.5, weight: 700 }); };
+      wire(pr[0], pr[3], y0 + 14, P.warn, "I = 1 mA"); wire(pr[1], pr[2], top + 14, P.accent, M.hasLayer ? "V = " + (M.V * 1000).toPrecision(3) + " mV" : "V = ?");
+      pr.forEach((u, i) => { const c = i === 0 || i === 3 ? P.warn : P.accent; S.block(ctx, X(u) - 6, sy - 34, 12, 16, "metal", { r: 2 }); ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(X(u) - 5, sy - 18); ctx.lineTo(X(u) + 5, sy - 18); ctx.lineTo(X(u), sy + 1); ctx.closePath(); ctx.fill(); });
+    }
+    // 단면과 이름표(그래프 칸이 그려진 뒤 같은 자리표로 얹는다)
+    function frame(ctx, M, P, g) {
+      const { w, X0, sw, y0, sy, sh, rx, cw, gap, cy, ch, nar } = g, { xmax, half, hasLayer, Rs, zt } = M, cap = { size: 11.5, weight: 650, color: P.dim, align: "left", baseline: "bottom" };
+      scene(ctx, M, X0, sw, y0, sy, sh, P);
+      zt.forEach((d) => { const y = sy + d / xmax * sh; ctx.strokeStyle = P.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X0 - 4, y); ctx.lineTo(X0, y); ctx.stroke(); S.text(ctx, String(d), X0 - 7, y, { size: 11, color: P.dim, align: "right", baseline: "middle", mono: true }); });
+      S.text(ctx, nar ? "깊이 (nm)" : "깊이 (nm) · 가로는 실제 비율이 아님", X0, sy + sh + (nar ? 14 : 16), Object.assign({}, cap, { baseline: "middle" }));
+      if (!nar) { const big = { size: 22, weight: 750, color: P.accent, align: "left", baseline: "middle" }, v = hasLayer ? (Rs < 1e4 ? Rs.toFixed(0) : DP.sci(Rs)) + " Ω/□" : "측정할 층이 없음"; S.text(ctx, "면저항", rx, y0 + 18, { size: 12, weight: 650, color: P.dim, align: "left", baseline: "middle" }); S.text(ctx, v, rx, y0 + 40, big); if (hasLayer) S.text(ctx, "= 4.532 × V / I", rx + S.textWidth(ctx, v, big) + 10, y0 + 42, { size: 12, weight: 600, color: P.dim, align: "left", baseline: "middle" }); }
+      (nar ? ["농도", "이동도", "컨덕턴스 %"] : ["활성 농도 (cm^{-3})", "이동도 (cm²/V·s)", "쌓인 컨덕턴스 (%)"]).forEach((t, k) => S.text(ctx, t, rx + k * (cw + gap), cy - 6, Object.assign({}, cap, { size: 11 })));
+      if (hasLayer && !nar) S.text(ctx, "절반 " + nm(half) + " nm", rx + 2 * (cw + gap) + cw - 4, cy + half / xmax * ch + 14, { size: 11.5, weight: 700, color: P.text, align: "right", baseline: "middle", halo: true });
+    }
     const cv = DB.canvas("#rs-cv", (ctx, w, h) => {
-      const P = DB.palette();
-      const { act } = profile(), tp = type();
-      const xj = DP.junction(xs, act, BG);
-      const xmax = Math.min(140, Math.max(25, xj * 1.4));
-      const mu = Array.from(xs, (x, i) => DP.mobility(tp, act[i] + BG));
-      const cum = DP.sheetCumulative(xs, act, BG, tp);
-      const G = (cum.find((c) => c[0] >= xj) || cum[cum.length - 1])[1];
-      const hasLayer = Number.isFinite(G) && G > 0;
-      const ph = (h - 30 - 40) / 3;
-      const col = tp === "n" ? DB.color("n-type") : DB.color("p-type");
-      const b1 = { x: 66, y: 10, w: w - 66 - 14, h: ph - 8 }, b2 = { x: 66, y: 10 + ph + 4, w: b1.w, h: ph - 8 }, b3 = { x: 66, y: 10 + 2 * ph + 8, w: b1.w, h: ph - 8 };
-      const vl = [{ x: xj, color: P.accent, label: "x_j" }];
-      DB.chart(ctx, b1, { x: [0, xmax], y: [1e17, 1e22], logY: true, xTicks: [], yTicks: [1e18, 1e20, 1e22], yFmt: (v) => "10" + sup(Math.round(Math.log10(v))), yLabel: "활성 N", series: [{ data: Array.from(xs, (x, i) => [x, Math.max(act[i], 1.01e17)]), color: col, width: 2.4, fill: tp === "n" ? DB.color("n-soft") : DB.color("p-soft") }], hlines: [{ y: BG, color: P.faint, label: "바탕" }], vlines: vl });
-      DB.chart(ctx, b2, { x: [0, xmax], y: [0, tp === "n" ? 1000 : 400], xTicks: [], yLabel: "μ (cm²/Vs)", series: [{ data: Array.from(xs, (x, i) => [x, mu[i]]), color: P.accent2, width: 2.2 }], vlines: vl });
-      DB.chart(ctx, b3, { x: [0, xmax], y: [0, 1], xLabel: "깊이 (nm)", yLabel: "누적 G ÷ 전체", series: [{ data: cum.map(([x, g]) => [x, hasLayer ? Math.min(1, g / G) : 0]), color: P.accent, width: 2.4 }], hlines: [{ y: 0.5, color: P.faint }], vlines: vl });
-      const Rs = hasLayer ? 1 / G : null;
+      const P = DB.palette(), { act } = profile(), tp = type(), xj = DP.junction(xs, act, BG), nar = w < 460;
+      const mu = Array.from(xs, (x, i) => DP.mobility(tp, act[i] + BG)), cum = DP.sheetCumulative(xs, act, BG, tp);
+      const G = (cum.find((c) => c[0] >= xj) || cum[cum.length - 1])[1], hasLayer = Number.isFinite(G) && G > 0, Rs = hasLayer ? 1 / G : null, V = hasLayer ? Rs * 1e-3 / 4.532 : null;
       let half = 0; for (const [x, g] of cum) if (hasLayer && g >= G / 2) { half = x; break; }
       const dx = (xs[1] - xs[0]) * 1e-7; let dose = 0, mw = 0;
       for (let i = 0; i < xs.length && xs[i] <= xj; i++) { const n = Math.max(0, act[i] - BG); dose += n * dx; mw += n * mu[i] * dx; }
+      // 배치: 왼쪽(좁으면 위) 단면, 오른쪽(아래) 그래프 셋이 깊이 축을 함께 쓴다
+      const col = DB.color(tp === "n" ? "n-type" : "p-type"), soft = DB.color(tp === "n" ? "n-soft" : "p-soft"), xmax = Math.min(140, Math.max(25, xj * 1.4)), dz = xmax > 100 ? 50 : xmax > 50 ? 20 : xmax > 25 ? 10 : 5, zt = [];
+      for (let d = 0; d <= xmax; d += dz) zt.push(d);
+      const y0 = 10, sy = y0 + 86, X0 = 42, sw = nar ? w - X0 - 12 : Math.round(w * 0.42), sh = nar ? 170 : h - sy - 46, rx = nar ? X0 : X0 + sw + 20, gap = nar ? 14 : 16, cw = (w - rx - 14 - 2 * gap) / 3, cy = nar ? sy + sh + 60 : sy, ch = nar ? h - cy - 42 : sh;
+      const hl = hasLayer ? [{ y: xj, color: P.text, dash: [5, 4], width: 1.4 }, { y: half, color: "#e0a100", dash: [5, 4], width: 1.4 }] : [], pick = (f) => Array.from(xs, (x, i) => [f(i), x]).filter((q) => q[1] <= xmax), lay = { xj, xmax, act, mu, half, hasLayer, V, Rs, tp, zt };
+      [{ x: [1e17, 1e22], logX: true, xTicks: [1e18, 1e21], grid: false, series: [{ data: [[1e17, 0]].concat(pick((i) => Math.max(act[i], 1.01e17)), [[1e17, xmax]]), color: col, width: 2.4, fill: soft }], vlines: [{ x: BG, color: P.faint }] },
+        { x: [0, tp === "n" ? 1000 : 400], xTicks: tp === "n" ? [0, 500] : [0, 200], series: [{ data: pick((i) => mu[i]), color: P.accent2, width: 2.4 }] },
+        { x: [0, 100], xTicks: [0, 50, 100], series: [{ data: pick((i) => (hasLayer ? 100 * Math.min(1, cum[i][1] / G) : 0)), color: P.accent, width: 2.8 }], points: hasLayer ? [{ x: 50, y: half, color: "#e0a100", r: 5 }] : [], after: () => frame(ctx, lay, P, { w, X0, sw, y0, sy, sh, rx, cw, gap, cy, ch, nar }) }]
+        .forEach((o, k) => DB.chart(ctx, { x: rx + k * (cw + gap), y: cy, w: cw, h: ch }, Object.assign({ y: [xmax, 0], yTicks: zt, yFmt: nar && !k ? undefined : () => "", hover: false, hlines: hl }, o)));
       DB.stat("rs-o-r", hasLayer ? (Rs < 1e4 ? Rs.toFixed(0) : DP.sci(Rs)) + "<small>Ω/□</small>" : "유효 도핑층 없음");
-      DB.stat("rs-o-d", DP.sci(dose) + "<small>cm⁻²</small>");
+      DB.stat("rs-o-d", dose > 0 ? DP.sci(dose) + "<small>cm⁻²</small>" : "산출 불가");
       DB.stat("rs-o-m", dose > 0 ? (mw / dose).toFixed(0) + "<small>cm²/V·s</small>" : "산출 불가");
       DB.stat("rs-o-v", hasLayer ? (Rs * 1e-3 / 4.532 * 1000).toPrecision(3) + "<small>mV</small>" : "산출 불가");
       DB.stat("rs-o-h", hasLayer ? nm(half) + "<small>nm</small>" : "산출 불가");
-    }, { aspect: 0.8, minHeight: 380, maxHeight: 520 });
+    }, { aspect: 0.8, height: (w) => (w < 460 ? 530 : 450) });
     function draw() { cv.redraw(); }
+    S.animate(cv, (dt) => { tm += dt; });
   })();
 
   /* ---------------------------------------------------------- 2. SIMS */

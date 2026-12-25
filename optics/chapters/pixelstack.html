@@ -380,8 +380,7 @@
         <div class="stat"><span class="k">XT @30° (저굴절 그리드 + 풀 DTI)</span><span class="v" id="xa-o-c">—</span></div>
         <div class="stat"><span class="k">자기 흡수 30°/0° (최고 구조)</span><span class="v" id="xa-o-d">—</span></div>
       </div>
-      <div class="ps-legend" id="xa-legend"></div>
-      <div class="sim-note">해볼 것: ① 피치를 2.0 → 0.6 µm로 줄여 보자. 스택 높이는 그대로인데 픽셀만 좁아지므로 같은 각도에서 크로스토크가 급격히 커진다. 소형 픽셀일수록 스택을 낮춰야 하는 이유다. ② CF 두께(=그리드 높이)를 늘리면 그리드 없는 구조는 크게 나빠진다(30°에서 0.3 → 1.0 µm일 때 약 28 → 70%). 금속 그리드 구조는 벽이 높아질수록 오히려 조금 좋아지지만, 저굴절 그리드 구조는 \(\phi_\text{max}\)를 넘는 광선이 벽을 만날 기회가 늘어 CF 0.5 µm 부근부터 크로스토크가 커진다. ③ 파장을 450 nm로 내리면 Si 표면 근처에서 다 흡수되므로 DTI의 기여가 거의 사라지고, CF 층의 그리드만 중요해진다. ④ 기본값(0.8 µm, 620 nm)에서 “저굴절 그리드 + 풀 DTI”는 약 20° 이상에서 크로스토크가 뛴다. 주광선 각에 렌즈 수렴각과 회절 퍼짐이 더해져 \(\phi_\text{max}\approx39^\circ\)를 넘는 광선이 생기고, 100 nm 벽에서는 터널링도 생기기 때문이다. 금속 그리드는 그런 광선을 흡수해 크로스토크는 낮지만 “자기 픽셀 흡수”로 바꿔 보면 그만큼 감도를 잃는다. ML 시프트를 켜면 저굴절 구조가 다시 좋아진다.</div>
+      <div class="sim-note">위 네 단면은 같은 각도로 들어온 빛을 구조마다 광선 추적해, Si 안에서 흡수된 자리를 칠한 것이다(가로·세로 같은 배율). 초록은 자기 화소, 빨강은 이웃 화소에서 흡수된 빛이고, 밑의 막대는 들어온 빛의 몫(초록 자기, 빨강 이웃, 진회색 벽 흡수, 옅은 부분은 반사·투과)이다. 처음에는 30°를 보이고, 그래프를 짚으면 그 각도의 단면으로 바뀐다. 해볼 것: ① 피치를 2.0 → 0.6 µm로 줄여 보자. 스택 높이는 그대로인데 픽셀만 좁아지므로 같은 각도에서 크로스토크가 급격히 커진다. 소형 픽셀일수록 스택을 낮춰야 하는 이유다. ② CF 두께(=그리드 높이)를 늘리면 그리드 없는 구조는 크게 나빠진다(30°에서 0.3 → 1.0 µm일 때 약 28 → 70%). 금속 그리드 구조는 벽이 높아질수록 오히려 조금 좋아지지만, 저굴절 그리드 구조는 \(\phi_\text{max}\)를 넘는 광선이 벽을 만날 기회가 늘어 CF 0.5 µm 부근부터 크로스토크가 커진다. ③ 파장을 450 nm로 내리면 Si 표면 근처에서 다 흡수되므로 DTI의 기여가 거의 사라지고, CF 층의 그리드만 중요해진다. ④ 기본값(0.8 µm, 620 nm)에서 “저굴절 그리드 + 풀 DTI”는 약 20° 이상에서 크로스토크가 뛴다. 주광선 각에 렌즈 수렴각과 회절 퍼짐이 더해져 \(\phi_\text{max}\approx39^\circ\)를 넘는 광선이 생기고, 100 nm 벽에서는 터널링도 생기기 때문이다. 금속 그리드는 그런 광선을 흡수해 크로스토크는 낮지만 “자기 픽셀 흡수”로 바꿔 보면 그만큼 감도를 잃는다. ML 시프트를 켜면 저굴절 구조가 다시 좋아진다.</div>
     </div>
 
     <p>아래 표는 업계 공개 자료와 학회 발표에서 볼 수 있는 대략적인 수준을 정리한 것이다. 같은 피치라도 세대와 공정에 따라 차이가 크므로 크기 감각을 잡는 용도로만 쓰자.</p>
@@ -1152,22 +1151,77 @@
       return STR.map((s) => ANG.map((a) => trace(Object.assign({}, base, { grid: s.grid, dti: s.dti, th: a }))));
     }
     function colors() { const P = SB.palette(); return [P.bad, P.warn, P.accent, P.accent2]; }
-    function legend() {
-      const c = colors();
-      $("xa-legend").innerHTML = STR.map((s, i) => '<span><i style="background:' + c[i] + '"></i>' + s.name + "</span>").join("");
+    const K = SimKit, SHORT = ["막지 않음", "금속+부분 DTI", "저굴절+풀 DTI", "금속+금속 DTI"];
+    let thS = 30, box = null, shots = null, shotKey = "";
+    // 보이는 각도에서 네 구조를 광선 추적하고, Si에 흡수된 빛을 칸마다 쌓아 둔다
+    function expose(bw, sc, zTop, H) {
+      const key = [gWl(), gP(), gHc(), cShift.checked, thS, bw, sc, K.isDark()].join("|"); if (key === shotKey) return; shotKey = key;
+      const p = gP(), W = Math.round(bw), Hh = Math.round(H), half = W / 2;
+      let mx = 0;
+      shots = STR.map((s) => {
+        const r = trace({ wl: gWl(), p, hc: gHc(), dSi: 3, bayer: false, shift: cShift.checked, nx: 48, rec: true, grid: s.grid, dti: s.dti, th: thS }), g = new Float32Array(W * Hh);
+        r.segs.forEach(([x1, z1, x2, z2, p0, p1]) => {
+          if (z1 < r.zS - 1e-6 || z2 < r.zS - 1e-6 || p0 <= p1) return;
+          const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) * sc)), q = Math.pow(p1 / p0, 1 / n); let a = p0;
+          for (let i = 0; i < n; i++) { const u = (i + 0.5) / n, X = Math.floor(half + (x1 + (x2 - x1) * u) * sc), Z = Math.floor((z1 + (z2 - z1) * u - zTop) * sc); if (X >= 0 && X < W && Z >= 0 && Z < Hh) g[Z * W + X] += a * (1 - q); a *= q; }
+        });
+        // 회절 정도의 폭으로 고르게 편다
+        const b = new Float32Array(W * Hh), R = Math.max(1, Math.round(0.035 * sc));
+        for (let pass = 0; pass < 2; pass++) { const A = pass ? b : g, B = pass ? g : b, st = pass ? W : 1; for (let z = 0; z < Hh; z++) for (let x = 0; x < W; x++) { let v = 0; for (let k = -R; k <= R; k++) { const xx = pass ? x : x + k, zz = pass ? z + k : z; if (xx >= 0 && xx < W && zz >= 0 && zz < Hh) v += A[z * W + x + k * st]; } B[z * W + x] = v / (2 * R + 1); } }
+        return { r, g };
+      });
+      shots.forEach((s) => { const a = Array.from(s.g).filter((v) => v > 0).sort((x, y) => x - y); mx = Math.max(mx, a[Math.floor(a.length * 0.985)] || 0); });
+      const own = K.isDark() ? [96, 230, 160] : [20, 150, 90], nb = K.isDark() ? [255, 110, 100] : [214, 44, 40];
+      shots.forEach((s) => {
+        const c = document.createElement("canvas"); c.width = W; c.height = Hh; const x = c.getContext("2d"), im = x.createImageData(W, Hh);
+        for (let i = 0; i < W * Hh; i++) { const v = s.g[i]; if (!v) continue; const q = Math.abs((i % W) + 0.5 - half) <= p * sc / 2 ? own : nb, a = Math.pow(Math.min(1, v / mx), 0.55); im.data[4 * i] = q[0]; im.data[4 * i + 1] = q[1]; im.data[4 * i + 2] = q[2]; im.data[4 * i + 3] = 245 * a; }
+        x.putImageData(im, 0, 0); s.img = c;
+      });
     }
-    SB.onTheme(legend);
-    legend();
+    function section(ctx, P, i, bx, by, bw, H, sc, zTop, col, d, nar) {
+      const { r, img } = shots[i], s = STR[i], p = gP(), wl = gWl(), dark = K.isDark(), X = (x) => bx + bw / 2 + x * sc, Z = (z) => by + (z - zTop) * sc, n = Math.ceil(bw / sc / p / 2) + 1;
+      ctx.save(); K.rrect(ctx, bx, by, bw, H, 5); ctx.clip();
+      ctx.fillStyle = dark ? "#0b1424" : "#f7fafd"; ctx.fillRect(bx, by, bw, H);
+      ctx.fillStyle = dark ? "#1b2739" : "#dde4ee"; ctx.fillRect(bx, Z(r.zS), bw, Z(r.zB) - Z(r.zS));
+      ctx.fillStyle = K.alpha(P.ok, dark ? 0.1 : 0.09); ctx.fillRect(X(-p / 2), Z(r.zS), p * sc, Z(r.zB) - Z(r.zS));
+      ctx.fillStyle = dark ? "#243349" : "#e9eff7"; ctx.fillRect(bx, Z(0), bw, Z(r.zS) - Z(0));
+      ctx.fillStyle = K.alpha(P.dim, 0.18); ctx.fillRect(bx, Z(r.zB), bw, by + H - Z(r.zB)); ctx.fillStyle = K.alpha(P.warn, 0.65); for (let q = 0; Z(r.zB) + 7 + q * 14 < by + H; q++) for (let k = -n; k <= n; k++) ctx.fillRect(X(k * p) - p * sc * (q % 2 ? 0.2 : 0.36), Z(r.zB) + 5 + q * 14, p * sc * (q % 2 ? 0.4 : 0.72), 4);
+      ctx.drawImage(img, bx, by, bw, H * 1);
+      // 입사와 필터층의 광선
+      const tA = Math.tan(thS * Math.PI / 180); ctx.lineWidth = 1.1; ctx.strokeStyle = wlColor(wl, dark ? 0.6 : 0.5);
+      for (let k = 0; k < 7; k++) { const x0 = r.xc - p / 2 + (k + 0.5) * p / 7; ctx.beginPath(); ctx.moveTo(X(x0 + zTop * tA), Z(zTop)); ctx.lineTo(X(x0), Z(0)); ctx.stroke(); }
+      r.segs.forEach(([x1, z1, x2, z2, p0, p1]) => { if (z1 > r.zS - 1e-6 && z2 > r.zS - 1e-6) return; const a = Math.min(0.5, Math.sqrt((p0 + p1) / 2 * 48) * 0.22); if (a < 0.03) return; ctx.strokeStyle = wlColor(wl, a); ctx.beginPath(); ctx.moveTo(X(x1), Z(z1)); ctx.lineTo(X(x2), Z(z2)); ctx.stroke(); });
+      const gw = Math.max(2.5, 0.1 * sc), met = dark ? "#a7b0c0" : "#626c7d", ox = dark ? "#8fc4ff" : "#6fa8ea";
+      for (let k = -n; k <= n; k++) {
+        const c = k * p + r.xc; ctx.fillStyle = K.alpha(P.accent, 0.2); ctx.strokeStyle = P.accent; ctx.lineWidth = k ? 0.8 : 1.6; ctx.beginPath(); ctx.moveTo(X(c - p / 2), Z(0)); ctx.quadraticCurveTo(X(c), Z(-0.62 * Math.min(1, p)), X(c + p / 2), Z(0)); ctx.fill(); ctx.stroke();
+        if (s.grid !== "none") { ctx.fillStyle = s.grid === "metal" ? met : ox; ctx.fillRect(X((k + 0.5) * p + r.offU) - gw / 2, Z(r.zC0), gw, Z(r.zS) - Z(r.zC0)); }
+        if (s.dti !== "none") { ctx.fillStyle = s.dti === "metal" ? met : ox; ctx.fillRect(X((k + 0.5) * p) - gw / 2, Z(r.zS), gw, Z(r.zD) - Z(r.zS)); }
+        else { ctx.strokeStyle = K.alpha(P.text, 0.28); ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(X((k + 0.5) * p), Z(r.zS)); ctx.lineTo(X((k + 0.5) * p), Z(r.zB)); ctx.stroke(); ctx.setLineDash([]); }
+      }
+      ctx.fillStyle = P.accent2; ctx.fillRect(bx, Z(r.zS) - 1, bw, 2);
+      ctx.restore(); ctx.strokeStyle = col; ctx.lineWidth = 1.5; K.rrect(ctx, bx, by, bw, H, 5); ctx.stroke();
+      // 들어온 빛의 행방
+      const parts = [[d.own, P.ok], [d.nb, P.bad], [d.gridLoss + d.dtiLoss, met]], yb = by + H + 6; let xx = bx; ctx.save(); K.rrect(ctx, bx, yb, bw, 9, 4); ctx.clip(); ctx.fillStyle = K.alpha(P.dim, 0.18); ctx.fillRect(bx, yb, bw, 9); parts.forEach((q) => { ctx.fillStyle = q[1]; ctx.fillRect(xx, yb, q[0] * bw, 9); xx += q[0] * bw; }); ctx.restore();
+      K.text(ctx, "XT " + pct(d.xt) + (nar ? "" : " · 자기 " + pct(d.own, 0)), bx + bw / 2, yb + 19, { size: 11.5, weight: 700, color: P.text, align: "center", baseline: "middle" });
+    }
     cv = SB.canvas($("cv-xang"), (ctx, w, h) => {
       if (!data) data = compute();
-      const c = colors(), mode = gY();
+      const c = colors(), mode = gY(), P = SB.palette(), nar = w < 460, cols = nar ? 2 : 4, gap = nar ? 10 : 9;
+      const bw = Math.floor((w - 16 - (cols - 1) * gap) / cols), H = nar ? 136 : 226, zTop = -0.62, hc = gHc(), sc = Math.min(bw / (2.3 * gP()), H / (3.1 + hc - zTop + 0.12)), j = ANG.indexOf(thS), rowH = H + 50;
+      K.caption(ctx, nar ? "θ = " + thS + "°에서 흡수된 자리" : "θ = " + thS + "°로 들어온 빛이 흡수된 자리", 8, 6);
+      const lx = w - 10, ly = 13; K.text(ctx, "이웃", lx, ly, { size: 11.5, weight: 700, color: P.bad, align: "right", baseline: "middle" }); K.text(ctx, "자기 화소", lx - 34, ly, { size: 11.5, weight: 700, color: P.ok, align: "right", baseline: "middle" });
+      expose(bw, sc, zTop, H);
+      STR.forEach((s, i) => { const bx = 8 + (i % cols) * (bw + gap), y = 24 + Math.floor(i / cols) * rowH; K.text(ctx, SHORT[i], bx + bw / 2, y + 7, { size: 12, weight: 700, color: c[i], align: "center", baseline: "middle" }); section(ctx, P, i, bx, y + 17, bw, H, sc, zTop, c[i], data[i][j], nar); });
       const val = (r) => (mode === "xt" ? r.xt : r.own);
       let ymax = 1;
       if (mode === "xt") { let m = 0; data.forEach((ser) => ser.forEach((r) => (m = Math.max(m, r.xt)))); ymax = Math.min(1, Math.max(0.05, Math.ceil((m * 1.1) / 0.05) * 0.05)); }
-      SB.chart(ctx, null, {
-        x: [0, 40], y: [0, ymax], xLabel: "입사각 θ (공기, °)", yLabel: mode === "xt" ? "광학 크로스토크" : "자기 픽셀 흡수",
-        series: data.map((ser, i) => ({ data: ser.map((r, j) => [ANG[j], val(r)]), color: c[i], width: 2.3 })),
-        vlines: [{ x: 30, label: "30°" }], yFmt: (v) => Math.round(v * 100) + "%",
+      else ymax = Math.min(1, Math.max(0.05, Math.ceil(Math.max(...data.map((ser) => Math.max(...ser.map((r) => r.own)))) * 1.15 / 0.05) * 0.05));
+      const top = 24 + (4 / cols) * rowH + 12; box = { x: 56, y: top, w: w - 56 - 18, h: h - top - 44 };
+      SB.chart(ctx, box, {
+        x: [0, 40], y: [0, ymax], xLabel: nar ? "입사각 θ (공기, °)" : "입사각 θ (공기, °) · 그래프를 짚으면 그 각도의 단면을 본다", yLabel: mode === "xt" ? "크로스토크" : "자기 화소 흡수",
+        series: data.map((ser, i) => ({ data: ser.map((r, q) => [ANG[q], val(r)]), color: c[i], width: 2.3 })),
+        points: data.map((ser, i) => ({ x: thS, y: val(ser[j]), color: c[i] })),
+        vlines: [{ x: thS, color: P.dim }], yFmt: (v) => Math.round(v * 100) + "%",
       });
       const i30 = ANG.indexOf(30);
       SB.stat("xa-o-a", pct(data[0][i30].xt));
@@ -1175,7 +1229,13 @@
       SB.stat("xa-o-c", pct(data[2][i30].xt));
       let best = 0; data.forEach((ser, i) => { if (ser[i30].xt < data[best][i30].xt) best = i; });
       SB.stat("xa-o-d", (data[best][i30].own / Math.max(1e-9, data[best][0].own)).toFixed(2) + " <small>(" + STR[best].name + ")</small>");
-    }, { aspect: 0.6, maxHeight: 400, minHeight: 260 });
+    }, { height: (w) => (w < 460 ? 590 : 540) });
+    const pick = (e) => {
+      const b = $("cv-xang").getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; if (!box || y < box.y - 6 || y > box.y + box.h + 20) return;
+      const a = Math.round(SB_clamp((x - box.x) / box.w, 0, 1) * 16) * 2.5; if (a !== thS) { thS = a; recomputeView(); }
+    };
+    const recomputeView = scheduler(() => cv.redraw());
+    $("cv-xang").addEventListener("pointermove", pick); $("cv-xang").addEventListener("pointerdown", pick);
   })();
 
   /* =================================================== Sim 6: NIR 흡수와 광 트래핑 */

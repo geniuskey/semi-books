@@ -128,7 +128,7 @@
         <div class="stat"><span class="k">보옴 속도 u_B</span><span class="v" id="fl-ub">—</span></div>
         <div class="stat"><span class="k">이온 플럭스 Γ_i</span><span class="v" id="fl-gi">—</span></div>
       </div>
-      <div class="sim-note">가로축은 벌크 기준 벽 전위, 세로축은 전류 밀도(로그). 전자 전류 \(J_e = \tfrac14 e n_0 \bar v_e e^{V/T_e}\)(파랑)는 지수로 줄고, 이온 전류 \(J_i = e\,0.61 n_0 u_B\)(주황)는 거의 일정하다. 두 선이 만나는 곳이 부유 전위다. 해볼 것: ① H₂⁺에서 Xe⁺로 바꾸면 \(V_f/T_e\)가 −3.7에서 −5.8로 깊어진다(로그라서 질량 65배에 겨우 2.1 Tₑ). ② 밀도를 바꾸면 두 전류가 함께 움직여 교차점은 그대로다 — 부유 전위는 Tₑ와 질량만의 함수다.</div>
+      <div class="sim-note">왼쪽 위는 플라즈마와 떠 있는 벽 사이다. 전자(파랑)는 대부분 시스의 전위 언덕에서 되돌아가고 맥스웰 꼬리만 벽에 닿으며, 이온(주황)은 보옴 속도로 들어와 가속된다. 두 입자의 수는 실제 플럭스 비 그대로이고, 오른쪽 점 1000개 가운데 빨간 점이 벽에 닿는 전자다. 아래 두 그래프는 세로축(벌크 기준 전위)을 함께 쓴다. 왼쪽은 무충돌 시스 방정식(\(M = 1\))으로 푼 전위, 오른쪽은 벽을 그 전위에 두었을 때의 전류다. 전자 전류 \(J_e = \tfrac14 e n_0 \bar v_e e^{V/T_e}\)는 지수로 줄고 이온 전류 \(J_i = e\,0.61 n_0 u_B\)는 거의 일정해, 두 선이 만나는 곳이 부유 전위다. 해볼 것: ① H₂⁺에서 Xe⁺로 바꾸면 \(V_f/T_e\)가 −3.7에서 −5.8로 깊어지고(로그라서 질량 65배에 겨우 2.1 Tₑ), 벽에 닿는 전자는 1000개 중 약 42개에서 5개로 준다. ② 밀도를 바꾸면 두 전류가 함께 움직여 교차점은 그대로다. 달라지는 것은 시스의 두께(\(\lambda_D\))뿐이고, 부유 전위는 Tₑ와 질량만의 함수다.</div>
     </div>
   </section>
 
@@ -603,34 +603,90 @@
     const gTe = PB.range("fl-Te", (v) => v.toFixed(1) + " eV", draw);
     const gN = PB.range("fl-n", fmtN, draw);
     const gGas = PB.seg("fl-gas", draw);
+    // 장면: 벌크 → 예비 시스 → 시스 → 떠 있는 벽. 전자는 맥스웰 꼬리만 전위 언덕을 넘고, 이온은 보옴 속도로 들어와 가속된다. 두 입자의 수는 실제 플럭스 비.
+    const S = window.SimKit, rnd = S.rng(5), LT = "#c5d1ea", EL = "#8fa8ff", IO = "#ffa94d", US = 0.34;
+    const chi = [0.03]; { let c = 0.03; const dx = 0.02; for (let k = 0; k < 3000 && c < 7; k++) { c += dx * Math.sqrt(2 * Math.max(1e-6, Math.sqrt(1 + 2 * c) + Math.exp(-c) - 2)); chi.push(c); } }   // 무충돌 시스 방정식(M = 1), 길이는 시스 경계의 λ_D
+    let es = [], is = [], hits = [], dueE = 0, dueI = 0, st = null;
+    function solve() {
+      const Te = gTe(), n0 = Math.pow(10, gN()), Mi = +gGas() * AMU, key = [Te, n0, Mi].join();
+      if (st && st.key === key) return st;
+      const uB = Math.sqrt(QE * Te / Mi), ve = Math.sqrt(8 * QE * Te / (Math.PI * ME)), Ji = QE * 0.6065 * n0 * uB, Je0 = 0.25 * QE * n0 * ve;
+      const half = 0.5 * Math.log(Mi / (2 * Math.PI * ME)), Vf = -Te * (0.5 + half), xmin = -Math.max(7.5 * Te, -Vf * 1.25), eD = [], iD = [], phi = [];
+      for (let k = 0; k <= 200; k++) { const V = xmin + (0 - xmin) * k / 200; eD.push([Je0 * Math.exp(V / Te), V]); iD.push([Ji, V]); }
+      let kw = chi.findIndex((c) => c >= half); if (kw < 0) kw = chi.length - 1;
+      if (st && st.half !== half) { es = []; is = []; }
+      st = { key, Te, n0, uB, Ji, Je0, half, Vf, xmin, eD, iD, kw, pass: Math.exp(-half), lam: Math.sqrt(EPS0 * Te / (QE * 0.6065 * n0)), phi };
+      for (let k = 0; k <= 160; k++) phi.push([k / 160, -Te * drop(k / 160)]);
+      return st;
+    }
+    function drop(u) {   // 0~1 위치에서 벌크 기준 전위 강하(T_e 단위). 예비 시스는 길이를 줄여 그린다.
+      if (u <= US) { const s = u / US; return 0.47 * (1 - Math.sqrt(1 - s * s * 0.999)); }
+      const q = (u - US) / (1 - US) * st.kw, k = Math.min(st.kw - 1, Math.floor(q)); return 0.5 + Math.min(st.half, chi[k] + (chi[k + 1] - chi[k]) * (q - k)) - 0.03 * (1 - (u - US) / (1 - US));
+    }
+    function step(dt) {
+      solve(); dueE += dt * 150; dueI += dt * 150 * st.pass;
+      while (dueE > 1) { dueE -= 1; es.push({ u: 0, y: rnd(), e: 0.5 - Math.log(1 - rnd()), d: 1, vy: 0.5 * (rnd() - 0.5) }); }
+      while (dueI > 1) { dueI -= 1; is.push({ u: 0, y: 0.06 + 0.88 * rnd() }); }
+      es = es.filter((q) => { const k = q.e - drop(S.clamp(q.u, 0, 1)); if (q.d > 0 && k < 0.02) q.d = -1; q.u += q.d * dt * 1.15 * Math.sqrt(Math.max(0.03, k)); q.y += q.vy * dt; if (q.y < 0.02 || q.y > 0.98) q.vy = -q.vy; if (q.u >= 1) { hits.push({ y: q.y, t: 0, e: true }); return false; } return q.u >= 0; });
+      is = is.filter((q) => { q.u += dt * 0.17 * Math.sqrt(0.12 + 2 * drop(S.clamp(q.u, 0, 1))); if (q.u >= 1) { hits.push({ y: q.y, t: 0 }); return false; } return true; });
+      hits = hits.filter((q) => (q.t += dt / 0.7) < 1);
+    }
+    function wall(ctx, x0, y0, w, h, X0, XW) {
+      S.stage(ctx, x0, y0, w, h, "vacuum");
+      const ty = y0 + 28, gh = h - 42, X = (u) => X0 + u * (XW - X0), Y = (v) => ty + v * gh, g = ctx.createLinearGradient(x0, 0, XW, 0), a = 0.22 + 0.12 * (Math.log10(st.n0) - 14), f = (X0 - x0) / (XW - x0);
+      g.addColorStop(0, S.alpha("#d58bf0", a)); g.addColorStop(f + (1 - f) * US, S.alpha("#d58bf0", a * 0.62)); g.addColorStop(Math.min(0.98, f + (1 - f) * (US + 0.22)), S.alpha("#d58bf0", 0.04)); g.addColorStop(1, S.alpha("#d58bf0", 0));
+      ctx.fillStyle = g; ctx.fillRect(x0 + 1, ty, XW - x0 - 1, gh);
+      ctx.strokeStyle = "rgba(197,209,234,.5)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(US), ty); ctx.lineTo(X(US), ty + gh); ctx.stroke(); ctx.setLineDash([]);
+      es.forEach((q) => { ctx.fillStyle = q.d > 0 ? EL : S.alpha(EL, 0.5); ctx.beginPath(); ctx.arc(X(q.u), Y(q.y), 1.7, 0, 7); ctx.fill(); });
+      is.forEach((q) => { const L = 5 + 9 * Math.sqrt(drop(q.u)); ctx.strokeStyle = S.alpha(IO, 0.5); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(q.u) - L, Y(q.y)); ctx.lineTo(X(q.u), Y(q.y)); ctx.stroke(); S.ball(ctx, X(q.u), Y(q.y), 3.6, IO, { glow: true }); });
+      S.block(ctx, XW, ty, x0 + w - XW - 10, gh, "metal", { r: 2 });
+      hits.forEach((q) => S.glow(ctx, XW, Y(q.y), 6 + 12 * q.t, q.e ? EL : IO, 0.9 * (1 - q.t)));
+      const nm = Math.max(1, Math.min(14, Math.round(-st.Vf / 3))), mx = XW + (x0 + w - XW - 10) / 2;   // 벽에 쌓인 음전하(3 V에 하나, 최대 14)
+      for (let k = 0; k < nm; k++) S.text(ctx, "−", mx, ty + gh * (k + 0.5) / nm, { size: 14, weight: 800, color: S.isDark() ? "#dbe3ff" : "#2b47c4", align: "center", baseline: "middle" });
+      S.caption(ctx, "예비 시스", (x0 + X(US)) / 2, y0 + 9, { color: LT, align: "center" }); S.caption(ctx, "시스", (X(US) + XW) / 2, y0 + 9, { color: LT, align: "center" }); S.caption(ctx, "벽", mx, y0 + 9, { color: LT, align: "center" });
+    }
+    function thousand(ctx, x0, y0, w, h, Pl) {   // 시스 경계에 온 전자 1000개 가운데 벽에 닿는 수
+      const n = 1000 * st.pass, cols = w > 280 ? 50 : 40, rows = 1000 / cols, d = Math.min((w - 24) / cols, (h - 78) / rows), gx = x0 + (w - cols * d) / 2, gy = y0 + 30, r = S.rng(3), on = new Set();
+      while (on.size < Math.round(n)) on.add(Math.floor(r() * 1000));
+      S.stage(ctx, x0, y0, w, h); S.caption(ctx, "시스 경계에 온 전자 1000개", x0 + 12, y0 + 9);
+      for (let k = 0; k < 1000; k++) if (!on.has(k)) { ctx.fillStyle = S.alpha(Pl.electron, 0.26); ctx.beginPath(); ctx.arc(gx + (k % cols + 0.5) * d, gy + (Math.floor(k / cols) + 0.5) * d, d * 0.33, 0, 7); ctx.fill(); }
+      on.forEach((k) => S.ball(ctx, gx + (k % cols + 0.5) * d, gy + (Math.floor(k / cols) + 0.5) * d, d * 0.72, Pl.bad));
+      S.text(ctx, "벽에 닿는 전자 " + n.toFixed(1) + "개", x0 + w / 2, y0 + h - 31, { size: 12.5, weight: 700, color: Pl.bad, align: "center", baseline: "middle" });
+      S.text(ctx, "= 같은 시간에 닿는 이온 " + n.toFixed(1) + "개", x0 + w / 2, y0 + h - 14, { size: 11.5, weight: 600, color: Pl.ion, align: "center", baseline: "middle" });
+    }
     const cv = PB.canvas($("fl-cv"), (ctx, w, h) => {
-      const P = PB.palette(), Te = gTe(), n0 = Math.pow(10, gN()), Mi = +gGas() * AMU;
-      const uB = Math.sqrt(QE * Te / Mi), ve = Math.sqrt(8 * QE * Te / (Math.PI * ME));
-      const Ji = QE * 0.6065 * n0 * uB, Je0 = 0.25 * QE * n0 * ve;
-      const half = 0.5 * Math.log(Mi / (2 * Math.PI * ME));
-      const Vf = -Te * (0.5 + half);
-      const xmin = -Math.max(7.5 * Te, -Vf * 1.25);
-      const eD = [], iD = [];
-      for (let k = 0; k <= 200; k++) { const V = xmin + (0 - xmin) * k / 200; eD.push([V, Je0 * Math.exp(V / Te)]); iD.push([V, Ji]); }
+      const P = PB.palette(), { Te, uB, Ji, Je0, half, Vf, xmin, eD, iD, lam, phi, n0 } = solve(), nar = w < 460;
+      const lw = nar ? w - 16 : Math.round(w * 0.58), sh = nar ? 190 : 222, X0 = nar ? 48 : 52, cy = nar ? 398 : sh + 34, ch = h - cy - 46;
+      const x1 = nar ? w * 0.56 : 8 + lw - 34, tw = nar ? w - 16 : w - lw - 24;
+      wall(ctx, 8, 8, lw, sh, X0, 8 + lw - 34); thousand(ctx, nar ? 8 : lw + 16, nar ? sh + 16 : 8, tw, nar ? 162 : sh, P);
       const ylo = Math.pow(10, Math.floor(Math.log10(Ji / 30))), yhi = Math.pow(10, Math.ceil(Math.log10(Je0 * 1.5)));
-      const ch = PB.chart(ctx, { x: 64, y: 14, w: w - 84, h: h - 60 }, {
-        x: [xmin, 0], y: [ylo, yhi], logY: true, xLabel: "벽 전위 V (벌크 기준, V)", yLabel: "전류 밀도 (A/m²)",
-        series: [{ data: eD, color: P.electron, width: 2.6 }, { data: iD, color: P.ion, width: 2.6 }],
-        vlines: [{ x: Vf, color: P.accent, label: "V_f = " + Vf.toFixed(1) + " V" }, { x: -0.5 * Te, color: P.faint, label: "−Tₑ/2" }],
-        points: [{ x: Vf, y: Ji, color: P.accent, r: 5 }],
-        yFmt: (v) => v.toExponential(0).replace("e+", "e"),
-      });
-      ctx.font = font(12); ctx.textAlign = "left";
-      ctx.fillStyle = P.electron; ctx.fillText("전자 Jₑ = ¼ e n₀ v̄ₑ e^(V/Tₑ)", ch.box.x + 8, ch.box.y + 16);
-      ctx.fillStyle = P.ion; ctx.fillText("이온 Jᵢ = e 0.61 n₀ u_B", ch.box.x + 8, ch.box.y + 32);
+      const vf = { y: Vf, color: P.accent, dash: [5, 3], width: 1.4 }, cap = { size: 11.5, weight: 650, color: P.dim, align: "left", baseline: "bottom" };
+      S.text(ctx, "전위 V (벌크 기준, V)", X0, cy - 6, cap);
+      const a = PB.chart(ctx, { x: X0, y: cy, w: x1 - X0, h: ch }, { x: [0, 1], y: [xmin, 0], xTicks: [], xLabel: nar ? "벽 쪽 →" : "벽까지의 거리 (예비 시스는 줄여 그림)", series: [{ data: phi, color: P.accent, width: 2.8 }], hlines: [vf, { y: -0.5 * Te, color: P.faint, label: "−T_e/2", align: "left", labelPos: "below" }], vlines: [{ x: US, color: P.faint }], points: [{ x: 1, y: Vf, color: P.accent, r: 5 }], hover: false,
+        after: (c, m) => {
+          S.text(c, "V_f = " + Vf.toFixed(1) + " V", m.X(US) + 8, m.Y(Vf) - 5, { size: 12.5, weight: 700, color: P.accent, align: "left", baseline: "bottom", halo: true });
+          const L = 5 * 50 / st.kw * (m.X(1) - m.X(US)), bx = m.X(1) - L - 6, by = m.box.y + m.box.h - 8; S.arrow(c, bx, by, bx + L, by, { color: P.dim, width: 1, both: true, head: 5 });
+          S.text(c, "5λ_D = " + fmtL(5 * lam), bx - 6, by, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle", halo: true });
+        } });
+      const bx = nar ? x1 + 22 : lw + 34, bw = w - bx - 14, tk = []; for (let e = Math.log10(ylo); e <= Math.log10(yhi) + 0.01; e += 2) tk.push(Math.pow(10, Math.round(e)));
+      S.text(ctx, nar ? "벽 전류" : "벽에 흐르는 전류", bx, cy - 6, cap);
+      PB.chart(ctx, { x: bx, y: cy, w: bw, h: ch }, { x: [ylo, yhi], y: [xmin, 0], logX: true, yTicks: a ? undefined : 5, yFmt: () => "", xTicks: tk, xLabel: "J (A/m²)", hover: false,
+        series: [{ data: eD, color: P.electron, width: 2.6 }, { data: iD, color: P.ion, width: 2.6 }], hlines: [vf], points: [{ x: Ji, y: Vf, color: P.accent, r: 5 }],
+        after: (c, m) => {
+          S.text(c, "전자 J_e", m.X(Math.sqrt(Ji * Je0) * 1.8), m.Y(-Te * 0.5 * Math.log(Je0 / Ji)) + 6, { size: 12, weight: 700, color: P.electron, align: "left", baseline: "top", halo: true });
+          S.text(c, "이온 J_i", m.X(Ji) + 6, m.Y(xmin) - 6, { size: 12, weight: 700, color: P.ion, align: "left", baseline: "bottom", halo: true });
+        } });
+      ctx.save(); ctx.strokeStyle = S.alpha(P.accent, 0.8); ctx.setLineDash([5, 3]); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x1, a.Y(Vf)); ctx.lineTo(bx, a.Y(Vf)); ctx.stroke(); ctx.restore();
       PB.stat("fl-ln", half.toFixed(2));
       PB.stat("fl-dvs", (half * Te).toFixed(1) + " V (" + half.toFixed(2) + " Tₑ)");
       PB.stat("fl-vf", Vf.toFixed(1) + " V (" + (Vf / Te).toFixed(2) + " Tₑ)");
       PB.stat("fl-ei", (-Vf).toFixed(1) + " eV");
       PB.stat("fl-ub", (uB / 1000).toFixed(2) + " km/s");
       PB.stat("fl-gi", sci(0.6065 * n0 * uB, 2) + " m⁻²s⁻¹");
-    }, { aspect: 0.55, minHeight: 260, maxHeight: 400 });
-    function draw() { cv.redraw(); }
+    }, { height: (w) => (w < 460 ? 640 : 500) });
+    function warm() { for (let i = 0; i < 260; i++) step(0.02); }
+    function draw() { solve(); if (!es.length) warm(); cv.redraw(); }
+    solve(); warm(); cv.redraw(); S.animate(cv, step);
   })();
 
   /* ============================================================

@@ -534,7 +534,7 @@
         <div class="stat"><span class="k">흐름이 지나가는 시간 L/u</span><span class="v" id="df-tu">—</span></div>
         <div class="stat"><span class="k">Pe = uL/D</span><span class="v" id="df-pe">—</span></div>
       </div>
-      <div class="sim-note">선은 선택한 쌍의 \(D(P)\), 점은 TF-300 조건이다(APCVD 760 Torr 400 °C, PECVD 3 Torr 400 °C, ALD 1 Torr 300 °C, LPCVD 0.25 Torr 620 °C). 해볼 것: ① PECVD(3 Torr, 400 °C)에서 SiH₄는 약 0.01 s 만에 10 mm 간격을 확산으로 건넌다. 샤워헤드 구멍의 흔적이 막 두께에 남지 않는 이유다. ② 대기압으로 올리면 D가 수백 분의 1이 되고 Pe가 커진다. APCVD에서 경계층 수송이 성장 속도를 정하는 이유다(9장의 \(h_g\)). ③ HfCl₄는 무겁고 커서 같은 조건에서 D가 SiH₄의 절반 정도다.</div>
+      <div class="sim-note">위 장면은 샤워헤드 구멍(지름 2 mm, 간격 8 mm로 가정)에서 나온 전구체가 흐름 \(u\)에 실려 내려가면서 \(D\)로 옆으로 번지는 정상 상태 농도(밝을수록 진함)이고, 주황 점은 같은 \(D\)와 \(u\)로 걷는 분자 표본이다(간극을 건너는 시간이 화면에서 1–2초가 되게 늦춤). 웨이퍼 위 주황 띠의 높이가 도착 플럭스, 곧 막 두께다. 아래 선은 선택한 쌍의 \(D(P)\), 점은 TF-300 조건이다(APCVD 760 Torr 400 °C, PECVD 3 Torr 400 °C, ALD 1 Torr 300 °C, LPCVD 0.25 Torr 620 °C). 해볼 것: ① PECVD(3 Torr, 400 °C)에서 SiH₄는 약 0.01 s 만에 10 mm 간격을 확산으로 건넌다. 샤워헤드 구멍의 흔적이 막 두께에 거의 남지 않는(±1.1 %) 이유다. ② 대기압으로 올리면 D가 수백 분의 1이 되고 Pe가 커져 구멍마다 줄기가 그대로 웨이퍼에 닿는다. APCVD에서 경계층 수송이 성장 속도를 정하는 이유다(9장의 \(h_g\)). ③ HfCl₄는 무겁고 커서 같은 조건에서 D가 SiH₄의 절반 정도다.</div>
     </div>
   </section>
 
@@ -1338,19 +1338,74 @@ var VG = (function () {
     return (3 / 16) * Math.sqrt(2 * Math.PI * VG.kB * T / mu) / (n * Math.PI * d12 * d12) * 1e4;
   }
   var COND = [{ P: 760, T: 400, lab: "APCVD" }, { P: 3, T: 400, lab: "PECVD" }, { P: 1, T: 300, lab: "ALD" }, { P: 0.25, T: 620, lab: "LPCVD" }];
+  // 간극의 정상 상태 농도: 아래로 u로 흐르며 D로 번지는 이류-확산을 구멍 주기의 푸리에 모드로 풀었다(웨이퍼에서 모두 소모)
+  var S = window.SimKit, PITCH = 8, HOLE = 2, NM = 14, mol = [], rnd = S.rng(5), clock = 0, due = 0, F = null;
+  function solve(D, u, L) {   // cm
+    var key = [D, u, L].join(); if (F && F.key === key) return F;
+    var a = u / (2 * D), m = [], q0 = a, p = PITCH / 10;
+    for (var n = 0; n < NM; n++) {
+      var kn = 2 * Math.PI * n / p, q = Math.sqrt(a * a + kn * kn), f = HOLE / PITCH, lz = n ? Math.sin(Math.PI * n / NM) / (Math.PI * n / NM) : 1;
+      m.push({ q: q, A: n ? 2 * Math.sin(Math.PI * n * f) / (Math.PI * n) * lz : f });
+    }
+    var tr = function (q, z) { return Math.exp((a - q) * z) * (q * L < 1e-3 ? 1 - z / L : (1 - Math.exp(-2 * q * (L - z))) / (1 - Math.exp(-2 * q * L))); };
+    var fw = function (q) { return q * L < 1e-3 ? 1 / L : 2 * q * Math.exp((a - q) * L) / (1 - Math.exp(-2 * q * L)); };
+    var NZ = 60, NXC = 48, map = [], g = [], i, j;
+    for (j = 0; j < NZ; j++) { var row = [], tz = m.map(function (o) { return o.A * tr(o.q, (j + 0.5) / NZ * L); }); for (i = 0; i < NXC; i++) { var c = 0; for (n = 0; n < NM; n++) c += tz[n] * Math.cos(2 * Math.PI * n * i / NXC); row.push(c); } map.push(row); }
+    for (i = 0; i <= NXC; i++) { var s = 0; for (n = 0; n < NM; n++) s += m[n].A * fw(m[n].q) * Math.cos(2 * Math.PI * n * i / NXC); g.push(s / (m[0].A * fw(q0))); }
+    F = { key: key, map: map, g: g, NZ: NZ, NX: NXC, dev: (Math.max.apply(null, g) - Math.min.apply(null, g)) / 2 };
+    return F;
+  }
+  function now() { var P0 = Math.pow(10, gp()), T = gT() + 273.15, L = gL() / 10, u = gu(); return { P: P0, T: T, L: L, u: u, D: D12(P0, T, VG.GAS[gas]) }; }
+  function step(dt) {   // 분자 표본: 실제 D·u로 걷되, 간극을 건너는 시간이 화면에서 2초쯤 되게 늦춘다
+    var q = now(), tc = 1 / (q.D / (q.L * q.L) + q.u / q.L), n = 3, dts = tc * dt / 1.6 / n;
+    clock += dt; due += dt * 60;
+    while (due > 1) { due -= 1; if (mol.length < 220) mol.push({ x: (rnd() < 0.5 ? -1 : 1) * Math.floor(rnd() * 9) * PITCH / 10 + (rnd() - 0.5) * HOLE / 10, z: 0, tr: [] }); }
+    mol = mol.filter(function (o) {
+      o.tr.push([o.x, o.z]); if (o.tr.length > 7) o.tr.shift();
+      for (var i = 0; i < n; i++) { var g = Math.sqrt(2 * q.D * dts); o.x += g * (rnd() + rnd() + rnd() - 1.5) * 2; o.z += q.u * dts + g * (rnd() + rnd() + rnd() - 1.5) * 2; if (o.z < 0) o.z = -o.z; if (o.z >= q.L) return false; }
+      return true;
+    });
+  }
+  function warm() { mol = []; for (var i = 0; i < 100; i++) step(0.03); }
+  function chamber(ctx, x, y, w, h, q) {
+    var Lmm = q.L * 10, waferY = y + h - 44, k = Math.min((h - 96) / Math.max(10, Lmm), 30), gy = waferY - Lmm * k, cx = x + w / 2, f = solve(q.D, q.u, q.L), pc = PITCH * k, i;
+    ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip(); ctx.fillStyle = "rgb(" + S.cmap("viridis", 0.06) + ")"; ctx.fillRect(x, y, w, h);
+    S.heat(ctx, { x: x, y: gy, w: w, h: Lmm * k }, function (a, b) { var xm = ((a - 0.5) * w / pc % 1 + 1) % 1; return 0.06 + 0.94 * f.map[Math.min(f.NZ - 1, Math.floor(b * f.NZ))][Math.floor(xm * f.NX) % f.NX]; }, { map: "viridis", nx: Math.min(420, Math.round(w)), ny: f.NZ });
+    // 분자
+    mol.forEach(function (o) { var px = cx + o.x * 10 * k, py = gy + o.z * 10 * k; if (px < x || px > x + w) return; ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.lineWidth = 1; ctx.beginPath(); o.tr.forEach(function (t, j) { ctx[j ? "lineTo" : "moveTo"](cx + t[0] * 10 * k, gy + t[1] * 10 * k); }); ctx.lineTo(px, py); ctx.stroke(); S.ball(ctx, px, py, 2.3, "#ffb04d"); });
+    // 샤워헤드와 구멍
+    S.block(ctx, x - 2, y - 2, w + 4, gy - y + 2, "al", { edge: false });
+    var nh = Math.ceil(w / pc / 2) + 1;
+    for (i = -nh; i <= nh; i++) { var hx = cx + i * pc, hw = HOLE * k; ctx.fillStyle = "#1b5e6b"; ctx.fillRect(hx - hw / 2, y + 22, hw, gy - y - 22); S.arrow(ctx, hx, y + 25, hx, gy - 1, { color: "#d9fbff", width: 1.2, head: 5 }); }
+    ctx.fillStyle = "#1b5e6b"; ctx.fillRect(x, y, w, 24);
+    S.text(ctx, "샤워헤드: " + { SiH4: "SiH₄", H2O: "H₂O", TMA: "TMA", TiCl4: "TiCl₄", HfCl4: "HfCl₄" }[gas] + " + N₂", x + 10, y + 12, { size: 11.5, weight: 650, color: "#e6fbff", align: "left", baseline: "middle" });
+    S.text(ctx, "구멍 " + HOLE + " mm, 간격 " + PITCH + " mm", x + w - 10, y + 12, { size: 11, weight: 500, color: "#c9eef4", align: "right", baseline: "middle" });
+    // 막: 도착 플럭스에 비례하는 두께
+    S.block(ctx, x - 2, waferY + 15, w + 4, h, "si", { edge: false });
+    ctx.fillStyle = "#f2994a"; ctx.beginPath(); ctx.moveTo(x, waferY + 16);
+    for (i = 0; i <= w; i += 2) { var u0 = (((i - w / 2) / pc) % 1 + 1) % 1; ctx.lineTo(x + i, waferY + 16 - 7 * Math.min(2.3, f.g[Math.round(u0 * f.NX)])); }
+    ctx.lineTo(x + w, waferY + 16); ctx.fill();
+    ctx.restore();
+    S.text(ctx, "막 두께의 구멍 자국 ±" + (f.dev * 100 < 0.1 ? "0.1 % 미만" : TF.fmt(f.dev * 100, 2) + " %"), x + w / 2, y + h - 14, { size: 11.5, weight: 700, color: TF.isDark() ? "#f3f6fb" : "#1a2233", align: "center", baseline: "middle" });
+    if (Lmm * k > 26) { S.arrow(ctx, x + 14, gy + 1, x + 14, waferY + 8, { color: "#fff", width: 1.3, both: true, head: 6 }); S.text(ctx, "L = " + Lmm + " mm", x + 21, (gy + waferY) / 2 + 4, { size: 11, weight: 700, color: "#fff", align: "left", baseline: "middle", halo: "rgba(10,20,40,.75)" }); }
+    ctx.strokeStyle = TF.color("border"); ctx.lineWidth = 1; S.rrect(ctx, x, y, w, h, 10); ctx.stroke();
+  }
   var cv = TF.canvas(document.getElementById("df-cv"), function (ctx, w, h) {
-    var Pl = TF.palette(), g = VG.GAS[gas], P0 = Math.pow(10, gp()), T = gT() + 273.15, L = gL() / 10, u = gu();
+    var Pl = TF.palette(), g = VG.GAS[gas], q = now(), T = q.T, L = q.L, u = q.u, D = q.D, sh = Math.round(h * 0.56);
+    chamber(ctx, 10, 10, w - 20, sh - 10, q);
     var dat = [];
     for (var e = -2; e <= 2.885; e += 0.05) dat.push([Math.pow(10, e), D12(Math.pow(10, e), T, g)]);
     var pts = COND.map(function (c) { return { x: c.P, y: D12(c.P, c.T + 273.15, g), color: Pl.dim, r: 3.5, label: c.lab }; });
-    var D = D12(P0, T, g);
-    pts.push({ x: P0, y: D, color: Pl.accent, r: 6 });
-    TF.chart(ctx, null, { x: [0.01, 3000], y: [0.01, 1e5], logX: true, logY: true, xLabel: "압력 (Torr)", yLabel: "D (cm²/s)", series: [{ data: dat, color: Pl.accent, width: 2.4 }], points: pts });
+    pts.push({ x: q.P, y: D, color: Pl.accent, r: 6 });
+    TF.chart(ctx, { x: 58, y: sh + 14, w: w - 76, h: h - sh - 60 }, { x: [0.01, 3000], y: [0.01, 1e5], logX: true, logY: true, xLabel: "압력 (Torr)", yLabel: "D (cm²/s)", series: [{ data: dat, color: Pl.accent, width: 2.4 }], points: pts });
     var tD = L * L / D, tu = L / u, pe = u * L / D;
     TF.stat("df-D", D >= 100 ? Math.round(D) + " cm²/s" : Number(D.toPrecision(3)) + " cm²/s");
     TF.stat("df-t", VG.tm(tD)); TF.stat("df-tu", VG.tm(tu));
     TF.stat("df-pe", Number(pe.toPrecision(2)) + (pe > 1 ? " · 흐름 지배" : " · 확산 지배"));
-  }, { aspect: 0.52, minHeight: 240, maxHeight: 360 });
+  }, { height: function (w) { return w < 460 ? 500 : 490; } });
+  function redo() { F = null; mol = []; if (S.still) warm(); cv.redraw(); }
+  ["df-p", "df-T", "df-L", "df-u"].forEach(function (id) { document.getElementById(id).addEventListener("change", redo); });
+  warm(); cv.redraw(); S.animate(cv, step);
 })();
 </script>
 </body>

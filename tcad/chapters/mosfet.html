@@ -286,7 +286,7 @@
         <div class="stat"><span class="k">제곱 법칙 I<sub>D,sat</sub> (V<sub>G</sub> 1)</span><span class="v" id="od-o-sq">—</span></div>
         <div class="stat"><span class="k">진행</span><span class="v" id="od-o-pr">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 풀기를 눌러 V<sub>G</sub> = 0.4, 0.6, 0.8, 1.0 V의 곡선이 한 점씩 그려지는 것을 본다. 원은 normal 격자 검증값(V<sub>G</sub> 1.0 V)이다. ② 제곱 법칙을 겹친다. 장채널 식은 포화 전류를 약 2배로 과대 평가하고, 포화가 시작되는 V<sub>D</sub>도 더 크다. ③ 포화 영역의 기울기를 본다. V<sub>D</sub>가 1 V를 넘어도 전류가 계속 오르는 것은 DIBL과 채널 길이 변조 때문이다. (제곱 법칙: μ<sub>eff</sub> 150 cm²/V·s, V<sub>t</sub> 0.36 V, m 1.3으로 가정한 비교선이다.)</div>
+      <div class="sim-note">곡선 넷은 게이트 전압 넷이고, 이어진 단면은 그 곡선에서 세로선이 가리키는 V<sub>D</sub>의 전류 밀도다. 화면에 들어오면 coarse 격자로 V<sub>G</sub> = 0.4, 0.6, 0.8, 1.0 V를 차례로 푼다. 해볼 것: ① 그래프를 좌우로 끌어 V<sub>D</sub>를 옮긴다. V<sub>G</sub> 0.4 V의 채널은 어둡고, 게이트를 올릴수록 표면을 따라 흐르는 전류 층이 밝아진다. ② 제곱 법칙을 겹친다. 장채널 식은 포화 전류를 약 2배로 과대 평가하고, 포화가 시작되는 V<sub>D</sub>도 더 크다. ③ 포화 영역의 기울기를 본다. V<sub>D</sub>가 1 V를 넘어도 전류가 계속 오르는 것은 DIBL과 채널 길이 변조 때문이다. (제곱 법칙: μ<sub>eff</sub> 150 cm²/V·s, V<sub>t</sub> 0.36 V, m 1.3으로 가정한 비교선이다.)</div>
     </div>
 
     <p>2D 해의 포화 전류는 제곱 법칙보다 훨씬 낮고, \((V_G - V_t)^2\)보다는 \((V_G - V_t)\)에 가깝게 늘어난다(V<sub>G</sub> 0.8 → 1.0 V에서 제곱 법칙은 약 2.1배, 2D는 약 1.6배). 45 nm 채널에서는 가로 전계가 \(10^5\) V/cm을 쉽게 넘어 Canali 모델의 이동도가 속도 포화 쪽으로 꺾이기 때문이다. 그렇다면 장채널에서는 정말 핀치오프가 일어날까? 다음 시뮬레이터는 채널을 따라 깊이로 적분한 반전 전자 면밀도 \(N_\mathrm{inv}(x) = \int n\,dy\)를 그린다. 같은 V<sub>G</sub> = 0.8 V에서 1 µm 채널과 45 nm 채널을 비교한다.</p>
@@ -978,42 +978,69 @@
     const VGS = [0.4, 0.6, 0.8, 1.0], VDL = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2];
     const REF = [[0.2, 0.44], [0.4, 0.56], [0.6, 0.62], [0.8, 0.67], [1.0, 0.72], [1.2, 0.75]];
     const st = { mesh: null, curves: {}, done: false };
-    const M = TB.seg("od-mesh"), SQ = document.getElementById("od-sq");
+    const M = TB.seg("od-mesh", () => run()), SQ = document.getElementById("od-sq");
     SQ.addEventListener("change", () => cv.redraw());
     const mu = 150, cox = (TC.MAT.ox.eps * TC.eps0) / 1.2e-7, vt0 = 0.36, m = 1.3, WL = 1e-4 / 45e-7;
     const sq = (vg, vd) => { const vgt = Math.max(vg - vt0, 0), v = Math.min(vd, vgt / m); return mu * cox * WL * (vgt * v - (m / 2) * v * v); };
     function run() {
-      const mesh = M();
-      st.mesh = mesh; st.curves = {}; st.done = false;
+      const mesh = M(), D = getDev({ density: mesh });
+      st.mesh = mesh; st.D = D; st.curves = {}; st.done = false; runId++;
       startJob("idvd", (function* () {
-        const D = getDev({ density: mesh });
         for (const vg of VGS) {
           const eq = TC.poisson2d(D, { vg });
           st.curves[vg] = [];
           yield 0;
-          yield* sweep(D, "vd", VDL, vg, eq, (pt, ps) => { st.curves[vg] = ps.slice(); cv.redraw(); });
+          yield* sweep(D, "vd", VDL, vg, eq, (pt, ps) => { pt.J = { Jnx: Float32Array.from(pt.sol.Jnx), Jny: Float32Array.from(pt.sol.Jny) }; pt.J.lg = pt.J.Jnx.map((x, k) => Math.log10(Math.max(1, Math.hypot(x, pt.J.Jny[k])))); pt.sol = null; st.curves[vg] = ps.slice(); cv.redraw(); }, true);
         }
       })(), () => { st.done = true; cv.redraw(); });
       cv.redraw();
     }
     document.getElementById("od-go").addEventListener("click", run);
+    // 단면 넷: 곡선 하나가 게이트 전압 하나이고, 오른쪽 단면은 그 곡선의 지금 V_D에서 흐르는 전류 밀도다
+    const K = window.SimKit, tiles = VGS.map(() => ({ c: document.createElement("canvas"), key: "" }));
+    let cur = 1.0, plot = null, runId = 0;
+    const VIEW = { x0: -47, x1: 47, y0: -9, y1: 31 };
+    const at = (vg) => { let b = null; (st.curves[vg] || []).forEach((p) => { if (!b || Math.abs(p.vd - cur) < Math.abs(b.vd - cur) - 1e-9) b = p; }); return b; };
+    function tile(ctx, i, r, col, P) {
+      const vg = VGS[i], p = at(vg), t = tiles[i], d = ctx.getTransform().a, w = Math.round(r.w), h = Math.round(r.h);
+      const key = [runId, p ? p.vd : "-", w, h, d, K.isDark()].join("|");
+      if (key !== t.key) {
+        t.key = key; t.c.width = Math.round(w * d); t.c.height = Math.round(h * d);
+        const g = t.c.getContext("2d"), box = { x: 0, y: 0, w, h };
+        g.setTransform(d, 0, 0, d, 0, 0); K.rrect(g, 0, 0, w, h, 7); g.clip(); g.fillStyle = "#0a0f1c"; g.fillRect(0, 0, w, h);
+        if (p && p.J) TC.drawDevice2d(g, box, st.D, p.J, { field: "J", data: p.J.lg, log: false, view: VIEW, lo: 3, hi: 7.8, arrows: 13, junctionColor: "rgba(140,220,255,.9)", res: 1 });
+        const lab = (s, x, y, al, c, sz) => K.text(g, s, x, y, { size: sz || 11.5, weight: 700, color: c || "#fff", align: al, baseline: "middle", halo: "rgba(5,8,18,.8)" });
+        lab("게이트 " + vg.toFixed(1) + " V", w / 2, h * 0.11, "center");
+        lab("소스", 7, h * 0.36, "left"); lab("드레인", w - 7, h * 0.36, "right");
+        lab(p ? (p.id * 1e3).toFixed(p.id < 1e-5 ? 4 : 3) + " mA/µm" : "계산 전", w - 7, h - 11, "right", "#ffe9a8", 12);
+      }
+      ctx.drawImage(t.c, r.x, r.y, w, h);
+      K.rrect(ctx, r.x, r.y, w, h, 7); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+    }
     const cv = TB.canvas("#od-cv", (ctx, w, h) => {
-      const P = TB.palette(), box = chartBox(0, 0, w, h);
+      const P = TB.palette(), two = w >= 460, tw = two ? Math.min(236, w * 0.4) : (w - 26) / 2, gap = 8;
+      const ch = two ? h : 262, box = { x: 52, y: 40, w: (two ? w - tw - 34 : w - 14) - 52, h: ch - 40 - 48 };
       const cols = [P.ok, P.warn, P.accent2, P.accent];
-      const series = VGS.map((vg, i) => ({ data: [[0, 0]].concat((st.curves[vg] || []).map((p) => [p.vd, p.id * 1e3])), color: cols[i], width: 2.2 }));
+      const series = VGS.map((vg, i) => ({ data: [[0, 0]].concat((st.curves[vg] || []).map((p) => [p.vd, p.id * 1e3])), color: cols[i], width: 2.4 }));
       if (SQ.checked) VGS.forEach((vg, i) => series.push({ data: Array.from({ length: 61 }, (_, k) => [k * 0.02, sq(vg, k * 0.02) * 1e3]), color: cols[i], width: 1.3, dash: [5, 4] }));
-      const c = TB.chart(ctx, box, { x: [0, 1.2], y: [0, SQ.checked ? 1.8 : 0.9], xLabel: "드레인 전압 V_D (V)", yLabel: "I_D (mA/µm)", series,
-        points: REF.map(([x, y]) => ({ x, y, r: 4, color: P.text })) });
-      ctx.font = TB.font(11); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      const now = VGS.map((vg, i) => [at(vg), cols[i]]).filter((q) => q[0]);
+      plot = TB.chart(ctx, box, { x: [0, 1.2], y: [0, SQ.checked ? 1.8 : 0.9], xLabel: "드레인 전압 V_D (V)", yLabel: "I_D (mA/µm)", series,
+        vlines: [{ x: cur, color: P.text, label: "V_D " + cur.toFixed(2) + " V" }],
+        points: REF.map(([x, y]) => ({ x, y, r: 3, color: P.dim })).concat(now.map(([p, c]) => ({ x: p.vd, y: p.id * 1e3, r: 5, color: c }))) });
+      K.text(ctx, "작은 점: normal 격자 검증값(V_G 1.0)", box.x + 2, 14, { size: 11, color: P.dim, baseline: "middle" });
+      if (SQ.checked) K.text(ctx, "점선: 장채널 제곱 법칙", box.x + 2, 29, { size: 11, color: P.dim, baseline: "middle" });
+      if (two) K.text(ctx, "단면의 전류 밀도 (어두움 10^{3} → 밝음 10^{8} A/cm^{2})", w - 8, 14, { size: 11, color: P.dim, align: "right", baseline: "middle" });
+      const top = two ? 28 : ch + 20, th = two ? (h - top - 8 - 3 * gap) / 4 : (h - top - 8 - gap) / 2;
+      if (!two) K.text(ctx, "단면의 전류 밀도 (어두움 10^{3} → 밝음 10^{8} A/cm^{2})", 10, ch + 8, { size: 11, color: P.dim, baseline: "middle" });
       VGS.forEach((vg, i) => {
+        const row = VGS.length - 1 - i, r = two ? { x: w - tw - 8, y: top + row * (th + gap), w: tw, h: th } : { x: 9 + (i % 2) * (tw + gap), y: top + (i >> 1) * (th + gap), w: tw, h: th };
         const pts = st.curves[vg];
-        if (!pts || !pts.length) return;
-        const p = pts[pts.length - 1];
-        ctx.fillStyle = cols[i]; ctx.fillText("V_G " + vg.toFixed(1), Math.min(c.X(p.vd) + 6, box.x + box.w - 52), c.Y(p.id * 1e3) - 9);
+        if (two && pts && pts.length === VDL.length) {   // 곡선 끝에서 그 단면으로 잇는 선
+          const y0 = plot.Y(pts[pts.length - 1].id * 1e3), y1 = r.y + r.h / 2, x0 = box.x + box.w;
+          ctx.strokeStyle = cols[i]; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.bezierCurveTo(x0 + 14, y0, r.x - 14, y1, r.x, y1); ctx.stroke(); ctx.globalAlpha = 1;
+        }
+        tile(ctx, i, r, cols[i], P);
       });
-      ctx.fillStyle = P.dim; ctx.fillText("● normal 검증값 (V_G 1.0)", box.x + 10, box.y + 10);
-      if (SQ.checked) ctx.fillText("점선: 장채널 제곱 법칙", box.x + 10, box.y + 26);
-      if (!st.mesh) note(ctx, box, "풀기를 누르면 네 곡선을 차례로 푼다", P);
       const c1 = st.curves[1.0] || [];
       const a = c1.find((p) => Math.abs(p.vd - 1) < 1e-6), b = c1.find((p) => Math.abs(p.vd - 0.9) < 1e-6), d = c1.find((p) => Math.abs(p.vd - 1.1) < 1e-6);
       TB.stat("od-o-on", a ? fI(a.id) : "—");
@@ -1021,7 +1048,9 @@
       TB.stat("od-o-sq", fI(sq(1.0, 1.0)) + small("× " + (a ? (sq(1, 1) / a.id).toFixed(1) : "?")));
       const n = VGS.reduce((s, vg) => s + (st.curves[vg] || []).length, 0);
       TB.stat("od-o-pr", st.mesh ? n + "/" + VGS.length * VDL.length + small(st.mesh) : "—");
-    }, { aspect: 0.6, minHeight: 320, maxHeight: 460 });
+    }, { height: (w) => (w < 460 ? 560 : 480) });
+    scrub(cv.canvas, () => plot && plot.box, (t) => { const v = t * 1.2; cur = VDL.reduce((b, x) => (Math.abs(x - v) < Math.abs(b - v) ? x : b)); cv.redraw(); });
+    onVisible(document.getElementById("sim-idvd"), () => { if (!st.mesh) run(); });
   })();
 
   /* ---------------------------------------------------------- 7. 핀치오프 */

@@ -201,7 +201,7 @@
         <div class="stat"><span class="k">남은 막</span><span class="v" id="fm-o-h">—</span></div>
         <div class="stat"><span class="k">목표 도달 예상</span><span class="v" id="fm-o-te">—</span></div>
       </div>
-      <div class="sim-note">모델: \(dh/dt = -k_p P V\,[1 - 0.3\,e^{-t/\tau}]\) (\(\tau\) = 15 s, 초기 과도 선택 시). 처음 수십 초는 패드가 데워지고 슬러리가 퍼지는 동안 RR이 정상값보다 낮다. 그래서 연마 시간을 \(\Delta h / RR_{\text{ss}}\)로만 정하면 조금 덜 깎인다. 해볼 것: 초기 과도를 켜고 끈 상태의 목표 도달 시간을 비교해 보자. 차이는 약 \(0.3\tau\) ≈ 4.5 s다.</div>
+      <div class="sim-note">위 그림은 앞면을 아래로 한 웨이퍼와 패드의 단면이다. 막의 세로 크기는 두께에 비례하고, 회색이던 패드가 노래질수록 데워지고 젖은 것이다. 오른쪽 상자는 깎여 나간 막을 같은 시간 간격으로 자른 켜다. 첫 화면은 목표까지 깎은 결과이고, ‘연마 시작’을 누르면 처음부터 8배속으로 본다. 해볼 것: ① 맨 아래 첫 켜(0~20 s)가 60 nm로 그 뒤의 72 nm보다 얇다. 처음 수십 초는 패드가 데워지고 슬러리가 퍼지는 동안 RR이 정상값보다 낮기 때문이다. ② 초기 과도를 끄면 목표 도달 시간이 142.6 s에서 138.1 s로 준다. 차이는 약 \(0.3\tau\) ≈ 4.5 s다. 그래서 연마 시간을 \(\Delta h / RR_{\text{ss}}\)로만 정하면 16 nm 덜 깎인다. ③ Cu처럼 빨리 깎이는 막은 과도가 끝나기 전에 목표에 닿아 덜 깎이는 양이 67 nm로 커진다. (모델: \(dh/dt = -k_p P V\,[1 - 0.3\,e^{-t/\tau}]\), \(\tau\) = 15 s, 초기 과도 선택 시)</div>
     </div>
   </section>
 
@@ -732,16 +732,15 @@
   (function () {
     if (!$("fm-cv")) return;
     var TAU = 15;
-    var st = { t: 0, h: 1000, run: false, hist: [[0, 1000]], phase: 0 };
-    var mat = CB.seg("fm-mat", reset);
+    var K = window.SimKit, cv = null, st = { t: 0, h: 1000, run: false, hist: [[0, 1000]], phase: 0, mode: "done" };   // mode: done(목표까지 푼 결과), zero(초기화), run, pause
+    var mat = CB.seg("fm-mat", finish);
     var gP = CB.range("fm-p", function (v) { return v.toFixed(1) + " psi"; }, dirty);
     var gV = CB.range("fm-v", function (v) { return v.toFixed(2) + " m/s"; }, dirty);
-    var gH0 = CB.range("fm-h0", function (v) { return v + " nm"; }, reset);
+    var gH0 = CB.range("fm-h0", function (v) { return v + " nm"; }, finish);
     var gHt = CB.range("fm-ht", function (v) { return v + " nm"; }, dirty);
     var warm = $("fm-warm");
     warm.addEventListener("change", dirty);
-    var needs = true;
-    function dirty() { needs = true; }
+    function dirty() { if (st.mode === "done" || st.mode === "zero") finish(); else if (cv) cv.redraw(); }
     function rrss() { return rrNm(KP[mat()], gP() * PSI, gV()); }
     function rrAt(t) { return rrss() * (warm.checked ? 1 - 0.3 * Math.exp(-t / TAU) : 1); }
     function hPred(t, h0) { return h0 - rrss() / 60 * (t - (warm.checked ? 0.3 * TAU * (1 - Math.exp(-t / TAU)) : 0)); }
@@ -752,67 +751,72 @@
       for (var i = 0; i < 60; i++) { var m = (lo + hi) / 2; if (hPred(m, h0) > ht) lo = m; else hi = m; }
       return hi;
     }
-    function reset() { st.t = 0; st.h = gH0(); st.hist = [[0, st.h]]; st.run = false; $("fm-run").textContent = "연마 시작"; needs = true; }
+    // 목표까지 깎은 결과를 바로 놓는다. "연마 시작"은 처음부터 8배속으로 보인다.
+    function finish() {
+      var h0 = gH0(), ht = Math.min(h0, gHt()), te = tEnd(h0, ht), i; st.t = te; st.h = ht; st.hist = [];
+      for (i = 0; i <= 120; i++) st.hist.push([te * i / 120, Math.max(ht, hPred(te * i / 120, h0))]);
+      st.run = false; st.mode = "done"; $("fm-run").textContent = "연마 시작"; if (cv) cv.redraw();
+    }
+    function zero() { st.t = 0; st.h = gH0(); st.hist = [[0, st.h]]; st.run = false; st.mode = "zero"; $("fm-run").textContent = "연마 시작"; cv.redraw(); }
     $("fm-run").addEventListener("click", function () {
-      if (st.h <= Math.max(0, gHt()) + 1e-6) reset();
-      st.run = !st.run; $("fm-run").textContent = st.run ? "일시정지" : "계속";
+      if (K.still) { finish(); return; }
+      if (st.mode === "done") zero();
+      st.run = !st.run; st.mode = st.run ? "run" : "pause"; $("fm-run").textContent = st.run ? "일시정지" : "계속"; cv.redraw();
     });
-    $("fm-reset").addEventListener("click", reset);
-    var cv = CB.canvas($("fm-cv"), function (ctx, w, h) {
-      var P = CB.palette();
-      var top = Math.round(h * 0.4);
-      // ---- cross-section: pad fixed, wafer rides on the film
-      var padY = top - 34, scale = (top - 90) / 2000;
-      var fpx = Math.max(0, st.h) * scale;
-      ctx.fillStyle = P.pad; ctx.fillRect(0, padY + 4, w, 30);
-      ctx.fillStyle = P.bg;
-      var gp = 26, off = (st.phase % gp);
-      for (var x = -off; x < w; x += gp) ctx.fillRect(x, padY + 4, 6, 9);
-      ctx.fillStyle = P.slurry;
-      for (var k = 0; k < 40; k++) { var sx = ((k * 53.7 - st.phase * 1.7) % w + w) % w; ctx.beginPath(); ctx.arc(sx, padY + 2, 1.8, 0, 6.283); ctx.fill(); }
-      var x0 = w * 0.18, x1 = w * 0.82;
-      ctx.fillStyle = P[MCOL[mat()]]; ctx.fillRect(x0, padY - fpx, x1 - x0, fpx);
-      ctx.fillStyle = P.si; ctx.fillRect(x0, padY - fpx - 34, x1 - x0, 34);
-      ctx.fillStyle = P.surface; ctx.strokeStyle = P.border; ctx.fillRect(x0 - 10, padY - fpx - 52, x1 - x0 + 20, 18); ctx.strokeRect(x0 - 10, padY - fpx - 52, x1 - x0 + 20, 18);
-      ctx.font = "12px " + getComputedStyle(document.body).getPropertyValue("--font");
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "#fff";
-      ctx.fillText("Si 기판", (x0 + x1) / 2, padY - fpx - 17);
-      if (fpx > 14) ctx.fillText(MNAME[mat()] + " " + Math.max(0, st.h).toFixed(0) + " nm", (x0 + x1) / 2, padY - fpx / 2);
-      ctx.fillText("패드 →", w * 0.5, padY + 22);
-      // target line
-      var tY = padY - gHt() * scale;
-      ctx.strokeStyle = P.bad; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x0 - 30, tY); ctx.lineTo(x1 + 30, tY); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = P.bad; ctx.textAlign = "left"; ctx.fillText("목표", x1 + 6, tY - 8);
-      // ---- chart
-      var h0 = gH0(), te = tEnd(h0, gHt());
-      var tmax = Math.max(30, te * 1.25, st.t * 1.05);
-      var pred = [];
-      for (var i = 0; i <= 100; i++) { var tt = i / 100 * tmax; pred.push([tt, Math.max(0, hPred(tt, h0))]); }
-      CB.chart(ctx, { x: 58, y: top + 8, w: w - 76, h: h - top - 54 }, {
-        x: [0, tmax], y: [0, h0 * 1.05], xLabel: "연마 시간 (s)", yLabel: "막 두께 (nm)",
-        series: [{ data: pred, color: P.dim, dash: [5, 4], width: 1.5 }, { data: st.hist, color: P[MCOL[mat()]], width: 3 }],
-        hlines: [{ y: gHt(), color: P.bad, label: "목표 " + gHt() + " nm" }],
-        vlines: [{ x: st.t, color: P.accent }]
-      });
+    $("fm-reset").addEventListener("click", zero);
+    // 웨이퍼는 앞면이 아래다. 막의 위쪽 경계(Si)를 고정하고 깎인 만큼 패드가 올라온다
+    function scene(ctx, x, y, w, h) {
+      var P = CB.palette(), dark = K.isDark(), nar = w < 420, h0 = gH0(), ht = gHt(), mk = { ox: "oxide", cu: "cu", w: "w" }[mat()], fm = K.mat(mk), ys = y + 82, sc = 104 / h0, yf = ys + st.h * sc, wet = warm.checked ? 1 - Math.exp(-st.t / TAU) : 1, sw = nar ? 92 : 128, wx0 = x + (nar ? 18 : 34), wx1 = x + w - sw - (nar ? 24 : 44), i, q, r;
+      var tx = function (t, X, Y, o) { K.text(ctx, t, X, Y, Object.assign({ size: 11.5, weight: 650, color: P.text, baseline: "middle", align: "left" }, o)); }, onF = mk === "w" || dark ? "#f3f6fb" : "#1a2233";
+      ctx.save(); K.rrect(ctx, x, y, w, h, 10); ctx.clip(); K.stage(ctx, x, y, w, h);
+      // 패드: 처음에는 차갑고 말라 있다가 시상수 15 s로 데워지고 젖는다
+      var cold = dark ? ["#59616f", "#434a58"] : ["#cfd6df", "#b4bdc9"], hotc = dark ? ["#a57b3c", "#6b5733"] : ["#f3d592", "#d9ab57"], g = ctx.createLinearGradient(0, yf, 0, y + h); g.addColorStop(0, K.mix(cold[0], hotc[0], wet)); g.addColorStop(1, K.mix(cold[1], hotc[1], wet)); ctx.fillStyle = g; ctx.fillRect(x, yf + 6, w, h);
+      ctx.beginPath(); ctx.moveTo(x, yf + 16); var px = 15, off = st.phase % px; for (i = -1; i * px - off < w + px; i++) { var X = x + i * px - off, k = i + Math.floor(st.phase / px), hh = 6 + 3 * Math.sin(k * 2.4); ctx.lineTo(X, yf + 8); ctx.quadraticCurveTo(X + px / 2, yf + 9 - 2 * hh + (hh > 6 ? 0 : 2), X + px, yf + 8); } ctx.lineTo(x + w + 20, yf + 16); ctx.fillStyle = K.mix(cold[0], hotc[0], wet); ctx.fill();
+      ctx.fillStyle = K.alpha("#3a2208", 0.13); r = K.rng(12); for (i = 0; i < 26; i++) { q = (r() * (w + 30) - st.phase % (w + 30) + w + 30) % (w + 30) - 15; ctx.beginPath(); ctx.ellipse(x + q, yf + 24 + r() * 60, 6, 3.5, 0, 0, 7); ctx.fill(); }
+      // 슬러리 막과 입자: 젖은 만큼 채워진다
+      ctx.fillStyle = K.alpha(K.mat("water")[1], 0.2 + 0.55 * wet); ctx.fillRect(x, yf, w, 7); r = K.rng(6); for (i = 0; i < Math.round(12 + 46 * wet); i++) { q = (r() * w - st.phase * (0.5 + 0.4 * r()) % w + w) % w; K.ball(ctx, x + q, yf + 2 + 5 * r(), 2.2, "#d9528f"); }
+      // 헤드, 웨이퍼, 막
+      K.block(ctx, wx0 - 12, y + 26, wx1 - wx0 + 24, 30, "metal", { r: 5, label: "헤드" }); K.block(ctx, wx0 - 12, y + 52, 9, Math.max(8, yf - y - 54), "metal", {}); K.block(ctx, wx1 + 3, y + 52, 9, Math.max(8, yf - y - 54), "metal", {}); K.block(ctx, wx0, ys - 26, wx1 - wx0, 26, "si", { label: "Si 기판" });
+      if (st.h > 0) { g = ctx.createLinearGradient(0, ys, 0, yf); g.addColorStop(0, fm[0]); g.addColorStop(1, fm[1]); ctx.fillStyle = g; ctx.fillRect(wx0, ys, wx1 - wx0, yf - ys); ctx.strokeStyle = fm[2]; ctx.lineWidth = 1; ctx.strokeRect(wx0, ys, wx1 - wx0, yf - ys); }
+      if (yf - ys > 18) tx(MNAME[mat()] + " " + Math.max(0, st.h).toFixed(0) + " nm", (wx0 + wx1) / 2, Math.min((ys + yf) / 2, ys + 16), { align: "center", size: 13, color: onF });
+      for (i = 0; i < (nar ? 3 : 5); i++) K.arrow(ctx, wx0 + (i + 0.5) / (nar ? 3 : 5) * (wx1 - wx0), y + 24 - 5 - 2.6 * gP(), wx0 + (i + 0.5) / (nar ? 3 : 5) * (wx1 - wx0), y + 25, { color: P.accent, width: 2.2, head: 7 });
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = P.bad; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(wx0 - 4, ys + ht * sc); ctx.lineTo(x + w, ys + ht * sc); if (ht <= h0) { ctx.stroke(); tx("목표 " + ht + " nm", wx0 + 6, ys + ht * sc + (ht * sc > 16 ? -8 : 10), { size: 11, color: P.bad, halo: true }); } ctx.setLineDash([]);
+      K.arrow(ctx, wx0 + 60, y + h - 16, wx0 + 60 - 14 - 12 * gV(), y + h - 16, { color: dark ? "#fff3d6" : "#4b3510", width: 2.4, head: 8 }); tx("패드 " + gV().toFixed(2) + " m/s", wx0 + 68, y + h - 16, { size: 11, color: dark ? "#fff3d6" : "#4b3510", halo: true });
+      if (!nar) tx(warm.checked ? (wet > 0.95 ? "패드가 데워지고 젖음" : "데워지는 중 " + (wet * 100).toFixed(0) + " %") : "처음부터 데워진 패드", wx1, y + h - 16, { size: 11, align: "right", color: dark ? "#fff3d6" : "#4b3510", halo: true });
+      // 깎여 나간 막: 같은 시간 간격으로 자른 켜. 켜의 두께가 그동안의 제거량이다
+      var sx = x + w - sw - 10, tot = Math.max(st.t, 1), dT = [5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600].filter(function (d) { return tot / d <= 8; })[0] || 7200, last = h0, n = 0, cs = 104 / Math.max(1e-6, h0 - st.h), ye = ys + 104;
+      ctx.fillStyle = K.alpha(dark ? "#0d1526" : "#ffffff", 0.86); K.rrect(ctx, sx, ys - 40, sw, 152, 6); ctx.fill(); ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.stroke(); tx(nar ? dT + " s마다" : dT + " s마다 깎인 켜", sx + sw / 2, ys - 29, { size: 11, align: "center" }); tx(nar ? "nm, 아래가 처음" : "(nm, 아래가 처음)", sx + sw / 2, ys - 13, { size: 11, weight: 500, align: "center", color: P.dim });
+      for (i = 1; (i - 1) * dT < st.t - 1e-6; i++) { var tt = Math.min(st.t, i * dT), hz = Math.max(st.h, interp(tt)), ya = ye - (h0 - hz) * cs, yb = ye - (h0 - last) * cs; ctx.fillStyle = i % 2 ? fm[1] : K.mix(fm[0], fm[1], 0.25); ctx.fillRect(sx + 8, ya, sw - 16, yb - ya); if (yb - ya > 10) tx((last - hz).toFixed(0), sx + sw / 2, (ya + yb) / 2, { size: 11, align: "center", color: onF }); last = hz; n++; }
+      if (!n) tx("아직 없음", sx + sw / 2, ys + 50, { size: 11, align: "center", color: P.dim });
+      ctx.restore(); K.rrect(ctx, x, y, w, h, 10); ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.stroke();
+    }
+    function interp(t) { var H = st.hist, i = 1; while (i < H.length - 1 && H[i][0] < t) i++; if (H.length < 2) return H[0][1]; var a = H[i - 1], b = H[i], f = K.clamp((t - a[0]) / Math.max(1e-9, b[0] - a[0]), 0, 1); return a[1] + (b[1] - a[1]) * f; }
+    cv = CB.canvas($("fm-cv"), function (ctx, w, h) {
+      var P = CB.palette(), nar = w < 460, h1 = 226, i, col = K.isDark() ? { ox: "#6bb8ff", cu: "#ff9a5c", w: "#b9c4d6" }[mat()] : { ox: "#1f74d1", cu: "#c25a1c", w: "#56627a" }[mat()];
+      var tx = function (t, X, Y, o) { K.text(ctx, t, X, Y, Object.assign({ size: 11.5, weight: 650, color: P.text, baseline: "middle", align: "left" }, o)); };
+      scene(ctx, 8, 8, w - 16, h1);
+      var h0 = gH0(), ht = gHt(), te = tEnd(h0, ht), ts = Math.max(0, (h0 - ht) / rrss() * 60), tmax = Math.max(30, te * 1.2, st.t * 1.05), pred = [], ss = [], rr = [];
+      for (i = 0; i <= 120; i++) { var tt = i / 120 * tmax; pred.push([tt, Math.max(0, hPred(tt, h0))]); ss.push([tt, Math.max(0, h0 - rrss() / 60 * tt)]); rr.push([tt, rrAt(tt)]); }
+      var y2 = h1 + 46, bh = nar ? 138 : h - y2 - 46, b1 = { x: 56, y: y2, w: nar ? w - 72 : w * 0.54 - 56, h: bh }, b2 = nar ? { x: 56, y: y2 + bh + 70, w: w - 72, h: h - y2 - bh - 116 } : { x: w * 0.54 + 62, y: y2, w: w * 0.46 - 78, h: bh };
+      CB.chart(ctx, b1, { x: [0, tmax], y: [0, h0 * 1.05], xTicks: 4, xLabel: "연마 시간 (s)", yLabel: "막 두께 (nm)", series: [{ data: pred, color: P.dim, dash: [5, 4], width: 1.4 }].concat(warm.checked ? [{ data: ss, color: P.warn, dash: [2, 3], width: 1.6 }] : [], [{ data: st.hist, color: col, width: 3 }]), hlines: [{ y: ht, color: P.bad }], points: [{ x: st.t, y: st.h, color: col, r: 5 }] });
+      tx("막 두께", b1.x, y2 - 12, { color: col }); if (warm.checked && ht < h0) tx("정상값 시간에 멈추면 " + (hPred(ts, h0) - ht).toFixed(0) + " nm 덜 깎인다", b1.x + 50, y2 - 12, { size: 11, color: P.warn });
+      CB.chart(ctx, b2, { x: [0, tmax], y: [0, rrss() * 1.15], xTicks: nar ? 4 : 3, yTicks: 4, xLabel: "연마 시간 (s)", yLabel: "RR (nm/min)", series: [{ data: rr, color: P.accent, width: 2.4 }], hlines: warm.checked ? [{ y: rrss(), color: P.warn }] : [], points: [{ x: st.t, y: rrAt(st.t), color: P.accent, r: 5 }] });
+      tx("제거율", b2.x, y2 + (nar ? bh + 70 : 0) - 12, { color: P.accent });
       CB.stat("fm-o-t", st.t.toFixed(1) + " s");
       CB.stat("fm-o-rr", CB.fmt(rrAt(st.t), 3) + " nm/min");
       CB.stat("fm-o-h", Math.max(0, st.h).toFixed(0) + " nm");
-      CB.stat("fm-o-te", gHt() >= h0 ? "이미 도달" : fmtT(te) + (warm.checked ? " (정상값만: " + fmtT((h0 - gHt()) / rrss() * 60) + ")" : ""));
-    }, { aspect: 0.72, maxHeight: 520, minHeight: 360 });
-    reset();
-    CB.loop($("fm-cv"), function (dt) {
-      if (st.run) {
-        var dts = dt * 8, n = 8;
-        for (var i = 0; i < n; i++) {
-          st.h -= rrAt(st.t) / 60 * dts / n; st.t += dts / n;
-          if (st.h <= gHt()) { st.h = gHt(); st.run = false; $("fm-run").textContent = "다시 시작"; break; }
-        }
-        st.hist.push([st.t, st.h]);
-        st.phase += dt * gV() * 60;
-        needs = true;
+      CB.stat("fm-o-te", ht >= h0 ? "이미 도달" : fmtT(te) + (warm.checked ? " (정상값만: " + fmtT(ts) + ")" : ""));
+    }, { height: function (w) { return w < 460 ? 602 : 464; } });
+    finish();
+    K.animate(cv, function (dt) {
+      st.phase += dt * gV() * 34;
+      if (!st.run) return;
+      var dts = dt * 8, n = 8;
+      for (var i = 0; i < n; i++) {
+        st.h -= rrAt(st.t) / 60 * dts / n; st.t += dts / n;
+        if (st.h <= gHt()) { st.h = gHt(); st.run = false; st.mode = "done"; $("fm-run").textContent = "다시 시작"; break; }
       }
-      if (needs) { needs = false; cv.redraw(); }
+      st.hist.push([st.t, st.h]);
     });
   })();
 

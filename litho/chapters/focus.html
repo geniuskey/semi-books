@@ -143,7 +143,7 @@
         <div class="stat"><span class="k">DOF / R</span><span class="v" id="df-o-q">—</span></div>
         <div class="stat"><span class="k">상태</span><span class="v" id="df-o-s">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① ArF에서 NA를 0.5 → 0.93으로 올린다. 점이 직선을 따라 왼쪽 아래로 내려가며 DOF가 약 3.5분의 1이 된다. ② NA를 1 너머로 민다. ArF만 물(n ≈ 1.44)을 채워 넘어갈 수 있고, 그 순간 DOF가 n배로 뛴다. 다른 파장에서는 불가능하다고 표시된다. ③ EUV로 바꾸고 NA 0.33과 0.55를 비교한다. 해상도 12 nm급에서 DOF가 약 124 nm, 7 nm급에서 약 45 nm다. (모든 세대에 k₁ = 0.3, k₂ = 1을 똑같이 적용한 어림값이다. 실제 가용 초점 심도는 이보다 작은 경우가 많다.)</div>
+      <div class="sim-note">왼쪽은 빛이 모이는 실제 각도, 오른쪽은 초점을 확대한 웨이퍼 단면이다. 분홍 선의 폭이 R, 초록 띠의 두께가 초점 심도이며 가로세로와 모든 세대가 같은 축척이다. 해볼 것: ① ArF에서 NA를 0.5 → 0.93으로 올린다. 점이 직선을 따라 왼쪽 아래로 내려가며 DOF가 약 3.5분의 1이 된다. ② NA를 1 너머로 민다. ArF만 물(n ≈ 1.44)을 채워 넘어갈 수 있고, 그 순간 DOF가 n배로 뛴다. 다른 파장에서는 불가능하다고 표시된다. ③ EUV로 바꾸고 NA 0.33과 0.55를 비교한다. 해상도 12 nm급에서 DOF가 약 124 nm, 7 nm급에서 약 45 nm다. ④ NA 0.55에서는 띠가 웨이퍼 표면 기복보다 얇아져 높은 곳과 낮은 곳의 선이 띠를 벗어난다(빨간색). 초점면을 표면에 맞춰 따라가는 레벨링이 필요한 이유다. (모든 세대에 k₁ = 0.3, k₂ = 1을 똑같이 적용한 어림값이다. 실제 가용 초점 심도는 이보다 작은 경우가 많다. 표면 기복 ±30 nm는 비교를 위해 둔 값이고, 실제로는 밀리미터 단위로 완만한 기복을 가로로 줄여 그렸다.)</div>
     </div>
 
     <div class="table-wrap"><table>
@@ -605,29 +605,71 @@
   /* ---------------------------------------------------------- 4. DOF */
   (function () {
     const K1 = 0.3, WLS = [436, 365, 248, 193, 13.5], SHORT = { g: "g", i: "i", krf: "KrF", arf: "ArF", arfi: "ArFi", euv: "EUV", hna: "High-NA" };
-    const nOf = (wl, na) => (wl === 193 && na > 1 ? 1.44 : 1);
+    const nOf = (wl, na) => (wl === 193 && na >= 1 ? 1.44 : 1);
     const dof = (wl, na) => (nOf(wl, na) * wl) / (na * na), res = (wl, na) => (K1 * wl) / na;
     const WL = LB.seg("df-wl", () => cv.redraw());
     const NA = LB.range("df-na", (v) => v.toFixed(2), () => cv.redraw());
+    // 장면: 왼쪽은 실제 각도(sin θ = NA/n)로 모이는 빛, 오른쪽은 가로세로 같은 축척으로 확대한 웨이퍼.
+    // 초록 띠 = 초점 심도, 선폭 = R. 표면 기복 ±30 nm는 모든 세대에 같은 값을 둔 설명용 가정이다.
+    const K = window.SimKit, BUMP = 30, WCOL = { 436: "#4b63ff", 365: "#6d3cf2", 248: "#9a36ee", 193: "#c23ad6", 13.5: "#1fa9bd" }; let clk = 0;
+    const surf = (x) => BUMP * (0.62 * Math.sin(x / 74 + clk * 0.35) + 0.38 * Math.sin(x / 31 - clk * 0.22 + 1.3)) / 0.98;
     const cv = LB.canvas("#df-cv", (ctx, w, h) => {
-      const P = LB.palette(), wl = Number(WL()), na = NA(), ok = na < 1 || wl === 193;
+      const P = LB.palette(), nar = w < 460, dark = K.isDark(), wl = Number(WL()), na = NA(), ok = na < 1 || wl === 193, n = nOf(wl, na), R = res(wl, na), D = dof(wl, na), col = WCOL[wl], euv = wl === 13.5, wet = n > 1;
+      const sh = nar ? 206 : 236, lw = nar ? 116 : 196, y0 = 6, lab = (s, x, y, o) => K.text(ctx, s, x, y, Object.assign({ size: 11.5, weight: 650, color: P.text, align: "left", baseline: "middle" }, o));
+      // ---- 렌즈와 원뿔
+      K.stage(ctx, 6, y0, lw, sh, euv ? "vacuum" : "light"); ctx.save(); K.rrect(ctx, 6, y0, lw, sh, 8); ctx.clip();
+      const cx = 6 + lw / 2, yw = y0 + sh - 30, th = ok ? Math.min(1.52, Math.asin(Math.min(1, na / n))) : 1.45, hw = lw / 2 - 12, H = Math.min(sh - 96, hw / Math.tan(th)), half = H * Math.tan(th), yl = yw - H, ink = euv ? "#e8edf8" : P.text;
+      if (wet) { ctx.fillStyle = K.alpha(K.mat("water")[1], 0.5); ctx.fillRect(cx - half - 8, yl, 2 * half + 16, H); }
+      const g = ctx.createLinearGradient(0, yl - 40, 0, yw); g.addColorStop(0, K.alpha(col, 0.18)); g.addColorStop(1, K.alpha(col, ok ? 0.75 : 0.12)); ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(cx - half, yl); ctx.lineTo(cx, yw); ctx.lineTo(cx + half, yl); ctx.closePath(); ctx.fill();
+      const bw = Math.max(10, half * 0.9); ctx.fillStyle = K.alpha(col, 0.22); ctx.fillRect(cx - bw, y0, 2 * bw, yl - 26 - y0);
+      for (let i = -3; i <= 3; i++) { const v = (clk * 0.6 + (i + 3) * 0.37) % 1; ctx.strokeStyle = K.alpha(col, 0.55); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx + (half * i) / 3, yl); if (ok) ctx.lineTo(cx, yw); else ctx.lineTo(cx + (half * i) / 3 * 0.55, yl + H * 0.45); ctx.stroke(); if (ok) K.ball(ctx, cx + ((half * i) / 3) * (1 - v), yl + H * v, 2.4, col); }
+      if (euv) { ctx.fillStyle = "#9fb0c8"; ctx.beginPath(); ctx.moveTo(cx - half - 8, yl - 30); ctx.lineTo(cx + half + 8, yl - 30); ctx.lineTo(cx + half + 8, yl); ctx.quadraticCurveTo(cx, yl - 22, cx - half - 8, yl); ctx.closePath(); ctx.fill(); ctx.strokeStyle = "#e9f1ff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - half - 8, yl); ctx.quadraticCurveTo(cx, yl - 22, cx + half + 8, yl); ctx.stroke(); }
+      else { const c = K.mat("glass"), b = half + 8; const lg = ctx.createLinearGradient(cx - b, 0, cx + b, 0); lg.addColorStop(0, c[1]); lg.addColorStop(0.35, "#ffffff"); lg.addColorStop(1, c[1]); ctx.fillStyle = lg; ctx.beginPath(); ctx.moveTo(cx - b, yl); ctx.quadraticCurveTo(cx - b, yl - 34, cx, yl - 36); ctx.quadraticCurveTo(cx + b, yl - 34, cx + b, yl); ctx.closePath(); ctx.globalAlpha = dark ? 0.75 : 1; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = c[2]; ctx.lineWidth = 1.2; ctx.stroke(); }
+      K.block(ctx, 6, yw, lw, 40, "si", { r: 0 }); if (ok) K.glow(ctx, cx, yw, 16, col, 0.8);
+      lab(euv ? "거울 (진공)" : wet ? "렌즈 + 물" : "렌즈 (공기)", 14, y0 + 14, { color: ink }); lab(ok ? "θ = " + ((Math.asin(Math.min(1, na / n)) * 180) / Math.PI).toFixed(0) + "°" : "NA ≥ 1 불가", 14, y0 + 31, { color: ok ? ink : euv ? "#ff8a8a" : P.bad, weight: 750 });
+      lab("웨이퍼", 14, yw + 16, { color: "#f3f5fa" }); ctx.restore();
+      // ---- 확대: 1 px 당 nm가 가로세로 같다
+      const x1 = 6 + lw + 12, ww = w - x1 - 6, k = nar ? 0.44 : 0.56, yc = y0 + sh * 0.5, X = (nm) => x1 + ww / 2 + nm * k, Y = (nm) => yc - nm * k, half2 = ww / 2 / k;
+      K.stage(ctx, x1, y0, ww, sh, "light"); ctx.save(); ctx.strokeStyle = P.dim; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(cx, yw); ctx.lineTo(x1, y0 + 6); ctx.moveTo(cx, yw); ctx.lineTo(x1, y0 + sh - 6); ctx.stroke(); ctx.restore();
+      ctx.save(); K.rrect(ctx, x1, y0, ww, sh, 8); ctx.clip();
+      let out = 0, tot = 0;
+      if (ok) {
+        const bt = Y(D / 2), bb = Y(-D / 2), bg = ctx.createLinearGradient(0, bt, 0, bb); bg.addColorStop(0, K.alpha(P.ok, 0.1)); bg.addColorStop(0.5, K.alpha(P.ok, dark ? 0.42 : 0.34)); bg.addColorStop(1, K.alpha(P.ok, 0.1)); ctx.fillStyle = bg; ctx.fillRect(x1, bt, ww, bb - bt); ctx.strokeStyle = P.ok; ctx.lineWidth = 1.6; [bt, bb].forEach((y) => { ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x1 + ww, y); ctx.stroke(); });
+      }
+      // 웨이퍼 몸통
+      const sg = ctx.createLinearGradient(0, yc, 0, y0 + sh), si = K.mat("si"); sg.addColorStop(0, si[0]); sg.addColorStop(1, si[1]); ctx.beginPath(); ctx.moveTo(x1, y0 + sh); for (let px = 0; px <= ww; px += 3) ctx.lineTo(x1 + px, Y(surf(px / k - half2) - 22)); ctx.lineTo(x1 + ww, y0 + sh); ctx.closePath(); ctx.globalAlpha = 0.92; ctx.fillStyle = sg; ctx.fill(); ctx.globalAlpha = 1;
+      if (ok) { // 레지스트 선: 폭 R, 간격 R. 표면이 띠를 벗어난 곳은 무뎌진다
+        const rs = K.mat("resist"), m = Math.ceil(half2 / (2 * R)) + 1;
+        for (let i = -m; i <= m; i++) { const c = i * 2 * R, zz = surf(c); if (Math.abs(c) < half2) { tot++; if (Math.abs(zz) > D / 2) out++; } const bad = Math.abs(zz) > D / 2, hh = bad ? 9 : 22, steps = Math.max(1, Math.round((R * k) / 8)); ctx.beginPath(); for (let j = 0; j <= steps; j++) { const u = c - R / 2 + (R * j) / steps; ctx.lineTo(X(u), Y(surf(u) - 22 + hh)); } for (let j = steps; j >= 0; j--) { const u = c - R / 2 + (R * j) / steps; ctx.lineTo(X(u), Y(surf(u) - 23)); } ctx.closePath(); ctx.fillStyle = bad ? P.bad : rs[0]; ctx.fill(); if (R * k > 7) { ctx.strokeStyle = bad ? P.bad : rs[2]; ctx.lineWidth = 1; ctx.stroke(); } }
+        ctx.strokeStyle = K.alpha(P.ok, 0.8); ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x1, yc); ctx.lineTo(x1 + ww, yc); ctx.stroke(); ctx.setLineDash([]);
+        // DOF 치수
+        const t = Math.max(y0 + 24, Y(D / 2)), b = Math.min(y0 + sh - 6, Y(-D / 2)), xd = x1 + ww - 16; if (b - t > 40) K.arrow(ctx, xd, t, xd, b, { color: P.ok, width: 2, both: true, head: 6 });
+        else { K.arrow(ctx, xd, t - 20, xd, t, { color: P.ok, width: 2, head: 6 }); K.arrow(ctx, xd, b + 20, xd, b, { color: P.ok, width: 2, head: 6 }); }
+        lab("초점 심도 " + LB.fmt(D, 3) + " nm", x1 + ww - 26, Math.max(y0 + 34, Math.min(yc - 38, Y(D / 2) - 12)), { align: "right", color: P.ok, weight: 750, size: 12.5, halo: true });
+        lab("선폭 R " + LB.fmt(R, 3) + " nm", x1 + 10, y0 + 14, { weight: 750, size: 12.5, halo: true });
+        if (!nar) lab(out ? "빨간 선: 띠 밖 = 초점이 나감" : "표면이 모두 띠 안에 있다", x1 + ww - 10, y0 + 14, { align: "right", color: out ? P.bad : P.dim, halo: true });
+      } else lab((euv ? "진공" : "공기") + "에서는 빛이 나오지 못한다", x1 + ww / 2, y0 + sh * 0.27, { align: "center", color: P.bad, size: nar ? 12 : 13.5, halo: true });
+      const sb = 100 * k; ctx.fillStyle = "#fff"; ctx.fillRect(x1 + 12, y0 + sh - 13, sb, 3); lab("100 nm", x1 + 18 + sb, y0 + sh - 12, { color: "#fff", halo: "#4a5162" });
+      ctx.restore();
+      // ---- R–DOF 지도
       const series = [];
       WLS.forEach((l) => {
-        const cur = l === wl, col = cur ? P.accent : P.faint, wd = cur ? 2.6 : 1.2;
+        const cur = l === wl, c = cur ? WCOL[l] : P.faint, wd = cur ? 2.8 : 1.2;
         const a = []; for (let v = 0.1; v <= 0.951; v += 0.01) a.push([res(l, v), dof(l, v)]);
-        series.push({ data: a, color: col, width: wd });
-        if (l === 193) { const b = []; for (let v = 1.01; v <= 1.351; v += 0.01) b.push([res(l, v), dof(l, v)]); series.push({ data: b, color: col, width: wd, dash: [5, 3] }); }
+        series.push({ data: a, color: c, width: wd });
+        if (l === 193) { const b = []; for (let v = 1.01; v <= 1.351; v += 0.01) b.push([res(l, v), dof(l, v)]); series.push({ data: b, color: c, width: wd, dash: [5, 3] }); }
       });
-      const points = Object.keys(LT.SCANNERS).map((k) => { const s = LT.SCANNERS[k]; return { x: res(s.wl, s.na), y: dof(s.wl, s.na), color: P.dim, r: 3.5, label: SHORT[k] }; });
-      if (ok) points.push({ x: res(wl, na), y: dof(wl, na), color: P.accent2, r: 7 });
-      LB.chart(ctx, null, { x: [4, 1000], y: [10, 10000], logX: true, logY: true, xLabel: "해상도 R (nm)", yLabel: "초점 심도 (nm)", series, points,
-        vlines: ok ? [{ x: res(wl, na), color: P.accent2 }] : [], hlines: ok ? [{ y: dof(wl, na), color: P.accent2 }] : [] });
-      const R = res(wl, na), D = dof(wl, na);
+      const points = Object.keys(LT.SCANNERS).map((kk) => { const s = LT.SCANNERS[kk]; return { x: res(s.wl, s.na), y: dof(s.wl, s.na), color: P.dim, r: 3.5, label: SHORT[kk] }; });
+      if (ok) points.push({ x: R, y: D, color: P.accent2, r: 7 });
+      const top = y0 + sh + 26;
+      LB.chart(ctx, { x: 58, y: top, w: w - 58 - 20, h: h - top - 42 }, { x: [4, 1000], y: [10, 10000], logX: true, logY: true, xLabel: "해상도 R (nm)", yLabel: "초점 심도 (nm)", series, points,
+        hlines: [{ y: 2 * BUMP, color: P.bad, label: nar ? "기복 60 nm" : "표면 기복 ±30 nm를 담으려면 60 nm", dash: [5, 4] }] });
       LB.stat("df-o-r", ok ? LB.fmt(R, 3) + " <small>nm</small>" : "—");
       LB.stat("df-o-d", ok ? LB.fmt(D, 3) + " <small>nm</small>" : "—");
       LB.stat("df-o-q", ok ? (D / R).toFixed(1) : "—");
-      LB.stat("df-o-s", !ok ? tone("bad-t", "공기 중에서는 NA < 1") : na > 1 ? tone("ok-t", "액침 (n = 1.44)") : D < 100 ? tone("warn-t", "DOF 100 nm 미만") : tone("ok-t", "건식"));
-    }, { aspect: 0.62, minHeight: 300, maxHeight: 400 });
+      LB.stat("df-o-s", !ok ? tone("bad-t", "공기 중에서는 NA < 1") : wet ? tone("ok-t", "액침 (n = 1.44)") : D < 100 ? tone("warn-t", "DOF 100 nm 미만") : tone("ok-t", "건식"));
+    }, { height: (w) => (w < 460 ? 450 : 500) });
+    K.animate(cv, (dt) => { clk += dt; });
   })();
 
   /* ---------------------------------------------------------- 5. 보성 곡선 */

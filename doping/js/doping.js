@@ -447,7 +447,8 @@
    * 1차원 어닐: 주입 분포 c0(cm⁻³)에 열 이력 hist를 적용.
    * opts: {dop, xs(nm), background(반대형 cm⁻³), ted(true/false), tedDose(손상 도즈, cm⁻²), amorph(비정질층 깊이 nm), fermi(true), melt(nm)}
    * 반환: {c(화학), a(활성), xj, Rs, Dt, active(활성 도즈), log:[...]}
-   * 수치: 후향 오일러 암시적 차분, 표면 무플럭스. D는 이전 단계의 n/ni로 계산(지연 선형화).
+   * 수치: 후향 오일러 암시적 차분, 표면 무플럭스. D는 바로 앞 부분 단계의 n/ni로 계산(지연 선형화).
+   * 온도 유지 구간은 24칸으로 나누되 뒤로 갈수록 길게 잡는다(확산 거리 ∝ √t). 더 잘게 나눈 해와 접합 깊이가 1 % 안팎으로 같다.
    */
   DP.anneal = function (c0, hist, o) {
     const xs = o.xs, n = xs.length, dx = (xs[1] - xs[0]) * 1e-7; // cm
@@ -468,7 +469,11 @@
     for (let i = 1; i < hist.length; i++) {
       const [t0, T0] = hist[i - 1], [t1, T1] = hist[i];
       const span = t1 - t0; if (span <= 0) continue;
-      const m = Math.max(1, Math.ceil(Math.abs(T1 - T0) / 4), Math.ceil(span / Math.max(span / 3, 1e-9)) > 3 ? 3 : 1);
+      const m = Math.max(1, Math.ceil(Math.abs(T1 - T0) / 4)), NH = 24;
+      if (span > 0.5 && m < NH) {
+        for (let k = 0; k < NH; k++) { const u0 = (k / NH) ** 2, u1 = ((k + 1) / NH) ** 2; steps.push([T0 + ((T1 - T0) * (u0 + u1)) / 2, span * (u1 - u0)]); }
+        continue;
+      }
       for (let k = 0; k < m; k++) {
         const T = T0 + ((T1 - T0) * (k + 0.5)) / m, dt = span / m;
         steps.push([T, dt]);
@@ -487,8 +492,9 @@
       let S = 0;
       if (o.ted && tedDose > 0) {
         const tau = DP.tedTau(T);
-        S = DP.tedS0(T, tedDose) * X * tedNear;
-        X *= Math.exp(-dt / tau);
+        const q = Math.exp(-dt / tau);
+        S = (DP.tedS0(T, tedDose) * X * tedNear * tau * (1 - q)) / dt; // 이 단계 동안의 평균
+        X *= q;
       }
       // 활성 상한
       const Css = DP.solubility(dop, T);
@@ -500,20 +506,22 @@
       // 움직이는 몫(활성 ÷ 화학)만큼만 확산 계수를 준다. 재성장 전 비정질 영역은 움직이지 않는다.
       const Dv = new Float64Array(n);
       const aDepth = amorph > 0 && regrown < 1 ? amorph * (1 - regrown) : 0;
-      for (let j = 0; j < n; j++) {
+      const setD = () => { for (let j = 0; j < n; j++) {
         const act = Math.min(c[j], Math.max(L, Lmeta));
         const net = Math.max(0, act - bg);
         const r = o.fermi === false ? nI : net / 2 + Math.sqrt((net * net) / 4 + nI * nI);
         const mob = xs[j] < aDepth ? 0 : c[j] > 0 ? act / c[j] : 1;
         Dv[j] = DP.D(dop, T, r / nI) * (1 + S) * mob;
-      }
+      } };
+      setD();
       const Dmean = DP.D(dop, T);
       Dt += Dmean * dt; DtTED += Dmean * S * dt;
       // 암시적 단계 (필요하면 쪼갠다)
       const maxD = Dv.reduce((s, v) => Math.max(s, v), 0);
-      const nsub = Math.min(200, Math.max(1, Math.ceil((maxD * dt) / (dx * dx) / 50)));
+      const nsub = Math.min(12, Math.max(1, Math.ceil((maxD * dt) / (dx * dx) / 50)));
       const h = dt / nsub;
       for (let sI = 0; sI < nsub; sI++) {
+        if (sI) setD();
         for (let j = 0; j < n; j++) {
           const Dm = j > 0 ? 0.5 * (Dv[j] + Dv[j - 1]) : 0, Dp = j < n - 1 ? 0.5 * (Dv[j] + Dv[j + 1]) : 0;
           const rm = (Dm * h) / (dx * dx), rp = (Dp * h) / (dx * dx);

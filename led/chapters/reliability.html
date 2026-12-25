@@ -458,7 +458,7 @@ td.up { color: var(--bad); font-weight: 700; } td.dn { color: var(--ok); font-we
         <div class="stat"><span class="k">합친 B10 / B50</span><span class="v" id="wb-bs">—</span></div>
         <div class="stat"><span class="k">시료 중 치명 고장 먼저</span><span class="v" id="wb-mc">—</span></div>
       </div>
-      <div class="sim-note">곡선은 생존율 S(t): 치명 고장만, L70 도달만(중앙값 60,046 h), 둘을 곱한 합계. 점은 시드 고정 몬테카를로 200개의 경험 생존율. 해볼 것: ① 기본값(β 2, η 300,000 h): 치명 B10 97,400 h, L70B10 49,600 h, 합친 B10 48,400 h. 광속이 먼저 온다. ② η를 50,000 h로 낮추면 치명 고장이 수명을 정한다. ③ β를 0.6으로 내리면(초기 고장) 같은 η라도 B10이 수천 시간으로 앞당겨진다. 번인이 필요한 이유다.</div>
+      <div class="sim-note">위는 LED 200개를 끼운 시험 판이다. 시간이 흐르면 하나씩 어두워지다가 처음 광속의 70 % 아래로 내려가거나(주황 테), 갑자기 꺼진다(붉은 ×). 가는 눈금은 시료마다 수명이 끝난 때이고, 아래 곡선은 생존율 S(t)로 치명 고장만, L70 도달만(중앙값 60,046 h), 둘을 곱한 합계다. 점은 판에서 센 경험 생존율이다. 보라색 시계 선은 끌어서 옮길 수 있다. 해볼 것: ① 기본값(β 2, η 약 302,000 h): 치명 B10 98,000 h, L70B10 49,500 h, 합친 B10 48,500 h. 광속이 먼저 온다. ② η를 50,000 h로 낮추면 치명 고장이 수명을 정한다. 합친 B10은 16,300 h다. ③ η를 되돌리고 β를 0.6으로 내리면(초기 고장) 같은 η라도 B10이 7,100 h로 앞당겨진다. 번인이 필요한 이유다. (시료는 시드를 고정한 몬테카를로다. 시계는 로그 시간으로 흐르고, 밝기 차이는 과장했다.)</div>
     </div>
   </section>
 
@@ -1051,17 +1051,60 @@ function rlTm(N, D, seed, rise) {
   RL$("wb-run").addEventListener("click", function () { seed++; draw(); });
   var opt = function () { return { beta: gB(), eta: Math.pow(10, gE()), L70: L70, sigma: gS() }; };
   var ts = rlSeq(1000, 1e6, 120, true);
-  var cv = LD.canvas(RL$("wb-cv"), function (ctx) {
-    var P = LD.palette(), o = opt(), mc = weibMC(o, 200, seed).map(function (u) { return u.life; }).sort(function (a, b) { return a - b; });
-    LD.chart(ctx, null, { x: [1000, 1e6], y: [0, 1.02], logX: true, xLabel: "시간 (h)", yLabel: "생존율 S(t)", xFmt: rlK,
-      series: [{ data: ts.map(function (t) { return [t, 1 - weibF(t, o.beta, o.eta)]; }), color: P.bad, width: 2, label: "치명 고장만" },
-        { data: ts.map(function (t) { return [t, weibS(t, Object.assign({}, o, { beta: 1, eta: 1e30 }))]; }), color: P.light, width: 2, label: "L70 도달만" },
+  // 장면: 시료 200개를 끼운 시험 판. 개체마다 밝기 = 0.7^{t/L70_i}, t ≥ 치명 고장 시간이면 꺼진다. 시계는 그래프와 같은 로그 시간축을 훑는다(시계 선을 끌면 멈춘다).
+  var K = window.SimKit, mc = [], clk = 0, span = [3, 6], hold = 0, CB = "#ff6b61", CA = "#ffb03a", ax = null;
+  function sample() {
+    var o = opt(); mc = weibMC(o, 200, seed);
+    var last = Math.max.apply(null, mc.map(function (u) { return u.life; }));
+    span = [3, K.clamp(Math.log10(last) + 0.04, 3.4, 6)];
+  }
+  function restart() { clk = K.clamp(Math.log10(weibCombB(0.42, opt())), span[0], span[1]); hold = 2.5; }
+  function board(ctx, x, y, w, h, t, nar) {
+    K.stage(ctx, x, y, w, h, "vacuum");
+    var top = y + (nar ? 44 : 30), gx = x + 12, gw = w - 24, gh = h - (top - y) - 12, cw = gw / 20, ch = gh / 10, nOk = 0, nL = 0, nC = 0;
+    K.rrect(ctx, gx - 5, top - 4, gw + 10, gh + 8, 6); ctx.fillStyle = "#1c2637"; ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,.12)"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = "rgba(205,150,80,.35)"; ctx.lineWidth = 1.2;
+    for (var r = 0; r < 10; r++) { ctx.beginPath(); ctx.moveTo(gx, top + (r + 0.5) * ch); ctx.lineTo(gx + gw, top + (r + 0.5) * ch); ctx.stroke(); }
+    var q = Math.min(cw * 0.62, ch * 0.72);
+    mc.forEach(function (u, i) {
+      var cx = gx + ((i % 20) + 0.5) * cw, cy = top + (Math.floor(i / 20) + 0.5) * ch, dead = t >= u.tc, L = Math.pow(0.7, t / u.tl), low = t >= u.tl;
+      if (dead) u.cat ? nC++ : nL++; else low ? nL++ : nOk++;
+      if (!dead) { ctx.save(); ctx.globalCompositeOperation = "lighter"; K.glow(ctx, cx, cy, q * 1.5, "#ffb84a", 1.1 * L * L); ctx.restore(); }
+      K.rrect(ctx, cx - q / 2, cy - q / 2, q, q, 2.5); ctx.fillStyle = dead ? "#0b0f18" : K.mix("#5c4210", "#fffbe2", K.clamp((L - 0.35) / 0.6, 0, 1)); ctx.fill();
+      if (low || dead) { ctx.strokeStyle = dead ? CB : CA; ctx.lineWidth = 1.4; ctx.stroke(); }
+      if (dead) { var a = q * 0.24; ctx.beginPath(); ctx.moveTo(cx - a, cy - a); ctx.lineTo(cx + a, cy + a); ctx.moveTo(cx + a, cy - a); ctx.lineTo(cx - a, cy + a); ctx.stroke(); }
+    });
+    var tx = { size: 11.5, weight: 600, color: "#dfe7f5", align: "left", baseline: "middle" };
+    K.text(ctx, rlH(Number(t.toPrecision(3))), x + 12, y + 15, Object.assign({}, tx, { size: 13, weight: 750 }));
+    var it = [["#ffe6a3", "정상 " + nOk], [CA, "70 % 아래 먼저 " + nL], [CB, "치명 고장 먼저 " + nC]], ix = nar ? x + 12 : x + w - 12, iy = nar ? y + 33 : y + 15;
+    if (nar) it.forEach(function (p) { ctx.fillStyle = p[0]; ctx.fillRect(ix, iy - 4, 8, 8); ix += 12 + K.text(ctx, p[1], ix + 12, iy, tx) + 11; });
+    else it.reverse().forEach(function (p) { ix -= K.textWidth(ctx, p[1], tx); K.text(ctx, p[1], ix, iy, tx); ix -= 13; ctx.fillStyle = p[0]; ctx.fillRect(ix, iy - 4, 8, 8); ix -= 14; });
+  }
+  var cv = LD.canvas(RL$("wb-cv"), function (ctx, w, h) {
+    var P = LD.palette(), o = opt(), nar = w < 460, sh = nar ? 206 : 214, t = Math.pow(10, clk), life = mc.map(function (u) { return u.life; }).sort(function (a, b) { return a - b; });
+    if (!mc.length) return;
+    board(ctx, 6, 6, w - 12, sh, t, nar);
+    var by = 6 + sh + 50, box = { x: 50, y: by, w: w - 50 - 20, h: h - by - 44 };
+    ax = LD.chart(ctx, box, { x: [1000, 1e6], y: [0, 1.02], logX: true, xLabel: "시간 (h)", yLabel: "생존율 S(t)", xFmt: rlK, yTicks: [0, 0.5, 0.9],
+      series: [{ data: ts.map(function (t) { return [t, 1 - weibF(t, o.beta, o.eta)]; }), color: P.bad, width: 2, label: "치명만" },
+        { data: ts.map(function (t) { return [t, weibS(t, Object.assign({}, o, { beta: 1, eta: 1e30 }))]; }), color: P.light, width: 2, label: "L70만" },
         { data: ts.map(function (t) { return [t, weibS(t, o)]; }), color: P.text, width: 2.8, label: "합계" },
-        { data: mc.filter(function (_, i) { return i % 4 === 0; }).map(function (t, j) { return [Math.max(1000, t), 1 - (j * 4 + 1) / 200]; }), color: P.accent, line: false, dots: 2.5, label: "시료 200개", hover: false }],
-      hlines: [{ y: 0.9, color: P.faint, label: "B10" }, { y: 0.5, color: P.faint, label: "B50" }], legend: "bl" });
-  }, RL_CV);
+        { data: life.filter(function (_, i) { return i % 4 === 0; }).map(function (t, j) { return [Math.max(1000, t), 1 - (j * 4 + 1) / 200]; }), color: P.accent, line: false, dots: 2.5, label: "시료 200개", hover: false }],
+      hlines: [{ y: 0.9, color: P.faint, label: "B10", align: "left", labelPos: "below" }, { y: 0.5, color: P.faint, label: "B50", align: "left" }], legend: "above" });
+    var ry = 6 + sh + 8, rh = 17; // 시료별 수명 눈금(그래프와 같은 가로축)
+    K.rrect(ctx, box.x, ry, box.w, rh, 3); ctx.fillStyle = K.alpha(P.text, 0.05); ctx.fill();
+    mc.forEach(function (u) { if (u.life < 1000 || u.life > 1e6) return; var px = ax.X(u.life), on = u.life <= t; ctx.strokeStyle = K.alpha(u.cat ? P.bad : P.light, on ? 0.95 : 0.28); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px, ry + 2); ctx.lineTo(px, ry + rh - 2); ctx.stroke(); });
+    K.text(ctx, "수명", box.x - 6, ry + rh / 2, { size: 11, color: P.dim, align: "right", baseline: "middle" });
+    var cx = ax.X(t); ctx.strokeStyle = P.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, ry - 2); ctx.lineTo(cx, ry + rh + 2); ctx.moveTo(cx, box.y); ctx.lineTo(cx, box.y + box.h); ctx.stroke();
+    ctx.fillStyle = P.accent; ctx.beginPath(); ctx.arc(cx, box.y + box.h, 5, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, ax.Y(weibS(t, o)), 5, 0, 6.2832); ctx.fill(); ctx.strokeStyle = P.bg; ctx.lineWidth = 1.5; ctx.stroke();
+  }, { height: function (w) { return w < 460 ? 490 : 500; } });
+  LD.drag(cv.canvas, { cursor: "ew-resize", hit: function (x, y) { return ax && y > ax.box.y - 40 && Math.abs(x - ax.X(Math.pow(10, clk))) < 16 ? 1 : null; },
+    move: function (_, x) { clk = K.clamp(Math.log10(ax.invX(x)), 3, 6); hold = 6; cv.redraw(); } });
+  K.animate(cv, function (dt) { if (hold > 0) { hold -= dt; return; } clk += dt * (span[1] - span[0]) / 14; if (clk >= span[1]) { clk = span[0]; } else if (clk + dt > span[1] - 0.004) hold = 2; });
   function draw() {
-    var o = opt(), mc = weibMC(o, 200, seed), cat = mc.filter(function (u) { return u.cat; }).length;
+    sample(); restart();
+    var o = opt(), cat = mc.filter(function (u) { return u.cat; }).length;
     LD.stat("wb-bc", rlH(weibB(0.1, o.beta, o.eta))); LD.stat("wb-bl", rlH(lmBy(0.7, 0.1, RL.alpha85, o.sigma)));
     LD.stat("wb-bs", rlK(weibCombB(0.1, o)) + " / " + rlK(weibCombB(0.5, o)) + " h"); LD.stat("wb-mc", Math.round(cat / 2) + " %"); cv.redraw();
   }

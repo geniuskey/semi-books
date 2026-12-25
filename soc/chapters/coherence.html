@@ -296,7 +296,7 @@
         <div class="stat"><span class="k">버스 점유율</span><span class="v" id="lk-util">—</span></div>
         <div class="stat"><span class="k">공정성 (최소/최대 획득)</span><span class="v" id="lk-fair">—</span></div>
       </div>
-      <div class="sim-note">코어마다 "락 획득 → 임계 구역 → 해제 → 임계 구역 길이 정도의 다른 일"을 반복한다. 버스 트랜잭션 하나는 20클럭이 걸리고 한 번에 하나씩 처리된다(MSI 무효화). 위쪽은 실시간 애니메이션(코어 색: 회색 다른 일, 주황 대기, 초록 임계 구역, 파랑 해제 중, 글자는 락 줄의 상태), 아래 막대는 코어 수 2~16에서 각 락을 6만 클럭씩 돌려 얻은 획득당 버스 트랜잭션이다. 맨 아래 숫자는 고른 설정의 6만 클럭 결과다.</div>
+      <div class="sim-note">코어마다 "락 획득 → 임계 구역 → 해제 → 임계 구역 길이 정도의 다른 일"을 반복한다. 버스 트랜잭션 하나는 20클럭이 걸리고 한 번에 하나씩 처리된다(MSI 무효화). 위쪽은 락이 든 캐시 줄이 버스를 타고 코어 사이를 옮겨 다니는 실시간 장면이다(코어 색: 회색 다른 일, 진한 주황 버스를 기다림, 옅은 주황 제 사본을 지켜봄, 초록 임계 구역, 파랑 해제 중, 아래 글자는 그 코어가 가진 락 줄의 MSI 상태). 아래 왼쪽은 최근 클럭의 시간 띠로, 맨 아랫줄이 버스다. TAS에서는 버스 줄이 거의 빈틈없이 찬다. 코어 4개, 임계 구역 400클럭의 TTAS에서는 해제 직후에만 몰린다. 막대는 코어 수 2~16에서 각 락을 6만 클럭씩 돌려 얻은 획득당 버스 트랜잭션이다. 맨 아래 숫자는 고른 설정의 6만 클럭 결과다.</div>
     </div>
     <p>결과는 생각보다 단순하지 않다. 임계 구역 길이를 400클럭, 코어를 4개로 놓아 보자. TAS는 기다리는 코어들이 서로 줄을 빼앗느라 버스를 90% 가까이 점유하지만, TTAS와 티켓 락은 기다리는 동안 조용해서 점유율이 그 1/3 수준이다. 버스가 비어 있으면 락과 무관한 다른 코어의 메모리 접근도 빨라진다. 그런데 코어를 16개로 늘리고 경합을 심하게 하면 TTAS는 오히려 TAS보다 트래픽이 많아진다. 락이 풀리는 순간 모든 대기자의 사본이 한꺼번에 무효화되고, 15개의 다시 읽기와 여러 swap 시도가 버스로 몰리기 때문이다. 1990년 T. Anderson이 버스 기반 멀티프로세서에서 측정해 보인 바로 그 현상이다. 티켓 락도 해제 때마다 대기자 전원이 다시 읽으므로 트래픽은 코어 수에 비례하지만, <b>공정성</b>(최소/최대 획득)이 거의 완벽하다. TAS·TTAS에서는 운 나쁜 코어가 거의 굶는다.</p>
     <p>근본 해법은 대기자들이 서로 다른 줄을 보며 기다리게 하는 것이다. 리눅스 커널의 qspinlock이 쓰는 MCS 큐 락은 대기자마다 자기 줄을 따로 두고 그 줄만 보며 기다리게 해서, 해제가 다음 대기자 한 명의 줄만 건드린다. 획득당 트래픽이 코어 수와 무관해진다. 실패할 때마다 기다리는 시간을 늘리는 지수 백오프도 TAS·TTAS의 폭주를 크게 줄인다.</p>
@@ -961,50 +961,91 @@
       SB.stat("lk-fair", Math.min.apply(null, s.cnt) + " / " + Math.max.apply(null, s.cnt));
       cv.redraw();
     }
-    function resetLive() { live = Sim(kind, N, CS, 9); }
+    // 실시간 장면: live를 한 클럭씩 돌리면서 코어 상태와 버스 사용을 구간으로 적어 둔다(그래프의 시간 띠)
+    var SK = SimKit, hist = null, KEEP = 1700;
+    function code(C) { return C.st === "acq" ? (C.pend ? "bus" : "spin") : C.st; }
+    function tick() {
+      live.step(); var t = live.t;
+      live.core.forEach(function (C, c) { var h = hist.core[c], k = code(C), z = h[h.length - 1]; if (z && z.k === k) z.b = t; else h.push({ a: t - 1, b: t, k: k }); if (h[0].b < t - KEEP) h.shift(); });
+      var b = hist.bus, y = b[b.length - 1], q = live.cur; if (q) { if (y && y.ref === q) y.b = t; else b.push({ a: t - 1, b: t, ref: q, rdx: q.type === "rdx", c: q.c }); } if (b.length && b[0].b < t - KEEP) b.shift();
+    }
+    function resetLive(pre) { live = Sim(kind, N, CS, 9); hist = { core: live.core.map(function () { return []; }), bus: [] }; for (var i = 0; i < pre; i++) tick(); }
     var KC = { tas: "TAS", ttas: "TTAS", ticket: "티켓" };
+    function lockIcon(ctx, x, y, s, col) { ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.4, s * 0.16); ctx.beginPath(); ctx.arc(x, y - s * 0.1, s * 0.3, Math.PI, 0); ctx.stroke(); ctx.fillStyle = col; SK.rrect(ctx, x - s * 0.45, y - s * 0.1, s * 0.9, s * 0.62, s * 0.12); ctx.fill(); }
     var cv = SB.canvas("#cv-lock", function (ctx, w, h) {
       if (!live) return;
-      var topH = Math.min(150, h * 0.46), cw = (w - 20) / N, cb = Math.min(cw - 4, 70);
-      ctx.fillStyle = P.dim; ctx.font = SB.font(11.5, false, 700); ctx.textAlign = "left"; ctx.textBaseline = "top";
-      ctx.fillText(KC[kind] + " · 코어 " + N + "개 · " + live.t.toLocaleString() + "클럭 · 획득 " + live.acq + " · 버스 " + live.tx, 10, 6);
-      var colOf = { nc: P.faint, acq: P.warn, cs: P.ok, rel: P.accent2 };
+      var nar = w < 560, dark = SB.isDark(), RD = dark ? "#22b8cf" : "#0c8599";
+      var colOf = { nc: SK.alpha(P.dim, dark ? 0.3 : 0.22), spin: SK.alpha(P.warn, 0.42), bus: P.warn, cs: P.ok, rel: P.accent2 };
+      var T = function (s, x, y, o) { return SK.text(ctx, s, x, y, Object.assign({ size: 11.5, weight: 600, color: P.text, align: "left", baseline: "middle" }, o)); };
+      // ── 코어와 버스 ──
+      var SH = nar ? 158 : 166, pad = nar ? 6 : 12, memW = nar ? 44 : 78, cx0 = pad + memW + (nar ? 6 : 14), cw = (w - cx0 - pad) / N, cb = Math.min(cw - (N > 8 ? 3 : 7), 78), ch = 62, cy = 30, by = 122;
+      SK.stage(ctx, 0, 0, w, SH);
+      T(KC[kind] + " · " + live.t.toLocaleString() + "클럭", pad + 2, 15, { weight: 700, size: 12.5 });
+      T("락 획득 " + live.acq + "번 · 버스 " + live.tx + "번", w - pad - 2, 15, { align: "right", color: P.dim });
+      var mid = function (c) { return cx0 + (c + 0.5) * cw; }, own = live.ls.indexOf("M"), memX = pad + memW / 2;
+      // 버스 막대
+      var bg = ctx.createLinearGradient(0, by - 8, 0, by + 8); bg.addColorStop(0, SK.alpha(P.dim, 0.5)); bg.addColorStop(0.4, SK.alpha(P.dim, 0.18)); bg.addColorStop(1, SK.alpha(P.dim, 0.45));
+      ctx.fillStyle = bg; SK.rrect(ctx, pad, by - 8, w - 2 * pad, 16, 8); ctx.fill();
+      SK.block(ctx, pad, cy + 8, memW, ch - 8, "mold", { r: 5 }); T(nar ? "메모리" : "공유 캐시", memX, cy + ch / 2 + 4, { align: "center", color: "#eef2fa", size: 11 });
+      ctx.strokeStyle = SK.alpha(P.dim, 0.7); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(memX, cy + ch); ctx.lineTo(memX, by - 8); ctx.stroke();
       for (var c = 0; c < N; c++) {
-        var x = 10 + c * cw + (cw - cb) / 2, C = live.core[c];
-        ctx.fillStyle = colOf[C.st]; SOC.roundRect(ctx, x, 26, cb, 40, 6); ctx.fill();
-        ctx.fillStyle = "#fff"; ctx.font = SB.font(Math.min(13, cb * 0.32), true, 700); ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(live.ls[c], x + cb / 2, 46);
-        ctx.fillStyle = P.dim; ctx.font = SB.font(Math.min(11, cb * 0.3), true); ctx.textBaseline = "top"; ctx.fillText(live.cnt[c], x + cb / 2, 70);
-        ctx.strokeStyle = live.cur && live.cur.c === c ? P.accent : P.border; ctx.lineWidth = live.cur && live.cur.c === c ? 2.5 : 1;
-        ctx.beginPath(); ctx.moveTo(x + cb / 2, 86); ctx.lineTo(x + cb / 2, topH - 30); ctx.stroke();
+        var C = live.core[c], k = code(C), x = mid(c) - cb / 2, act = live.cur && live.cur.c === c, col = colOf[k];
+        ctx.strokeStyle = act ? P.accent : SK.alpha(P.dim, 0.55); ctx.lineWidth = act ? 3 : 1.5; ctx.beginPath(); ctx.moveTo(mid(c), cy + ch); ctx.lineTo(mid(c), by - 8); ctx.stroke();
+        ctx.fillStyle = P.bg; SK.rrect(ctx, x, cy, cb, ch, 6); ctx.fill(); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = act ? P.accent : SK.alpha(P.text, 0.28); ctx.lineWidth = act ? 2 : 1; ctx.stroke();
+        var ink = k === "nc" || k === "spin" ? P.text : k === "rel" ? "#fff" : dark ? "#10151f" : k === "cs" ? "#fff" : "#1c1503";
+        if (k === "cs" || k === "rel") lockIcon(ctx, mid(c), cy + 16, Math.min(19, cb * 0.75), ink);
+        else if (cb > 52) T(k === "nc" ? "다른 일" : k === "spin" ? "지켜봄" : "버스 대기", mid(c), cy + 16, { align: "center", size: 11, color: ink });
+        // 락 캐시 줄의 상태(M·S·I)
+        var L = live.ls[c], lh = 18, lw = Math.min(cb - 4, 46); ctx.fillStyle = L === "M" ? P.accent : L === "S" ? RD : SK.alpha(P.dim, 0.25); SK.rrect(ctx, mid(c) - lw / 2, cy + ch - lh - 6, lw, lh, 3); ctx.fill();
+        T(L, mid(c), cy + ch - lh / 2 - 5.5, { align: "center", weight: 700, size: 12, color: L === "I" ? ink : "#fff" });
       }
-      ctx.fillStyle = live.cur ? SOC.alpha(P.accent, 0.25) : P.surface; ctx.fillRect(10, topH - 30, w - 20, 16);
-      ctx.fillStyle = P.text; ctx.font = SB.font(11, false, 700); ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ctx.fillText("버스: " + (live.cur ? (live.cur.type === "rdx" ? "BusRdX" : "BusRd") + " ← 코어 " + live.cur.c : "쉬는 중") + " · 대기 줄 " + live.q.length, 16, topH - 22);
-      // chart
-      var cy = topH + 8, ch = h - cy - 26, groups = [2, 4, 8, 16], gw = (w - 70) / groups.length, kinds = ["tas", "ttas", "ticket"], kcol = [P.bad, P.warn, P.ok];
-      var mx = 1; groups.forEach(function (n) { kinds.forEach(function (k) { var s = res[k + n]; if (s && s.acq) mx = Math.max(mx, s.tx / s.acq); }); });
-      ctx.fillStyle = P.dim; ctx.font = SB.font(11, false, 700); ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText("획득 한 번당 버스 트랜잭션", 10, cy);
+      // 버스 위를 지나는 캐시 줄: 주인(M)에게서, 없으면 메모리에서 온다
+      if (live.cur) {
+        var q = live.cur, xs = own >= 0 && own !== q.c ? mid(own) : memX, u = SK.clamp(1 - q.rem / BUS, 0, 1), px = SK.lerp(xs, mid(q.c), u), qc = q.type === "rdx" ? P.accent : RD;
+        ctx.strokeStyle = SK.alpha(qc, 0.55); ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(xs, by); ctx.lineTo(px, by); ctx.stroke(); ctx.lineCap = "butt";
+        SK.glow(ctx, px, by, 20, qc, 0.6); ctx.fillStyle = qc; SK.rrect(ctx, px - 13, by - 9, 26, 18, 4); ctx.fill(); lockIcon(ctx, px, by + 1, 11, "#fff");
+      }
+      T(live.cur ? (live.cur.type === "rdx" ? "BusRdX" : "BusRd") + " → 코어 " + live.cur.c : "버스가 쉰다", pad + 2, by + 25, { color: live.cur ? (live.cur.type === "rdx" ? P.accent : RD) : P.dim });
+      var ql = live.q.length, qx = w - pad - 2, qn = Math.min(ql, 16); for (var j = 0; j < qn; j++) { ctx.fillStyle = live.q[qn - 1 - j].type === "rdx" ? P.accent : RD; SK.rrect(ctx, qx - 9 - j * 11, by + 20, 8, 10, 2); ctx.fill(); } T("줄 선 요청 " + ql, qx - qn * 11 - 6, by + 25, { align: "right", color: P.dim });
+      // ── 시간 띠 ──
+      var gy = SH + 26, gw0 = nar ? w : Math.round(w * 0.6), lx = nar ? 32 : 46, gw = gw0 - lx - 8, gh = nar ? 178 : h - gy - 34, rh = gh / (N + 1.6), win = nar ? 900 : 1500, t1 = live.t, t0 = Math.max(0, t1 - win), X = function (t) { return lx + (t - t0) / win * gw; };
+      T(nar ? "최근 " + win + "클럭" : "최근 " + win.toLocaleString() + "클럭: 누가 락을 쥐고, 누가 기다리나", 4, SH + 14, { weight: 700, color: P.dim });
+      for (c = 0; c < N; c++) {
+        var y = gy + c * rh; if (rh >= 13 || c % 2 === 0) T(String(c), lx - 6, y + rh / 2, { align: "right", size: 11, color: P.dim, weight: 400 });
+        ctx.fillStyle = SK.alpha(P.dim, 0.07); ctx.fillRect(lx, y + 1, gw, rh - 2);
+        hist.core[c].forEach(function (s) { if (s.b <= t0) return; var a = X(Math.max(t0, s.a)); ctx.fillStyle = colOf[s.k]; ctx.fillRect(a, y + (s.k === "nc" ? rh * 0.36 : 1), Math.max(0.6, X(s.b) - a), s.k === "nc" ? rh * 0.28 : rh - 2); });
+      }
+      var yb = gy + (N + 0.4) * rh, bh2 = 1.2 * rh; T("버스", lx - 6, yb + bh2 / 2, { align: "right", size: 11, color: P.dim, weight: 700 });
+      ctx.fillStyle = SK.alpha(P.dim, 0.12); ctx.fillRect(lx, yb, gw, bh2);
+      hist.bus.forEach(function (s) { if (s.b <= t0) return; var a = X(Math.max(t0, s.a)); ctx.fillStyle = s.rdx ? P.accent : RD; ctx.fillRect(a, yb, Math.max(0.6, X(s.b) - a - 0.6), bh2); });
+      var ly = gy + gh + (nar ? 14 : 18), lg = [["cs", "임계 구역"], ["rel", "해제 중"], ["bus", nar ? "버스 대기" : "버스를 기다림"], ["spin", nar ? "지켜봄" : "제 사본을 지켜봄"], ["nc", "다른 일"]], lgx = nar ? 4 : lx;
+      lg.forEach(function (g) { ctx.fillStyle = colOf[g[0]]; SK.rrect(ctx, lgx, ly - 5, 11, 10, 2); ctx.fill(); lgx += 15; lgx += T(g[1], lgx, ly, { size: 11, weight: 500, color: P.dim }) + (nar ? 6 : 14); });
+      // ── 코어 수와 획득당 트랜잭션(6만 클럭) ──
+      var ox = nar ? 0 : gw0 + 18, oy = nar ? ly + 18 : SH + 6, ow = w - ox - 4, oh = h - oy, groups = [2, 4, 8, 16], kinds = ["tas", "ttas", "ticket"], kcol = [P.accent, P.accent2, dark ? "#a78bfa" : "#7c3aed"], y1 = oy + oh - 24, y00 = oy + 44, gwid = ow / 4, mx = 1;
+      groups.forEach(function (n) { kinds.forEach(function (k) { var s = res[k + n]; if (s && s.acq) mx = Math.max(mx, s.tx / s.acq); }); });
+      T("락을 한 번 얻는 데 든 버스 횟수", ox, oy + 8, { weight: 700, color: P.dim });
+      var kx = ox; ["TAS", "TTAS", "티켓"].forEach(function (nm, i) { ctx.fillStyle = kcol[i]; SK.rrect(ctx, kx, oy + 20, 11, 10, 2); ctx.fill(); kx += 15; kx += T(nm, kx, oy + 25, { size: 11, weight: 500, color: P.dim }) + 14; });
+      ctx.strokeStyle = P.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ox, y1 + 0.5); ctx.lineTo(ox + ow, y1 + 0.5); ctx.stroke();
       groups.forEach(function (n, gi) {
-        var gx = 60 + gi * gw;
+        if (n === N) { ctx.fillStyle = SK.alpha(P.dim, 0.1); SK.rrect(ctx, ox + gi * gwid + 1, y00 - 6, gwid - 2, y1 - y00 + 26, 5); ctx.fill(); }
         kinds.forEach(function (k, ki) {
-          var s = res[k + n]; if (!s) return; var v = s.acq ? s.tx / s.acq : 0, bh = v / mx * (ch - 30), bw = gw / 4, bx = gx + ki * bw;
-          ctx.fillStyle = kcol[ki]; ctx.globalAlpha = (k === kind && n === N) ? 1 : 0.55; ctx.fillRect(bx, cy + ch - bh, bw - 2, bh); ctx.globalAlpha = 1;
-          if (k === kind && n === N) { ctx.strokeStyle = P.text; ctx.lineWidth = 1.5; ctx.strokeRect(bx, cy + ch - bh, bw - 2, bh); }
-          if (bw > 18) { ctx.fillStyle = P.text; ctx.font = SB.font(9.5, true); ctx.textAlign = "center"; ctx.textBaseline = "bottom"; ctx.fillText(v.toFixed(v < 10 ? 1 : 0), bx + bw / 2 - 1, cy + ch - bh - 1); }
+          var s = res[k + n]; if (!s) return; var v = s.acq ? s.tx / s.acq : 0, hh = v / mx * (y1 - y00 - 14), bw = (gwid - 10) / 3, bx = ox + gi * gwid + 5 + ki * bw, on = k === kind && n === N;
+          var g = ctx.createLinearGradient(0, y1 - hh, 0, y1); g.addColorStop(0, SK.alpha(kcol[ki], on ? 1 : 0.6)); g.addColorStop(1, SK.alpha(kcol[ki], on ? 0.7 : 0.3)); ctx.fillStyle = g; SK.rrect(ctx, bx + 1, y1 - hh, bw - 2, hh, Math.min(3, hh / 2)); ctx.fill();
+          if (on) { ctx.strokeStyle = P.text; ctx.lineWidth = 1.5; ctx.stroke(); }
+          if (bw > 17) T(v.toFixed(v < 9.95 ? 1 : 0), bx + bw / 2, y1 - hh - 8, { align: "center", size: 11, weight: on ? 700 : 500, color: on ? P.text : P.dim });
         });
-        ctx.fillStyle = P.dim; ctx.font = SB.font(11); ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillText(n + "코어", gx + gw * 0.37, cy + ch + 4);
+        T(n + "코어", ox + (gi + 0.5) * gwid, y1 + 12, { align: "center", size: 11, weight: n === N ? 700 : 500, color: n === N ? P.text : P.dim });
       });
-      ["TAS", "TTAS", "티켓"].forEach(function (nm, ki) { var nar = w < 420, lx = (nar ? 10 : w - 170) + ki * 56, ly0 = nar ? cy + 16 : cy; ctx.fillStyle = kcol[ki]; ctx.fillRect(lx, ly0 + 2, 10, 10); ctx.fillStyle = P.dim; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = SB.font(11); ctx.fillText(nm, lx + 13, ly0); });
-    }, { aspect: 0.55, minHeight: 340, maxHeight: 420 });
-    SB.seg("lk-kind", function (v) { kind = v; resetLive(); upd(); });
-    SB.seg("lk-n", function (v) { N = +v; resetLive(); upd(); });
-    SB.range("lk-cs", function (v) { return v + "클럭"; }, SB.debounce(function (v) { CS = v; resetLive(); compute(); }, 150));
+    }, { height: function (w) { return w < 560 ? 590 : 430; } });
+    SB.seg("lk-kind", function (v) { kind = v; resetLive(2400); upd(); });
+    SB.seg("lk-n", function (v) { N = +v; resetLive(2400); upd(); });
+    SB.range("lk-cs", function (v) { return v + "클럭"; }, SB.debounce(function (v) { CS = v; resetLive(2400); compute(); }, 150));
     var pb = document.getElementById("lk-play");
-    pb.onclick = function () { playing = !playing; pb.textContent = playing ? "❚❚ 멈춤" : "▶ 자동"; };
-    document.getElementById("lk-reset").onclick = function () { resetLive(); cv.redraw(); };
-    SB.loop(cv.canvas, function () { if (playing && live) { for (var i = 0; i < 12; i++) live.step(); cv.redraw(); } });
-    resetLive(); compute();
+    function play(on) { playing = on; pb.textContent = on ? "❚❚ 멈춤" : "▶ 자동"; }
+    pb.onclick = function () { play(!playing); };
+    document.getElementById("lk-reset").onclick = function () { resetLive(0); cv.redraw(); };
+    var due = 0; SB.loop(cv.canvas, function (dt) { if (playing && live) { due += dt * 220; while (due >= 1) { due--; tick(); } cv.redraw(); } });
+    resetLive(2400); compute(); play(!SK.still);
   })();
 })();
 </script>

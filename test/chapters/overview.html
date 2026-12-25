@@ -323,7 +323,7 @@
         <div class="stat"><span class="k">목표 50 DPPM</span><span class="v" id="fl-o-g">—</span></div>
         <div class="stat wide"><span class="k">유출 구성</span><span class="v" id="fl-o-mix">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 웨이퍼 테스트를 끄면 출하 품질도 나빠지지만 무엇보다 비용이 크게 뛴다. 불량 다이에도 패키지 비용($2)이 들기 때문이다. ② SLT를 끄면 지연 결함과 시스템 결함의 유출이 늘어 50 DPPM을 넘는다. ③ 번인을 켜면 잠재 결함 유출이 10분의 1로 줄지만 개당 비용이 $0.8 늘어난다. 모바일 제품이 번인을 되도록 피하는 이유다(TB-7도 양산 초기에만 전수 번인을 한다, 11장). ④ 파이널 테스트를 끄면 조립 결함이 그대로 나간다. (결함 다섯 종류의 발생률과 단계별 검출률을 정한 확률 모델. 출하 품질과 비용은 확률로 정확히 계산하고, 화면의 칩 색 비율은 보기 쉽게 불량을 과장했다. 단계 비용은 웨이퍼 $0.07(다이당), 번인 $0.80, 파이널 $0.07, SLT $0.07, 조립 $2.)</div>
+      <div class="sim-note">벨트 위의 칩은 조립 전에는 맨 다이, 조립 뒤에는 패키지다. 걸린 칩은 그 단계 아래 불량함에 색깔대로 쌓이고, 통과한 칩은 출하함에 쌓인다. 아래 그래프는 같은 순서로 남은 결함을 실제 확률로 계산한 것이며, 굵은 회색 선이 합계다. 첫 화면과 단계를 바꾼 직후는 180개를 미리 흘려 보낸 상태다. 해볼 것: ① 웨이퍼 테스트를 끄면 출하 품질도 나빠지지만 무엇보다 비용이 크게 뛴다. 불량 다이에도 패키지 비용($2)이 들기 때문이다. ② SLT를 끄면 지연 결함과 시스템 결함의 유출이 늘어 50 DPPM을 넘는다. ③ 번인을 켜면 잠재 결함 유출이 10분의 1로 줄지만 개당 비용이 $0.8 늘어난다. 모바일 제품이 번인을 되도록 피하는 이유다(TB-7도 양산 초기에만 전수 번인을 한다, 11장). ④ 파이널 테스트를 끄면 조립 결함이 그대로 나간다. (결함 다섯 종류의 발생률과 단계별 검출률을 정한 확률 모델. 출하 품질과 비용은 확률로 정확히 계산하고, 화면의 칩 색 비율은 보기 쉽게 불량을 과장했다. 단계 비용은 웨이퍼 $0.07(다이당), 번인 $0.80, 파이널 $0.07, SLT $0.07, 조립 $2.)</div>
     </div>
   </section>
 
@@ -819,20 +819,24 @@
       let good = 1 - TYPES.reduce((s, t) => s + (t.k === "asm" ? 0 : t.p), 0);
       const bad = {}; TYPES.forEach((t) => (bad[t.k] = t.k === "asm" ? 0 : t.p));
       let cost = 0, asmUnits = 0, scrapAsm = 0;
+      const trace = [];
       const units = () => good + Object.values(bad).reduce((a, b) => a + b, 0);
+      const snap = () => { const o = {}, u = units(); TYPES.forEach((t) => (o[t.k] = (bad[t.k] / u) * 1e6)); trace.push(o); };
       for (const s of STAGE) {
+        snap();
         if (s.k === "asm") { asmUnits = units(); const a = good * TYPES[3].p; bad.asm += a; good -= a; continue; }
         if (!en(s.k)) continue;
         cost += s.cost * units();
         TYPES.forEach((t) => { const c = bad[t.k] * t.det[s.k]; bad[t.k] -= c; if (asmUnits) scrapAsm += c; });
       }
       const shipBad = Object.values(bad).reduce((a, b) => a + b, 0), ship = good + shipBad;
-      cost += 2 * scrapAsm;
+      cost += 2 * scrapAsm; snap();
       // 웨이퍼 테스트를 안 하면 불량 다이에도 조립 비용이 들어간다(위 scrapAsm에 포함)
-      return { dppm: (shipBad / ship) * 1e6, ship, cost: cost / ship, bad, good };
+      return { dppm: (shipBad / ship) * 1e6, ship, cost: cost / ship, bad, good, trace };
     }
+    let M = null;
     function update() {
-      const m = model();
+      const m = M = model();
       TB.stat("fl-o-dppm", m.dppm.toFixed(0) + " DPPM");
       TB.stat("fl-o-y", pct(m.ship, 1));
       TB.stat("fl-o-c", "$" + m.cost.toFixed(3));
@@ -840,80 +844,95 @@
       const tot = Object.values(m.bad).reduce((a, b) => a + b, 0);
       TB.stat("fl-o-mix", TYPES.map((t) => `<span style="color:var(${t.css})">■</span> ${t.name} ${((m.bad[t.k] / m.ship) * 1e6).toFixed(1)}`).join(" · ") + " (DPPM)" + (tot ? "" : ""));
     }
-    Object.values(on).forEach((c) => c.addEventListener("change", update));
-    $("fl-plan").addEventListener("click", () => { on.ws.checked = true; on.bi.checked = false; on.ft.checked = true; on.slt.checked = true; update(); });
+    Object.values(on).forEach((c) => c.addEventListener("change", () => { update(); preRun(); }));
+    $("fl-plan").addEventListener("click", () => { on.ws.checked = true; on.bi.checked = false; on.ft.checked = true; on.slt.checked = true; update(); preRun(); });
 
     // 애니메이션 입자
-    let parts = [], acc = 0, counts = {}, shipped = 0, shippedBad = 0, rnd = TB.rng(7);
-    const reset = () => { parts = []; acc = 0; counts = {}; shipped = 0; shippedBad = 0; };
+    const SK = SimKit, LAST = STAGE.length;
+    let parts = [], acc = 0, counts = {}, shipped = 0, shippedBad = 0, rnd = TB.rng(7), bins = {}, flash = {}, clock = 0;
+    const reset = () => { parts = []; acc = 0; counts = {}; shipped = 0; shippedBad = 0; bins = {}; flash = {}; };
+    const put = (k, type) => (bins[k] = bins[k] || []).push(type);
+    // 첫 화면과 단계를 바꾼 직후: 1분 동안 흘려 보낸 상태에서 시작한다
+    const preRun = () => { reset(); rnd = TB.rng(7); for (let i = 0; i < 1200; i++) step(0.05); cv.redraw(); };
     $("fl-reset").addEventListener("click", () => { reset(); cv.redraw(); });
     function spawn() {
       let u = rnd(), type = null;
       for (const t of TYPES) { if (t.k === "asm") continue; if (u < t.disp) { type = t; break; } u -= t.disp; }
-      parts.push({ x: 0, y: 0, type, jit: (rnd() - 0.5) * 0.8, caught: null, vy: 0, life: 1, asmRoll: rnd(), rolls: STAGE.map(() => rnd()) });
+      parts.push({ u: 0, type, lane: parts.length % 2, caught: null, fall: 0, next: 0, asmRoll: rnd(), rolls: STAGE.map(() => rnd()) });
     }
-    let geo = null;
-    const cv = TB.canvas($("fl-cv"), (ctx, w, h) => {
-      const P = TB.palette(), narrow = w < 520, n = STAGE.length + 1, pad = narrow ? 6 : 16;
-      const bw = (w - 2 * pad) / n, track = h * 0.36, bh = narrow ? 52 : 60;
-      geo = { pad, bw, track, bh, w, h };
-      // 단계 상자
-      STAGE.concat([{ k: "ship", name: "출하", sub: "" }]).forEach((s, i) => {
-        const x = pad + i * bw + 4, ww = bw - 8, enabled = s.k === "asm" || s.k === "ship" || on[s.k].checked;
-        rrect(ctx, x, track - bh / 2, ww, bh, 8);
-        ctx.fillStyle = s.k === "ship" ? alpha(P.ok, 0.14) : enabled && s.k !== "asm" ? alpha(P.accent, 0.12) : P.surface; ctx.fill();
-        ctx.strokeStyle = s.k === "ship" ? P.ok : enabled && s.k !== "asm" ? P.accent : P.border; ctx.lineWidth = 1.4;
-        ctx.setLineDash(enabled ? [] : [4, 4]); ctx.stroke(); ctx.setLineDash([]);
-        text(ctx, s.name, x + ww / 2, track - bh / 2 - 12, enabled ? P.text : P.faint, "center", narrow ? 11 : 13, false, 700);
-        text(ctx, enabled ? s.sub : "꺼짐", x + ww / 2, track + bh / 2 + 11, P.dim, "center", narrow ? 9.5 : 11, true);
-        // 불량함
-        if (s.k !== "asm" && s.k !== "ship") {
-          const by = h - 46;
-          ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.strokeRect(x + 2, by, ww - 4, 34);
-          text(ctx, String(counts[s.k] || 0), x + ww / 2, by + 44, P.dim, "center", 10, true);
-        }
-      });
-      text(ctx, "불량함", pad + 4, h - 54, P.faint, "left", 10);
-      text(ctx, "출하 " + shipped + " (불량 " + shippedBad + ")", w - pad - 4, h - 54, P.dim, "right", narrow ? 9.5 : 11, true);
-      // 입자
-      parts.forEach((p) => {
-        const col = p.type ? TB.color(p.type.css.slice(2)) : P.faint;
-        ctx.globalAlpha = p.life;
-        const r = narrow ? 3.4 : 4.2;
-        if (p.type && p.type.k === "latent" && !p.revealed) {
-          ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-          ctx.fillStyle = P.faint; ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.55, 0, Math.PI * 2); ctx.fill();
-        } else { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); }
-        ctx.globalAlpha = 1;
-      });
-    }, { aspect: 0.42, minHeight: 240, maxHeight: 330 });
-
-    const loop = TB.loop($("fl-cv"), (dt) => {
-      if (!geo) return;
-      const g = geo, v = 70 * spd() * (g.w / 700);
-      acc += dt * 6 * spd();
+    /** 칩 하나를 dt초 진행. u는 단계 번호 단위의 위치(단계 i의 가운데가 i + 0.5) */
+    function step(dt) {
+      clock += dt; acc += dt * 3;
       while (acc > 1) { acc -= 1; spawn(); }
-      const stageX = (i) => g.pad + i * g.bw + g.bw / 2;
       parts.forEach((p) => {
-        if (!p.inited) { p.x = g.pad; p.y = g.track + p.jit * g.bh * 0.5; p.inited = true; p.next = 0; }
-        if (p.caught != null) { const by = g.h - 30; p.y = Math.min(by, p.y + dt * 140 * spd()); if (p.y >= by) p.life -= dt * 0.8; return; }
-        p.x += v * dt;
-        if (p.next < STAGE.length && p.x >= stageX(p.next)) {
+        if (p.caught != null) { p.fall += dt * 1.7; if (p.fall >= 1) { p.done = true; put(p.caught, p.type); } return; }
+        p.u += dt * 0.6;
+        if (p.next < LAST && p.u >= p.next + 0.5) {
           const s = STAGE[p.next];
           if (s.k === "asm") { if (!p.type && p.asmRoll < 0.06) p.type = TYPES[3]; }
           else if (on[s.k].checked && p.type) {
             if (s.k === "bi" && p.type.k === "latent") p.revealed = true;
-            if (p.rolls[p.next] < p.type.det[s.k]) { p.caught = s.k; p.revealed = true; counts[s.k] = (counts[s.k] || 0) + 1; }
+            if (p.rolls[p.next] < p.type.det[s.k]) { p.caught = s.k; p.stage = p.next; p.revealed = true; counts[s.k] = (counts[s.k] || 0) + 1; flash[s.k] = clock; }
           }
           p.next++;
         }
-        if (p.x >= g.w - g.pad - g.bw * 0.2 && !p.done) { p.done = true; shipped++; if (p.type) shippedBad++; p.life = 0; }
+        if (p.u >= LAST + 0.5 && p.caught == null) { p.done = true; shipped++; if (p.type) shippedBad++; put("ship", p.type); }
       });
-      parts = parts.filter((p) => p.life > 0);
-      cv.redraw();
-    });
+      parts = parts.filter((p) => !p.done);
+    }
+    const typeCol = (t, P) => (t ? TB.color(t.css.slice(2)) : P.faint);
+    function chip(ctx, x, y, s, type, packed, hidden, P, dark) {
+      const c = typeCol(type, P);
+      if (packed) { ctx.fillStyle = dark ? "#8b97ab" : "#94a0b3"; for (let k = -1; k <= 1; k++) { ctx.fillRect(x - s * 0.78, y + k * s * 0.32 - s * 0.07, s * 1.56, s * 0.14); } ctx.fillStyle = "#2b3444"; ctx.fillRect(x - s * 0.6, y - s * 0.6, s * 1.2, s * 1.2); }
+      const q = packed ? s * 0.36 : s * 0.5;
+      if (hidden) { ctx.fillStyle = P.faint; ctx.fillRect(x - q * 0.6, y - q * 0.6, q * 1.2, q * 1.2); ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.setLineDash([2, 2]); ctx.strokeRect(x - q - 1, y - q - 1, 2 * q + 2, 2 * q + 2); ctx.setLineDash([]); }
+      else { ctx.fillStyle = c; ctx.fillRect(x - q, y - q, 2 * q, 2 * q); }
+    }
+    function machine(ctx, k, cx, by, u, en, P, dark) {
+      const steel = dark ? "#55627a" : "#aab6c8", dk = dark ? "#38445a" : "#7c8aa0", A = P.accent, R = (x, y, w, h, c, r) => { ctx.fillStyle = c; SK.rrect(ctx, cx + x * u, by + y * u, w * u, h * u, (r || 0) * u); ctx.fill(); };
+      ctx.save(); if (!en) ctx.globalAlpha = 0.28;
+      const T = (s, x, y, o) => SK.text(ctx, s, cx + x * u, by + y * u, { size: 11, weight: 700, color: P.text, align: "center", baseline: "middle", ...o }), lamp = (x, y) => { const hot = clock - (flash[k] == null ? -9 : flash[k]) < 0.5; SK.ball(ctx, cx + x * u, by + y * u, Math.max(3, 4 * u), en ? (hot ? P.bad : P.ok) : P.faint, { glow: en ? 0.5 : 0 }); };
+      if (k === "ws") { const d = en ? 3 + 3 * Math.sin(clock * 9) : 0; R(-46, -84, 92, 28, steel, 5); R(-8, -56, 16, 14, dk); ctx.save(); ctx.translate(0, d * u); R(-34, -42, 68, 7, "#2f8f5b", 2); ctx.strokeStyle = "#d9a441"; ctx.lineWidth = 1.4; ctx.beginPath(); for (let i = -3; i <= 3; i++) { ctx.moveTo(cx + i * 8 * u, by - 35 * u); ctx.lineTo(cx + i * 3.4 * u, by - 18 * u); } ctx.stroke(); ctx.restore(); lamp(36, -70); }
+      if (k === "asm") { const d = 6 + 6 * Math.sin(clock * 5); R(-46, -84, 92, 10, steel, 4); R(-5, -74, 10, 18 + d, dk); R(-13, -57 + d, 26, 8, dk, 2); R(-10, -49 + d, 20, 8, "#2b3444", 1); R(20, -44, 24, 44, steel, 3); for (let i = 0; i < 4; i++) R(24, -38 + i * 9, 16, 5, "#2b3444", 1); }
+      if (k === "bi") { R(-48, -84, 96, 84, steel, 6); const g = 0.55 + 0.2 * Math.sin(clock * 4); R(-40, -66, 80, 62, en ? SK.mix("#3a1408", "#ff7a1f", g) : dk, 4); ctx.strokeStyle = en ? "#ffd08a" : steel; ctx.lineWidth = 2; ctx.beginPath(); for (let r = 0; r < 2; r++) for (let i = 0; i <= 24; i++) { const x = cx + (-32 + i * 2.67) * u, y = by + (-52 + r * 16 + (i % 2 ? 4 : -4)) * u; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); T("125 °C", 0, -75, { color: dark ? "#fff" : "#1f2937" }); }
+      if (k === "ft") { R(-46, -84, 92, 40, steel, 5); R(-46, -84, 92, 9, A, 4); for (let i = 0; i < 6; i++) R(-38 + i * 9, -68, 5, 16, dk, 1); R(-26, -44, 52, 10, dk, 2); R(-12, -34 + (en ? 3 * Math.sin(clock * 11) : 0), 24, 14, "#2b3444", 2); lamp(34, -60); }
+      if (k === "slt") { R(-46, -80, 92, 52, "#216b52", 4); R(-38, -73, 44, 30, "#0c1524", 2); ctx.strokeStyle = "#62e0ff"; ctx.lineWidth = 1.6; ctx.beginPath(); for (let i = 0; i <= 20; i++) { const y = by + (-58 + (en ? 8 * Math.sin(i * 0.9 + clock * 6) * Math.exp(-((i - 10) ** 2) / 60) : 0)) * u, x = cx + (-35 + i * 1.9) * u; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); ctx.save(); ctx.translate(cx + 26 * u, by - 58 * u); if (en) ctx.rotate(clock * 7); ctx.fillStyle = "#cfd8e6"; for (let i = 0; i < 4; i++) { ctx.rotate(Math.PI / 2); ctx.beginPath(); ctx.ellipse(6 * u, 0, 6 * u, 3 * u, 0.5, 0, 7); ctx.fill(); } ctx.restore(); R(-12, -28, 24, 9, dk, 2); lamp(38, -36); }
+      if (k === "ship") { R(-44, -58, 58, 58, SK.mix(P.ok, dark ? "#101826" : "#ffffff", 0.35), 3); R(14, -40, 30, 40, P.ok, 5); R(24, -34, 15, 14, dark ? "#0b1220" : "#e8f3ff", 2); [-28, 28].forEach((x) => { ctx.fillStyle = "#1f2937"; ctx.beginPath(); ctx.arc(cx + x * u, by, 8 * u, 0, 7); ctx.fill(); ctx.fillStyle = "#9aa6b8"; ctx.beginPath(); ctx.arc(cx + x * u, by, 3 * u, 0, 7); ctx.fill(); }); T("출하", -15, -32, { size: Math.max(11, 13 * u), color: dark ? "#fff" : "#0f3d22" }); }
+      ctx.restore();
+    }
+    const cv = TB.canvas($("fl-cv"), (ctx, w, h) => {
+      if (!M) return;
+      const P = TB.palette(), dark = TB.isDark(), nar = w < 520, cols = STAGE.concat([{ k: "ship", name: "출하", sub: "" }]), pad = nar ? 36 : 58, bw = (w - pad - (nar ? 4 : 14)) / cols.length, X = (u) => pad + u * bw, u = nar ? 0.51 : Math.min(1.1, bw / 118), T = (s, x, y, o) => SK.text(ctx, s, x, y, { size: 11.5, weight: 650, color: P.text, align: "center", baseline: "middle", ...o });
+      const by = nar ? 92 : 143, binY = by + 38, binH = nar ? 62 : 72, SH = binY + binH + 26, cs = nar ? 7 : 11;
+      SK.stage(ctx, 0, 0, w, SH);
+      cols.forEach((s, i) => { const en = s.k === "asm" || s.k === "ship" || on[s.k].checked; T(s.name + (nar || s.k === "ship" || s.k === "asm" ? "" : s.sub === "테스트" ? " 테스트" : ""), X(i + 0.5), 14, { size: nar ? 11 : 13, weight: 700, color: en ? P.text : P.faint }); T(en ? (s.k === "ship" ? shipped + "개" : s.k === "asm" ? "$2" : "$" + s.cost.toFixed(2)) : "꺼짐", X(i + 0.5), nar ? 29 : 30, { size: 11, weight: 500, color: P.dim }); if (s.k !== "ship") machine(ctx, s.k, X(i + 0.5), by - (nar ? 6 : 8), u * 0.98, en, P, dark); });
+      // 벨트
+      const x0 = nar ? 0 : 8, x1 = X(LAST + 0.5); ctx.fillStyle = dark ? "#2a3548" : "#c7d0de"; ctx.fillRect(x0, by - cs * 0.9, x1 - x0, cs * 1.8); ctx.fillStyle = dark ? "#1a2333" : "#8d99ac"; for (let x = x0 + ((clock * bw * 0.6) % 16); x < x1; x += 16) ctx.fillRect(x, by + cs * 0.9, 9, 3);
+      // 불량함: 단계마다 무엇이 걸렸는지 쌓인다
+      cols.forEach((s, i) => {
+        if (s.k === "asm") return; const x = X(i) + (nar ? 4 : 10), ww = bw - (nar ? 8 : 20), en = s.k === "ship" || on[s.k].checked; ctx.save(); if (!en) ctx.globalAlpha = 0.35;
+        const cx = X(i + 0.5); if (s.k !== "ship") { ctx.fillStyle = SK.alpha(P.dim, 0.2); ctx.beginPath(); ctx.moveTo(cx - cs, by + cs); ctx.lineTo(cx + cs, by + cs); ctx.lineTo(cx + ww * 0.36, binY); ctx.lineTo(cx - ww * 0.36, binY); ctx.fill(); }
+        ctx.fillStyle = SK.alpha(s.k === "ship" ? P.ok : P.dim, 0.1); ctx.fillRect(x, binY, ww, binH); ctx.strokeStyle = s.k === "ship" ? P.ok : P.dim; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x, binY); ctx.lineTo(x, binY + binH); ctx.lineTo(x + ww, binY + binH); ctx.lineTo(x + ww, binY); ctx.stroke();
+        const g = nar ? 7 : 9, nc = Math.floor((ww - 4) / g), nr = Math.floor((binH - 2) / g), cap = nc * nr, list = bins[s.k] || []; for (let q = Math.max(0, list.length - cap); q < list.length; q++) { const z = q % cap, t = list[q]; ctx.fillStyle = t ? typeCol(t, P) : SK.alpha(P.faint, 0.45); ctx.fillRect(x + 3 + (z % nc) * g, binY + binH - 2 - (Math.floor(z / nc) + 1) * g + 1, g - 1.5, g - 1.5); }
+        T(s.k === "ship" ? "불량 " + shippedBad : (nar ? "" : "불량함 ") + (counts[s.k] || 0), cx, binY + binH + 13, { size: 11.5, color: s.k === "ship" ? P.ok : P.dim }); ctx.restore();
+      });
+      // 칩: 조립 전에는 맨 다이, 뒤에는 패키지
+      parts.forEach((p) => { const i = p.stage, xx = X(p.u), hid = p.type && p.type.k === "latent" && !p.revealed; if (p.caught != null) chip(ctx, X(i + 0.5), SK.lerp(by, binY + binH * 0.75, p.fall * p.fall), cs, p.type, i > 1, false, P, dark); else chip(ctx, xx, by, cs, p.type, p.u > 1.5, hid, P, dark); });
+      machine(ctx, "ship", X(LAST + 0.5), by + cs * 0.9, u * 0.9, true, P, dark);
+      // 아래: 같은 가로 순서로, 실제 확률로 계산한 남은 결함
+      const ty = SH + 30, th = h - ty - 14, Y = (v) => ty + th * (1 - (Math.log10(Math.max(v, 0.1)) + 1) / 7), gx = pad;
+      T(nar ? "남은 결함 (DPPM, 실제 확률)" : "단계를 지날 때마다 남은 결함 (DPPM, 과장하지 않은 확률)", 10, SH + 14, { align: "left", color: P.dim });
+      cols.forEach((s, i) => { if (i % 2) { ctx.fillStyle = SK.alpha(P.dim, 0.06); ctx.fillRect(Math.max(gx, X(i)), ty, bw, th); } });
+      [[1, "1"], [100, "100"], [1e4, "1만"], [1e6, "100만"]].forEach(([v, l]) => { ctx.strokeStyle = SK.alpha(P.dim, 0.2); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(gx, Y(v)); ctx.lineTo(X(6), Y(v)); ctx.stroke(); if (v !== 100) T(l, gx - 5, Y(v), { size: 11, weight: 500, color: P.dim, align: "right" }); });
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = P.ok; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(gx, Y(50)); ctx.lineTo(X(6), Y(50)); ctx.stroke(); ctx.setLineDash([]); T(nar ? "50" : "목표 50", gx - 5, Y(50), { size: 11, color: P.ok, align: "right" });
+      const path = (get, c, lw) => { ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.lineJoin = "round"; ctx.beginPath(); let pen = false; const pt = (x, v) => { if (v <= 0) { pen = false; return; } const y = Math.min(Y(v), ty + th); pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }; for (let i = 0; i <= LAST; i++) { pt(i ? X(i - 0.5) + 6 : gx, get(M.trace[i])); pt(i < LAST ? X(i + 0.5) - 6 : X(6), get(M.trace[i])); } ctx.stroke(); };
+      const sum = (o) => TYPES.reduce((a, t) => a + o[t.k], 0); path(sum, SK.alpha(P.text, 0.22), nar ? 7 : 9); TYPES.forEach((t) => path((o) => o[t.k], typeCol(t, P), 2.2));
+      const fin = sum(M.trace[LAST]); T((nar ? "" : "합계 ") + fin.toFixed(0) + " DPPM", X(6) - 2, Math.max(ty + 8, Y(fin) - 15), { size: nar ? 12 : 13.5, weight: 800, align: "right", color: fin <= 50 ? P.ok : P.bad, halo: true });
+    }, { height: (w) => (w < 520 ? 390 : 490) });
+
+    const loop = TB.loop($("fl-cv"), (dt) => { step(Math.min(dt, 0.1) * spd()); cv.redraw(); });
     $("fl-run").addEventListener("click", () => { const r = loop.toggle(); $("fl-run").textContent = r ? "일시정지" : "재생"; });
-    update();
+    update(); preRun();
   })();
 
   /* ================================================================ 10배 법칙 */

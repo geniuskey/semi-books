@@ -360,7 +360,7 @@
         <div class="stat"><span class="k">외삽 2D (띠 LU)</span><span class="v" id="co-o-2">—</span></div>
         <div class="stat"><span class="k">외삽 3D (띠 LU)</span><span class="v" id="co-o-3">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① "측정 시작"을 누르고 세 곡선의 기울기를 읽는다. 대략 1, 1.6~2, 2.2~2.4가 나온다(이론값은 1, 2, 2.33이다. 작은 크기에서는 고정 비용과 캐시 효과 때문에 조금 벗어난다). ② 외삽 노드 수를 10⁵로 둔다. 2D 띠 LU로 수 초, 3D 띠 LU로는 수 분이 되고, 10⁶이면 3D는 반나절에서 하루 넘게 걸린다. ③ 이것이 뉴턴 반복 한 번의 선형 풀이 비용이라는 점을 기억한다. 바이어스 한 점에 반복이 3~10회, Id-Vg 한 줄에 20점이 넘는다. (라플라스 행렬, 피벗 없는 띠 LU, 단일 스레드. 실제 TCAD는 희소 직접 풀이기나 반복법을 써서 3D 비용을 크게 줄인다.)</div>
+      <div class="sim-note">위의 세 그림은 소거가 격자를 훑는 모습이다. 주황 노드 하나를 지울 때마다 색칠한 이웃을 모두 고치는데, 그 수(반대역폭)가 1D는 점 하나, 2D는 한 줄, 3D는 한 면이다. 그림의 노드 수는 줄여 그렸고 글자는 실제 수다. 해볼 것: ① 화면에 들어오면 저절로 재고, "측정 시작"으로 다시 잰다. 세 곡선의 기울기는 대략 1, 1.6~2, 2.2~2.4가 나온다(이론값은 1, 2, 2.33이다. 작은 크기에서는 고정 비용과 캐시 효과 때문에 조금 벗어난다). ② 외삽 노드 수를 10⁵로 둔다. 2D 띠 LU로 수 초, 3D 띠 LU로는 수 분이 되고, 10⁶이면 3D는 반나절에서 하루 넘게 걸린다. ③ 이것이 뉴턴 반복 한 번의 선형 풀이 비용이라는 점을 기억한다. 바이어스 한 점에 반복이 3~10회, Id-Vg 한 줄에 20점이 넘는다. (라플라스 행렬, 피벗 없는 띠 LU, 단일 스레드. 실제 TCAD는 희소 직접 풀이기나 반복법을 써서 3D 비용을 크게 줄인다.)</div>
     </div>
 
     <p>TN-45 normal 격자(2009 노드)는 띠 LU 한 번이 수십 ms다. 같은 해상도로 폭 방향까지 3D로 풀면 노드가 약 9만 개가 되고, 띠 LU로는 감당이 안 된다. 그래서 3D TCAD는 반복법, 병렬화, 대칭면 활용, 그리고 무엇보다 격자를 아끼는 설계에 기댄다. 어디를 촘촘히 할지 아는 것이 곧 계산 시간을 아는 것이다. 3D 소자와 도구는 <a href="variability.html">17장</a>에서 다시 다룬다.</p>
@@ -1161,32 +1161,59 @@
     const fmtT = (ms) => (!isFinite(ms) ? "—" : ms < 1 ? (ms * 1000).toFixed(0) + " µs" : ms < 1000 ? ms.toFixed(ms < 10 ? 1 : 0) + " ms" : ms < 6e4 ? (ms / 1000).toFixed(1) + " s" : ms < 3.6e6 ? (ms / 6e4).toFixed(0) + " 분" : ms < 8.64e7 ? (ms / 3.6e6).toFixed(1) + " 시간" : (ms / 8.64e7).toFixed(0) + " 일");
     let run = null;
     const NE = TB.range("co-n", (v) => "10^" + v.toFixed(1).replace(".0", ""), () => cv.redraw());
-    document.getElementById("co-go").addEventListener("click", () => {
+    const go = () => {
       if (run && run.alive) return;
       R.d1 = []; R.d2 = []; R.d3 = [];
       measure("d2", 12); measure("d3", 6);
       let k = 0;
       run = job(() => { const [kind, n] = tasks[k++]; R[kind].push(measure(kind, n)); cv.redraw(); return k < tasks.length; });
-    });
-    const cv = TB.canvas("#co-cv", (ctx, w, h) => {
-      const P = TB.palette(), Ne = Math.pow(10, NE()), c = [P.series[0], P.series[1], P.series[2]];
+    };
+    document.getElementById("co-go").addEventListener("click", go);
+    /* 소거의 앞면: 띠 LU는 노드 하나를 지울 때마다 그 뒤의 반대역폭 b개 노드를 고친다. b는 1D에서 점 하나, 2D에서 한 줄, 3D에서 한 면이다 */
+    const SK = window.SimKit;
+    let prog = 0.42;
+    const lay = (w) => { const two = w >= 460, pw = (w - 12 - 16) / 3, sh = two ? 208 : 186; return { two, pw, sh, box: { x: 62, y: sh + 22, w: w - 80, h: 206 }, H: sh + 22 + 206 + 48 }; };
+    function front(ctx, b, dim, n, col, info, P) {
+      SK.stage(ctx, b.x, b.y, b.w, b.h);
+      const N = Math.pow(n, dim), bw = Math.pow(n, dim - 1), p = prog * (N + bw * 0.4), cx = b.x + b.w / 2, top = b.y + 34, gh = b.h - 34 - 74, cy = top + gh / 2;
+      const u = dim === 1 ? (b.w - 26) / (n - 1) : dim === 2 ? Math.min((b.w - 24) / (n - 1), gh / (n - 1)) : Math.min((b.w - 26) / ((n - 1) * 1.42), gh / ((n - 1) * 1.36)), dx = 0.42 * u, dy = 0.36 * u;
+      const at = (k) => { const i = Math.floor(k / bw), r = k % bw; if (dim === 1) return [cx + (i - (n - 1) / 2) * u, cy]; if (dim === 2) return [cx + (i - (n - 1) / 2) * u, cy + ((n - 1) / 2 - r) * u]; const j = r % n, z = Math.floor(r / n); return [cx + (i - (n - 1) / 2) * u + (z - (n - 1) / 2) * dx, cy + ((n - 1) / 2 - j) * u - (z - (n - 1) / 2) * dy, z]; };
+      const R = Math.max(1.5, Math.min(5, u * (dim === 3 ? 0.24 : 0.3)));
+      // 변: 이웃 노드끼리 잇는 격자선
+      ctx.strokeStyle = SK.alpha(P.dim, 0.35); ctx.lineWidth = 1; ctx.beginPath();
+      for (let k = 0; k < N; k++) { const a = at(k), r = k % bw; [[bw, k + bw < N], [1, dim > 1 && r % n < n - 1], [n, dim === 3 && r + n < bw]].forEach(([s, ok]) => { if (!ok) return; const c = at(k + s); ctx.moveTo(a[0], a[1]); ctx.lineTo(c[0], c[1]); }); }
+      ctx.stroke();
+      const order = Array.from({ length: N }, (_, k) => k); if (dim === 3) order.sort((a, c) => at(c)[2] - at(a)[2]);
+      const rest = SK.isDark() ? "#8794ad" : "#9aa6bb";
+      order.forEach((k) => { const [x, y] = at(k); if (k < p - 1) { ctx.fillStyle = SK.alpha(P.dim, 0.35); ctx.beginPath(); ctx.arc(x, y, R * 0.5, 0, TAU); ctx.fill(); } else if (k < p) SK.ball(ctx, x, y, R * 1.35, "#e0701a", { glow: 0.5 }); else if (k <= p + bw) SK.ball(ctx, x, y, R * 1.1, col); else { ctx.fillStyle = rest; ctx.beginPath(); ctx.arc(x, y, R * 0.8, 0, TAU); ctx.fill(); } });
+      const t = (s, y, o) => SK.text(ctx, s, cx, y, Object.assign({ size: 11, color: P.dim, align: "center", baseline: "middle" }, o));
+      t(info.name, b.y + 15, { size: 12, weight: 700, color: col });
+      t("고치는 이웃 " + info.b + "개", b.y + b.h - 58, { weight: 600 }); t((b.w < 130 ? "곱셈 약 " : "노드당 곱셈 약 ") + info.b2, b.y + b.h - 40, {}); t(info.t, b.y + b.h - 17, { size: 14, weight: 700, color: P.text });
+    }
+    const big = (v) => (v < 1e4 ? String(Math.round(v)) : SK.num(+v.toPrecision(2), 2));
+    const cv = TB.canvas("#co-cv", (ctx, w) => {
+      const P = TB.palette(), Ne = Math.pow(10, NE()), c = [P.series[0], P.series[1], P.series[2]], L = lay(w), box = L.box;
+      const f = ["d1", "d2", "d3"].map((k) => fit(R[k]));
+      ["1D 삼중 대각", "2D 띠 LU", "3D 띠 LU"].forEach((s, i) => {
+        const bN = Math.pow(Ne, i / (i + 1)), nd = [L.two ? 14 : 9, L.two ? 9 : 7, 5][i] + (i ? Math.round((NE() - 5) * (i === 1 ? 2 : 1)) : 0);
+        front(ctx, { x: 6 + i * (L.pw + 8), y: 6, w: L.pw, h: L.sh - 12 }, i + 1, nd, c[i], { name: s, b: big(bN), b2: big(bN * bN), t: f[i] ? fmtT(f[i].at(Ne)) : run && run.alive ? "재는 중…" : "—" }, P);
+      });
       const ser = [], pts = [];
       ["d1", "d2", "d3"].forEach((k, i) => {
         if (!R[k].length) return;
         ser.push({ data: R[k].map((q) => [q.N, q.ms]), color: c[i], width: 2 });
         R[k].forEach((q) => pts.push({ x: q.N, y: q.ms, color: c[i], r: 3 }));
-        const f = fit(R[k]);
-        if (f) { const last = R[k][R[k].length - 1].N; ser.push({ data: [[last, f.at(last)], [1e6, f.at(1e6)]], color: c[i], width: 1.2, dash: [5, 4] }); }
+        if (f[i]) { const last = R[k][R[k].length - 1].N; ser.push({ data: [[last, f[i].at(last)], [1e6, f[i].at(1e6)]], color: c[i], width: 1.2, dash: [5, 4] }); pts.push({ x: Ne, y: TB.clamp(f[i].at(Ne), 1e-4, 1e7), color: c[i], r: 5 }); }
       });
-      const G = TB.chart(ctx, null, { x: [10, 1e6], y: [1e-4, 1e7], logX: true, logY: true, xLabel: "노드 수 N", yLabel: "선형 풀이 한 번 (ms)", series: ser, points: pts,
+      const G = TB.chart(ctx, box, { x: [10, 1e6], y: [1e-4, 1e8], logX: true, logY: true, yTicks: [1e-3, 1, 1e3, 1e6], xLabel: "노드 수 N", yLabel: "선형 풀이 한 번 (ms)", series: ser, points: pts,
         vlines: [{ x: Ne, color: P.warn, label: "외삽" }, { x: 2009, color: P.faint, label: "TN-45 normal" }] });
-      ctx.font = TB.font(11.5); ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ["1D 삼중 대각", "2D 띠 LU", "3D 띠 LU"].forEach((s, i) => { const yy = G.box.y + 12 + i * 16; ctx.fillStyle = c[i]; ctx.fillRect(G.box.x + 10, yy - 1.5, 16, 3); ctx.fillStyle = P.text; ctx.fillText(s, G.box.x + 32, yy); });
-      if (!R.d1.length) label(ctx, "측정 시작을 누르면 이 브라우저에서 잰다", G.box.x + G.box.w / 2, G.box.y + G.box.h / 2, P, { color: P.dim, align: "center" });
-      const f = ["d1", "d2", "d3"].map((k) => fit(R[k]));
+      SK.text(ctx, "실선 측정, 파선 외삽", box.x + 8, box.y + 11, { size: 11, color: P.dim, baseline: "middle", halo: true });
+      if (!R.d1.length) label(ctx, "이 브라우저의 속도를 잰다", G.box.x + G.box.w / 2, G.box.y + G.box.h / 2, P, { color: P.dim, align: "center" });
       TB.stat("co-o-s", f.map((q) => (q ? q.k.toFixed(2) : "—")).join(" / "));
       ["1", "2", "3"].forEach((s, i) => TB.stat("co-o-" + s, f[i] ? fmtT(f[i].at(Ne)) : "—"));
-    }, { aspect: 0.55, minHeight: 300, maxHeight: 420 });
+    }, { height: (w) => lay(w).H });
+    SK.animate(cv, (dt) => { if (!(run && run.alive)) prog = (prog + dt / 7) % 1; });
+    if (window.IntersectionObserver) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); setTimeout(go, 150); } }, { rootMargin: "60px" }); io.observe(cv.canvas); } else go();
   })();
 
   /* ---------------------------------------------------------- 10. 격자 설계 실험실 */

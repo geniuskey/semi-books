@@ -536,7 +536,7 @@ td.up { color: var(--bad); font-weight: 700; } td.dn { color: var(--ok); font-we
         <div class="stat"><span class="k">합계 토큰/s</span><span class="v" id="fit-o-t">—</span></div>
         <div class="stat"><span class="k">HBM 원가</span><span class="v" id="fit-o-c">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본값(FP8·배치 1·8K·6스택)은 72.7 / 144 GB, 약 101 토큰/s, HBM $2,160(스택당 $360). ② BF16로 바꾸면 142.7 GB로 6스택에 1.3 GB 여유, 토큰 속도는 절반인 약 52. ③ FP8에서 배치를 32로 올리면 KV 캐시가 86 GB가 되어 156 GB로 넘친다. 합계 처리량은 약 1,500 토큰/s로 크지만 담을 수 없다. 36 GB 스택(12단)으로 바꾸면 216 GB에 들어간다. 원가가 대역폭이 아니라 용량에 비례해 오르는 것도 보자.</div>
+      <div class="sim-note">위: GX-1 패키지의 옆모습. 스택 높이는 용량에 비례하고, 파랑은 가중치, 주황은 KV 캐시다. 모든 스택에 고르게 나눠 담는다. 디코드 한 단계마다 담긴 것을 처음부터 끝까지 한 번 읽어야(흰 선) 토큰이 하나 나온다. 실제보다 약 200배 느리게 보여 준다. 아래: 스택 수에 따른 사용자당 토큰 속도. 속이 빈 점은 용량이 모자라 쓸 수 없는 구성이다. 해볼 것: ① 기본값(FP8·배치 1·8K·6스택)은 72.7 / 144 GB, 약 101 토큰/s, HBM $2,160(스택당 $360). ② BF16로 바꾸면 142.7 GB로 6스택에 1.3 GB 여유, 토큰 속도는 절반인 약 52. 한 단계에 읽는 양이 두 배라 토큰이 드문드문 나온다. ③ FP8에서 배치를 32로 올리면 KV 캐시가 86 GB가 되어 156 GB로 넘친다. 합계 처리량은 약 1,500 토큰/s로 크지만 담을 수 없다. 36 GB 스택(12단)으로 바꾸면 216 GB에 들어간다. 원가가 대역폭이 아니라 용량에 비례해 오르는 것도 보자.</div>
     </div>
 
     <div class="table-wrap">
@@ -1307,31 +1307,62 @@ var HB_GB = function (gbs) { return gbs >= 1000 ? HB_F(gbs / 1000, 3) + " TB/s" 
     GP.stat("fit-o-t", r.fits ? HB_F(r.tokS, 4) : "—");
     GP.stat("fit-o-c", "$" + Math.round(r.cost).toLocaleString("en-US"));
   }
+  var prog = 0.62, flash = 0;   // 디코드 한 단계의 진행(0~1), 토큰이 나온 순간의 번쩍임
   cv = GP.canvas(document.getElementById("fit-cv"), function (ctx, w, h) {
-    var P = GP.palette(), now = fitCalc(opt());
-    var b1 = { x: 56, y: 26, w: w - 76, h: h * 0.42 - 40 }, b2 = { x: 56, y: h * 0.42 + 30, w: w - 76, h: h * 0.58 - 76 };
-    var capMax = Math.max(8 * +gG(), now.need / 1e9) * 1.1;
-    GP.chart(ctx, b1, {
-      x: [0.5, 8.5], y: [0, capMax], xTicks: [1, 2, 3, 4, 5, 6, 7, 8], yLabel: "GB",
-      hlines: [{ y: now.need / 1e9, color: P.bad, label: "필요 " + HB_F(now.need / 1e9, 4) + " GB", dash: [6, 4], width: 1.6 }],
-      after: function (c, A) {
-        for (var n = 1; n <= 8; n++) {
-          var cap = n * +gG(), ok = cap * 1e9 >= now.need, x0 = A.X(n - 0.32), x1 = A.X(n + 0.32);
-          c.fillStyle = GP.alpha(ok ? P.dram : P.faint, n === gN() ? 0.95 : 0.45);
-          c.fillRect(x0, A.Y(cap), x1 - x0, A.Y(0) - A.Y(cap));
-        }
-      },
-    });
-    GP.text(ctx, "스택 수별 용량(막대)과 필요 용량", b1.x, 12, { size: 12, color: P.dim, baseline: "middle" });
-    var pu = [], tot = [], yM = 10;
+    var K = SimKit, P = GP.palette(), now = fitCalc(opt()), nar = w < 460, N = gN(), cap1 = +gG(), hs = nar ? 262 : 268;
+    var layers = { 16: 8, 24: 8, 36: 12, 48: 16 }[cap1] || 8, kv = now.need - now.wBytes, frac = now.need / now.cap, fw = now.wBytes / now.cap;
+    K.stage(ctx, 6, 4, w - 12, hs);
+    // 패키지 옆모습: 가운데 GPU 다이, 양옆 HBM 스택(안쪽 자리부터 채운다). 스택 높이 ∝ 용량
+    var cx = w / 2, yB = hs - 48, dieW = nar ? 84 : 128, pw = (w / 2 - 20 - dieW / 2) / 4, sw = pw - (nar ? 5 : 9), sH = 34 + 92 * cap1 / 48;
+    K.block(ctx, 14, yB + 14, w - 28, 12, "sic", { r: 2 });
+    for (var b = 0; b < 26; b++) { ctx.fillStyle = K.mat("metal")[1]; ctx.beginPath(); ctx.arc(24 + (w - 48) * b / 25, yB + 12, 2.6, 0, 7); ctx.fill(); }
+    K.block(ctx, 16, yB, w - 32, 9, "si", { r: 1 });
+    var dieY = yB - 30; K.block(ctx, cx - dieW / 2, dieY, dieW, 28, "n", { r: 2, label: "GPU 다이", size: 11.5 });
+    if (now.fits) { ctx.fillStyle = K.alpha(P.compute, 0.2 + 0.65 * flash); ctx.fillRect(cx - dieW / 2 + 1, dieY + 1, dieW - 2, 26); if (flash > 0.02) K.glow(ctx, cx, dieY + 14, dieW * 0.7, P.compute, 0.5 * flash); K.text(ctx, "GPU 다이", cx, dieY + 14.5, { size: 11.5, weight: 700, color: K.isDark() ? "#fff" : "#1a2233", align: "center", baseline: "middle" }); }
+    var y0 = yB - 2, over = Math.min(0.34, Math.max(0, frac - 1));
+    for (var i = 0; i < 8; i++) {
+      var side = i % 2 ? 1 : -1, j = i >> 1, x = side < 0 ? cx - dieW / 2 - (j + 1) * pw + 2 : cx + dieW / 2 + j * pw + pw - sw - 2, on = i < N;
+      ctx.save();
+      if (!on) { ctx.setLineDash([3, 3]); ctx.strokeStyle = P.faint; ctx.lineWidth = 1; K.rrect(ctx, x + 0.5, y0 - sH, sw, sH, 2); ctx.stroke(); ctx.restore(); continue; }
+      K.block(ctx, x, y0 - sH, sw, sH, "mold", { r: 2 });
+      var fill = Math.min(1, frac), hf = (sH - 8) * fill, hw = (sH - 8) * Math.min(1, fw), yy = y0 - 7;
+      ctx.fillStyle = K.alpha(P.dram, 0.85); ctx.fillRect(x + 2, yy - hw, sw - 4, hw);
+      if (hf > hw) { ctx.fillStyle = K.alpha(P.data, 0.9); ctx.fillRect(x + 2, yy - hf, sw - 4, hf - hw); }
+      if (now.fits) { var hr = hf * prog; ctx.fillStyle = "rgba(255,255,255,.38)"; ctx.fillRect(x + 2, yy - hr, sw - 4, hr); ctx.fillStyle = "#fff"; ctx.fillRect(x + 2, yy - hr - 1, sw - 4, 2); }
+      ctx.strokeStyle = K.isDark() ? "rgba(0,0,0,.55)" : "rgba(20,28,45,.42)"; ctx.lineWidth = 1; ctx.beginPath();
+      for (var q = 0; q <= layers; q++) { var yl = Math.round(yy - (sH - 8) * q / layers) + 0.5; ctx.moveTo(x + 1, yl); ctx.lineTo(x + sw - 1, yl); } ctx.stroke();
+      ctx.fillStyle = K.mat("si")[2]; ctx.fillRect(x, y0 - 6, sw, 6);
+      if (over > 0) { var ho = Math.min((sH - 8) * over, y0 - sH - 54); ctx.fillStyle = K.alpha(P.bad, 0.75); K.rrect(ctx, x + 2, y0 - sH - ho - 2, sw - 4, ho, 2); ctx.fill(); }
+      ctx.restore();
+      // 인터포저 배선을 타고 가는 비트
+      if (now.fits) { var xs = x + sw / 2, xe = cx + side * dieW / 2 * 0.8, dl = Math.abs(xe - xs), nb = Math.max(2, Math.round(dl / 16)); for (var z = 0; z < nb; z++) { var u = (z / nb + prog * 6) % 1; ctx.fillStyle = z % 2 ? P.data : "#fff"; ctx.beginPath(); ctx.arc(xs + (xe - xs) * u, yB + 4.5, 2, 0, 7); ctx.fill(); } }
+    }
+    // 나온 토큰: 단계마다 배치 수만큼
+    ctx.fillStyle = P.dram; ctx.fillRect(18, 16, 10, 10); ctx.fillStyle = P.data; ctx.fillRect(18, 34, 10, 10);
+    K.text(ctx, "가중치 " + HB_F(now.wBytes / 1e9, 3) + " GB", 33, 21.5, { size: 12, weight: 650, color: P.text, align: "left", baseline: "middle" });
+    K.text(ctx, "KV 캐시 " + HB_F(kv / 1e9, 3) + " GB (배치 " + gB() + ")", 33, 39.5, { size: 12, weight: 650, color: P.text, align: "left", baseline: "middle" });
+    K.text(ctx, "보유 " + N + " × " + cap1 + " = " + HB_F(now.cap / 1e9, 4) + " GB", w - 18, 21.5, { size: 12, weight: 650, color: P.text, align: "right", baseline: "middle" });
+    K.text(ctx, now.fits ? "여유 " + HB_F((now.cap - now.need) / 1e9, 3) + " GB" : "넘침 " + HB_F((now.need - now.cap) / 1e9, 3) + " GB", w - 18, 39.5, { size: 12, weight: 700, color: now.fits ? P.ok : P.bad, align: "right", baseline: "middle" });
+    if (now.fits) {
+      for (var t = 0; t < 4; t++) { var ty = dieY - 18 - t * 21 - prog * 21, al = K.clamp((ty - 62) / 24, 0, 1) * (t === 0 ? K.clamp(prog * 4, 0, 1) : 1); if (al <= 0) continue; ctx.save(); ctx.globalAlpha = al; K.badge(ctx, gB() > 1 ? "토큰 ×" + gB() : "토큰", cx, ty, { size: 11, bg: K.alpha(P.compute, 0.22), border: P.compute }); ctx.restore(); }
+      K.text(ctx, "한 단계 " + HB_F(1000 / now.perUser, 3) + " ms: 담긴 것을 전부 한 번 읽는다", cx, hs - 8, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+    } else {
+      K.text(ctx, "담을 수 없음", cx, dieY - 34, { size: nar ? 12.5 : 15, weight: 750, color: P.bad, align: "center", baseline: "middle" });
+      K.text(ctx, "최소 " + now.stacksNeeded + "개", cx, dieY - 15, { size: 11.5, weight: 650, color: P.bad, align: "center", baseline: "middle" });
+    }
+    var pu = [], yM = 10;
     for (var n = 1; n <= 8; n++) { var r = fitCalc(opt(n)); pu.push([n, r.perUser]); yM = Math.max(yM, r.perUser); }
-    GP.chart(ctx, b2, {
-      x: [0.5, 8.5], y: [0, Math.ceil(yM * 1.15 / 10) * 10], xTicks: [1, 2, 3, 4, 5, 6, 7, 8], xLabel: "HBM 스택 수", yLabel: "토큰/s (사용자당)",
-      series: [{ data: pu, color: P.data, width: 2.2, dots: 3.5, label: "대역폭 상한" }],
-      points: [{ x: gN(), y: now.perUser, color: now.fits ? P.accent : P.bad, r: 6, ring: true, label: HB_F(now.perUser, 3) + (now.fits ? "" : " (용량 부족)") }],
+    var yT = Math.ceil(yM * 1.15 / 10) * 10, okN = now.stacksNeeded, Pal = P;
+    GP.chart(ctx, { x: 56, y: hs + 30, w: w - 72, h: h - hs - 30 - 46 }, {
+      x: [0.5, 8.5], y: [0, yT], xTicks: [1, 2, 3, 4, 5, 6, 7, 8], xLabel: "HBM 스택 수", yLabel: "토큰/s (사용자당)",
+      bands: okN > 1 ? [{ x0: 0.5, x1: Math.min(8.5, okN - 0.5), color: GP.alpha(P.bad, 0.1), label: okN > 8 ? "여덟 개로도 용량 부족" : "용량 부족", labelColor: P.bad }] : [],
+      series: [{ data: pu, color: P.data, width: 2.2, label: "대역폭 상한" }],
+      after: function (c, A) { pu.forEach(function (q) { var ok = q[0] >= okN; c.beginPath(); c.arc(A.X(q[0]), A.Y(q[1]), 4, 0, 7); c.fillStyle = ok ? Pal.data : Pal.bg; c.fill(); c.strokeStyle = ok ? Pal.data : Pal.bad; c.lineWidth = 1.6; c.stroke(); }); var pr = A.X(gN()), py = A.Y(now.perUser); c.beginPath(); c.arc(pr, py, 7, 0, 7); c.strokeStyle = now.fits ? Pal.accent : Pal.bad; c.lineWidth = 3; c.stroke(); K.text(c, HB_F(now.perUser, 3) + " 토큰/s · $" + Math.round(now.cost).toLocaleString("en-US"), pr + (gN() > 5 ? -12 : 12), py + (gN() > 5 || py + 24 > A.Y(0) ? -13 : 15), { size: 12, weight: 700, color: now.fits ? Pal.text : Pal.bad, align: gN() > 5 ? "right" : "left", baseline: "middle", halo: true }); },
     });
-  }, { height: function (w) { return w < 500 ? 400 : 420; } });
+  }, { height: function (w) { return w < 460 ? 480 : 490; } });
   readout();
+  // 한 단계를 약 200배 느리게: 대역폭이 크거나 담긴 것이 작으면 토큰이 더 자주 나온다
+  SimKit.animate(cv, function (dt) { var r = fitCalc(opt()); if (!r.fits) return; flash = Math.max(0, flash - dt * 3); prog += dt * GP.clamp(r.perUser / 200, 0.05, 3); if (prog >= 1) { prog -= Math.floor(prog); flash = 1; } });
 })();
 </script>
 </body>

@@ -135,7 +135,7 @@
         <div class="stat"><span class="k">잔차(행 정규화)</span><span class="v" id="p1-o-r">—</span></div>
         <div class="stat"><span class="k">상태</span><span class="v" id="p1-o-s">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① "뉴턴 · 중성 초기값": 각 점을 국소 전하 중성 전위(±0.476 V)에서 출발시킨다. 7회 만에 갱신이 9 → 6 → 1 → 0.2 → 4e-3 → 3e-6 → 3e-12로 떨어진다. 마지막 세 걸음이 2차 수렴이다. ② "뉴턴 · ψ = 0": 모든 점을 0에서 출발시키면 첫 걸음이 수백 Vt로 튀고 두 번째에 지수 함수가 넘쳐 NaN이 된다. ③ "로그 감쇠 · ψ = 0": 같은 나쁜 초기값인데도 큰 걸음이 잘려 11회 만에 수렴한다. ④ "피카르": 전하를 지난 반복 값으로 얼리고 선형 포아송만 푼다. 고농도 접합에서는 3회 만에 발산한다. (볼츠만 통계, 오믹 양 끝, 수렴 판정 갱신 < 1e-9 Vt)</div>
+      <div class="sim-note">막대는 지금 반복의 ψ가 말하는 전하다. 접합 근처에서 짝을 잃은 이온이 공핍층이고, 아래 그래프의 흐린 선은 지나온 반복들이다. 방법을 고르면 끝까지 돌고, "다시"를 누르면 초기값에서 한 걸음씩 볼 수 있다. 해볼 것: ① "뉴턴 · 중성 초기값": 각 점을 국소 전하 중성 전위(±0.476 V)에서 출발시킨다. 7회 만에 갱신이 9 → 6 → 1 → 0.2 → 4e-3 → 3e-6 → 3e-12로 떨어진다. 마지막 세 걸음이 2차 수렴이다. ② "뉴턴 · ψ = 0": 모든 점을 0에서 출발시키면 첫 걸음이 수백 Vt로 튀고 두 번째에 지수 함수가 넘쳐 NaN이 된다. ③ "로그 감쇠 · ψ = 0": 같은 나쁜 초기값인데도 큰 걸음이 잘려 11회 만에 수렴한다. ④ "피카르": 전하를 지난 반복 값으로 얼리고 선형 포아송만 푼다. 고농도 접합에서는 3회 만에 발산한다. (볼츠만 통계, 오믹 양 끝, 수렴 판정 갱신 < 1e-9 Vt)</div>
     </div>
 
     <p>네 경우를 나란히 놓으면 교훈이 분명하다. <b>초기값이 뉴턴의 운명을 정한다.</b> 국소 전하 중성 전위는 중성 영역에서는 이미 정답이고 공핍 영역에서만 틀리므로 거의 모든 시뮬레이터가 평형 풀이의 기본 초기값으로 쓴다. 감쇠는 나쁜 초기값에 대한 보험이다. 피카르 반복<span class="en">(Picard, 고정점 반복)</span>은 야코비안에서 \(\partial(p-n)/\partial\psi\) 항을 버린 것과 같다. 이 항이 바로 공간 전하가 전위 변화를 되밀어 내는 "음의 되먹임"이므로 이를 빼면 고농도에서 반복이 증폭되어 발산한다. 피카르는 저농도·소신호 같은 약한 비선형 문제에서만 쓸 만하다.</p>
@@ -617,40 +617,64 @@
     const ref = TC.poissonSolver1d(Object.assign({}, base, CFG.a)).run(1e-10, 50);
     const refPsi = Array.from(ref.psi);
     let S = null, timer = 0;
-    const M = TB.seg("p1-m", () => reset());
-    function reset() { clearInterval(timer); timer = 0; S = TC.poissonSolver1d(Object.assign({}, base, CFG[M()])); cv.redraw(); }
+    const SK = window.SimKit, X0 = 200, X1 = 400, NA = 1e18;
+    let trail = [];
+    const M = TB.seg("p1-m", () => { reset(); play(); });
+    function reset() { clearInterval(timer); timer = 0; S = TC.poissonSolver1d(Object.assign({}, base, CFG[M()])); trail = [Array.from(S.psi)]; cv.redraw(); }
     function done() { if (!S) return true; const h = S.history[S.history.length - 1]; return S.diverged || (h && h.upd < 1e-9) || S.it >= 60; }
-    function step() { if (!done()) S.step(); cv.redraw(); }
+    function step() { if (!done()) { S.step(); trail.push(Array.from(S.psi)); } cv.redraw(); }
+    function play() { clearInterval(timer); timer = setInterval(() => { step(); if (done()) { clearInterval(timer); timer = 0; } }, 140); }
     document.getElementById("p1-step").addEventListener("click", step);
-    document.getElementById("p1-run").addEventListener("click", () => { clearInterval(timer); timer = setInterval(() => { step(); if (done()) { clearInterval(timer); timer = 0; } }, 140); });
+    document.getElementById("p1-run").addEventListener("click", play);
     document.getElementById("p1-re").addEventListener("click", reset);
-    const cv = TB.canvas("#p1-cv", (ctx, w, h) => {
+    // 접합 막대: 지금 ψ가 말하는 캐리어(볼츠만)와, 짝을 잃고 드러난 도펀트 이온. 이 전하가 다음 포아송의 우변이다
+    const DOTS = (() => { const r = SK.rng(11), o = []; for (let i = 0; i < 46; i++) for (let j = 0; j < 6; j++) o.push([(i + 0.2 + 0.6 * r()) / 46, (j + 0.2 + 0.6 * r()) / 6, r()]); return o; })();
+    function bar(ctx, b, psi, P) {
+      const n = b.w / 2;
+      SK.block(ctx, b.x, b.y, n, b.h, "p", { edge: false }); SK.block(ctx, b.x + n, b.y, n, b.h, "n", { edge: false });
+      const lone = [];
+      DOTS.forEach(([u, v, r]) => {
+        const x = X0 + u * (X1 - X0), isN = x > 300, ps = TC.interp(S.x, psi, x), maj = isFinite(ps) ? 1e10 * Math.exp(TB.clamp((isN ? ps : -ps) / VT, -60, 60)) / NA : 1;
+        const px = b.x + u * b.w, py = b.y + 5 + v * (b.h - 10), full = r < maj;
+        if (full) SK.ball(ctx, px, py, 3.4, isN ? "#2f6fd8" : "#d8402f"); else lone.push([px, py, isN]);
+      });
+      lone.forEach(([px, py, isN]) => { const c = isN ? "#1c3f86" : "#8c2a20"; ctx.beginPath(); ctx.arc(px, py, 5.4, 0, TAU); ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.stroke(); ctx.lineWidth = 1.7; ctx.beginPath(); ctx.moveTo(px - 2.7, py); ctx.lineTo(px + 2.7, py); if (isN) { ctx.moveTo(px, py - 2.7); ctx.lineTo(px, py + 2.7); } ctx.stroke(); });
+      ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      const o = { size: 11.5, weight: 700, baseline: "middle", color: P.dim };
+      SK.text(ctx, "p^+ 10^{18}", b.x, b.y - 11, o); SK.text(ctx, "n^+ 10^{18} cm^{-3}", b.x + b.w, b.y - 11, Object.assign({}, o, { align: "right" }));
+      SK.text(ctx, b.w > 380 ? "구슬 = 캐리어, 동그라미 = 짝을 잃은 이온" : "구슬 캐리어, 동그라미 이온", b.x + b.w / 2, b.y - 11, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+    }
+    const cv = TB.canvas("#p1-cv", (ctx, w) => {
       const P = TB.palette();
-      if (!S) S = TC.poissonSolver1d(Object.assign({}, base, CFG[M()]));
-      const [A, B] = twoBoxes(w, h, false);
-      const cur = S.x.map((x, i) => [x, TB.clamp(S.psi[i], -1.5, 1.5)]);
-      const bad = S.diverged;
-      TB.chart(ctx, A, { x: [0, 600], y: [-0.8, 0.8], xLabel: "위치 x (nm)", yLabel: "ψ (V)",
-        series: [{ data: S.x.map((x, i) => [x, refPsi[i]]), color: P.dim, width: 1.4, dash: [5, 4] }, { data: bad ? [] : cur, color: S.it ? P.accent : P.warn, width: 2.2 }],
-        hlines: [{ y: 0, color: P.faint }], vlines: [{ x: 300, color: P.faint, label: "접합" }] });
-      label(ctx, bad ? "발산: ψ가 수치 범위를 벗어났다" : "반복 " + S.it + (S.it ? "" : " (초기값)"), A.x + A.w - 6, A.y + 4, bad ? P.bad : P.text, "right", "top", 12);
-      label(ctx, "p⁺ 10¹⁸", A.x + 8, A.y + A.h - 20, P.dim, "left", "top", 11);
-      label(ctx, "n⁺ 10¹⁸", A.x + A.w - 8, A.y + A.h - 20, P.dim, "right", "top", 11);
+      if (!S) { S = TC.poissonSolver1d(Object.assign({}, base, CFG[M()])); trail = [Array.from(S.psi)]; }
+      const bad = S.diverged, good = bad ? trail[trail.length - 2] || trail[0] : trail[trail.length - 1];
+      const X = { x: 58, w: w - 76 }, A = { x: X.x, y: 112, w: X.w, h: 172 }, B = { x: X.x, y: 352, w: X.w, h: 126 };
+      bar(ctx, { x: X.x, y: 24, w: X.w, h: 78 }, good, P);
+      const line = (a) => S.x.map((x, i) => [x, a[i]]).filter((q) => q[0] >= X0 && q[0] <= X1), K = trail.length - 1, ser = [{ data: line(refPsi), color: P.dim, width: 1.4, dash: [5, 4] }];
+      trail.forEach((a, k) => { if (k < K || bad) ser.push({ data: line(a), color: k ? SK.alpha(P.accent, 0.18 + (0.4 * k) / Math.max(1, K)) : P.warn, width: k ? 1.4 : 1.8 }); });
+      if (!bad) ser.push({ data: line(trail[K]), color: K ? P.accent : P.warn, width: 2.8 });
+      const c = TB.chart(ctx, A, { x: [X0, X1], y: [-0.8, 0.8], xLabel: "위치 x (nm)", yLabel: "ψ (V)", series: ser, hlines: [{ y: 0, color: P.faint }], vlines: [{ x: 300, color: P.faint, label: "접합" }] });
+      const t = (s, x, y, o) => SK.text(ctx, s, x, y, Object.assign({ size: 11.5, weight: 650, color: P.text, baseline: "middle", halo: true }, o));
+      t(bad ? "발산: ψ가 수치 범위를 벗어났다" : "반복 " + S.it + (S.it ? "" : " (초기값)"), A.x + A.w - 6, A.y + A.h - 12, { align: "right", color: bad ? P.bad : P.accent });
+      t("초기값", A.x + 8, A.y + 12, { color: P.warn }); t("지난 반복", A.x + 52, A.y + 12, { color: SK.alpha(P.accent, 0.75) }); t("정답(파선)", A.x + 112, A.y + 12, { color: P.dim });
+      const far = trail.map((a, k) => [k, Math.max(...a.map((v) => (isFinite(v) ? Math.abs(v) : 0)))]).filter((q) => q[1] > 0.8).sort((a, q) => q[1] - a[1])[0];
+      if (far) t("반복 " + far[0] + "에서 최대 " + (far[1] >= 100 ? SK.num(far[1], 2) : far[1].toFixed(1)) + " V까지 튀었다", A.x + 8, A.y + A.h - 12, { color: P.bad });
       const H = S.history;
       const up = H.map((r) => [r.it, isFinite(r.upd) ? Math.max(r.upd, 1e-15) : NaN]);
       const rs = H.map((r) => [r.it, isFinite(r.res) ? Math.max(r.res, 1e-17) : NaN]);
       const kmax = Math.max(8, H.length + 1);
-      TB.chart(ctx, B, { x: [0, kmax], y: [1e-16, 1e4], logY: true, xLabel: "반복", yLabel: "크기", yTicks: [1e-15, 1e-10, 1e-5, 1, 1e4],
+      TB.chart(ctx, B, { x: [0, kmax], y: [1e-16, 1e4], logY: true, xLabel: "반복", yLabel: "크기", yTicks: [1e-15, 1e-10, 1e-5, 1],
         series: [{ data: up, color: P.accent, width: 2 }, { data: rs, color: P.accent2, width: 2, dash: [5, 3] }],
-        hlines: [{ y: 1e-9, color: P.ok, label: "판정 1e-9" }],
+        hlines: [{ y: 1e-9, color: P.ok, label: "판정 10^{-9}" }],
         points: up.filter((p) => isFinite(p[1])).map(([k, v]) => ({ x: k, y: TB.clamp(v, 1e-16, 1e4), color: P.accent, r: 3 })) });
-      label(ctx, "갱신 max|δψ|/Vt (실선), 잔차 (점선)", B.x + 6, B.y + 4, P.dim, "left", "top", 11);
+      t("갱신 max|δψ|/V_t", B.x + 8, B.y + B.h - 27, { size: 11, color: P.accent }); t("잔차 (파선)", B.x + 8, B.y + B.h - 12, { size: 11, color: P.accent2 });
       const last = H[H.length - 1];
       TB.stat("p1-o-k", String(S.it));
       TB.stat("p1-o-u", last ? ex(last.upd) : "—");
       TB.stat("p1-o-r", last ? ex(last.res) : "—");
       TB.stat("p1-o-s", bad ? tone("bad-t", "발산") : last && last.upd < 1e-9 ? tone("ok-t", "수렴") : S.it >= 60 ? tone("bad-t", "60회 초과") : S.it ? tone("warn-t", "진행 중") : "초기값");
-    }, { get height() { return narrowEl("p1-cv") ? 520 : 470; } });
+    }, { height: 526 });
+    if (window.IntersectionObserver) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); if (!S.it) play(); } }); io.observe(cv.canvas); } else play();
   })();
 
   /* ---------------------------------------------------------- 4. 다이오드 뉴턴 대 거멜 */

@@ -346,7 +346,7 @@
     <div class="sim" id="sim-sw">
       <div class="sim-head"><span class="sim-tag">SIMULATOR</span><h3>종합: 이동도 모델을 바꿔 TN-45를 다시 푼다 (2D 드리프트-확산)</h3></div>
       <div class="sim-body side">
-        <div class="sim-view"><div class="legend"><span><i style="background:var(--bad)"></i>상수</span><span><i style="background:var(--warn)"></i>도핑</span><span><i style="background:var(--ok)"></i>도핑+표면</span><span><i style="background:var(--accent-2)"></i>도핑+포화</span><span><i style="background:var(--accent)"></i>전체</span></div><canvas id="sw-cv"></canvas>
+        <div class="sim-view"><canvas id="sw-cv"></canvas>
         </div>
         <div class="sim-controls">
           <div class="btn-row"><button class="btn primary" id="sw-go">풀기 (5개 모델)</button><button class="btn" id="sw-re">지우기</button></div>
@@ -360,7 +360,7 @@
         <div class="stat"><span class="k">도핑+포화</span><span class="v" id="sw-o-field">—</span></div>
         <div class="stat"><span class="k">전체</span><span class="v" id="sw-o-full">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 풀기를 누르고 Id-Vd가 모델마다 자라는 것을 본다. 상수 이동도는 포화도 없이 30 mA/µm 가까이 오른다. 무너진 모델이다. ② 도핑만 켜면 10배 넘게 줄고, 표면을 더하면 약 25% 더 준다. ③ 포화를 켜면 곡선이 비로소 MOSFET처럼 눕는다. 포화를 켠 뒤에는 표면 모델을 더해도 약 11%만 준다. 효과들은 곱해지지 않는다. 로그 축을 끄면 선형 축에서 비교한다. (coarse 격자 29×26, 전자만, 300 K. normal 격자보다 Ion이 약 6~14% 높다.)</div>
+      <div class="sim-note">위의 다섯 줄은 이동도 모델만 바꾼 같은 채널이고, 전자는 풀이에서 얻은 속도(전류 ÷ 전하)로 달린다. 화면에 들어오면 다섯 모델을 차례로 푼다. 해볼 것: ① 상수 모델의 줄을 본다. 전자가 포화 속도의 70배 넘게 달리고, 전류는 포화도 없이 30 mA/µm 가까이 오른다. 무너진 모델이다. ② 도핑만 켜면 10배 넘게 줄고, 표면을 더하면 약 25% 더 준다. ③ 포화를 켜면 곡선이 비로소 MOSFET처럼 눕는다. 포화를 켠 뒤에는 표면 모델을 더해도 약 11%만 준다. 효과들은 곱해지지 않는다. 로그 축을 끄면 선형 축에서 비교한다. (coarse 격자 29×26, 전자만, 300 K. normal 격자보다 Ion이 약 6~14% 높다.)</div>
     </div>
 
     <p>숫자로 정리하면 다음과 같다(normal 격자, Vg = Vd = 1 V).</p>
@@ -932,7 +932,7 @@
         step() {
           if (!sw) { curves[m] = []; sw = TC.sweep2d(dev2(), { vg: 1, vd: VD }, { mobility: m, init: eq2() }); return false; }
           const r = sw.next();
-          if (!r.done) { curves[m].push([r.value.vd, r.value.id * 1e3]); cv.redraw(); }
+          if (!r.done) { curves[m].push([r.value.vd, r.value.id * 1e3]); lane(m, sw.last); cv.redraw(); }
           if (sw.done) {
             ion[m] = curves[m][curves[m].length - 1][1];
             if (!D2.sol[m] && sw.last) solved(m, sw.last);
@@ -948,43 +948,79 @@
       if (MODELS.some(([m]) => ion[m] == null)) return;
       document.getElementById("cf-coarse").textContent = MODELS.map(([m, s]) => s + " " + (ion[m] >= 10 ? ion[m].toFixed(1) : ion[m].toFixed(2))).join(", ") + " mA/µm(같은 순서, normal보다 약 6~14% 높다)";
     }
-    document.getElementById("sw-go").addEventListener("click", () => {
+    const go = () => {
       if (running) return;
       running = true; curves = {}; ion = {};
       MODELS.forEach(([m]) => enqueue(sweepTask(m)));
       cv.redraw();
-    });
+    };
+    document.getElementById("sw-go").addEventListener("click", go);
     document.getElementById("sw-re").addEventListener("click", () => { if (running) return; curves = {}; ion = {}; cv.redraw(); });
-    const cv = TB.canvas("#sw-cv", (ctx, w, h) => {
-      const P = TB.palette(), lg = logC.checked;
+    // 다섯 채널의 달리기: 깊이로 적분한 전류를 전하로 나눈 전자 속도 v(x)로 전자를 움직인다. 시간 배율은 다섯 줄이 같다
+    const SK = window.SimKit, run5 = {}, TS = 0.35;   // 화면 1초 = 0.35 ps
+    let clock = 0;
+    function lane(m, sol) {
+      const D = dev2(), { nx, ny, xs, ys } = D, x = [], v = [];
+      for (let i = 0; i < nx; i++) {
+        if (Math.abs(xs[i]) > 42) continue;
+        let J = 0, N = 0;
+        for (let j = 1; j < ny; j++) { if (ys[j - 1] < 0 || ys[j] > 15) continue; const dy = ys[j] - ys[j - 1], a = (j - 1) * nx + i, b = j * nx + i; J += 0.5 * (Math.abs(sol.Jnx[a]) + Math.abs(sol.Jnx[b])) * dy; N += 0.5 * (sol.n[a] + sol.n[b]) * dy; }
+        x.push(xs[i]); v.push(J / (TC.q * N));
+      }
+      const t = [0]; for (let k = 1; k < x.length; k++) t.push(t[k - 1] + ((x[k] - x[k - 1]) * 1e-7) / Math.sqrt(v[k] * v[k - 1]) * 1e12);
+      run5[m] = { x, v, t, T: t[t.length - 1], vmax: Math.max(...v) };
+    }
+    const lay = (w) => {
+      const wide = w >= 460, lh = wide ? 33 : 34, y1 = 30 + 5 * lh + 24;
+      return { wide, lh, y1, A: wide ? { x: 62, y: y1 + 12, w: w * 0.55 - 78, h: 178 } : { x: 62, y: y1 + 12, w: w - 80, h: 180 }, B: wide ? { x: w * 0.55 + 50, y: y1 + 12, w: w * 0.45 - 62, h: 178 } : { x: 62, y: y1 + 270, w: w - 80, h: 170 }, H: wide ? y1 + 240 : y1 + 500 };
+    };
+    const cv = TB.canvas("#sw-cv", (ctx, w) => {
+      const P = TB.palette(), lg = logC.checked, L = lay(w), A = L.A, B = L.B;
       const col = { const: P.bad, doping: P.warn, surface: P.ok, field: P.accent2, full: P.accent };
-      const wide = w >= 560;
-      const A = wide ? { x: 62, y: 18, w: w * 0.55 - 78, h: h - 68 } : { x: 62, y: 18, w: w - 80, h: h * 0.55 - 62 };
-      const B = wide ? { x: w * 0.55 + 56, y: 18, w: w * 0.45 - 72, h: h - 68 } : { x: 62, y: h * 0.55 + 18, w: w - 80, h: h * 0.45 - 64 };
+      const x0 = 86, x1 = w - (L.wide ? 96 : 60), X = (nm) => x0 + ((nm + 32) / 64) * (x1 - x0), cT = (v) => (Math.log10(v) - 5.5) / 3.6;
+      SK.text(ctx, "소스", x0, 14, { size: 11, weight: 600, color: P.dim, baseline: "middle" }); SK.text(ctx, "드레인", x1, 14, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle" });
+      SK.text(ctx, L.wide ? "채널을 달리는 전자 (화면 1초 = " + TS + " ps, V_d 1 V)" : "1초 = " + TS + " ps, V_d 1 V", (x0 + x1) / 2, 14, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+      SK.text(ctx, "최고 속도", w - 6, 14, { size: 11, color: P.dim, align: "right", baseline: "middle" });
+      MODELS.forEach(([m, s], i) => {
+        const y = 28 + i * L.lh, h = L.lh - 7, r = run5[m], act = curves[m];
+        SK.text(ctx, s, x0 - 8, y + h / 2, { size: 11.5, weight: 700, color: col[m], align: "right", baseline: "middle" });
+        ctx.save(); SK.rrect(ctx, x0, y, x1 - x0, h, 6); ctx.fillStyle = "#0a0f1c"; ctx.fill(); ctx.clip();
+        if (r && act) {
+          const g = ctx.createLinearGradient(x0, 0, x1, 0); r.x.forEach((nm, k) => g.addColorStop(TB.clamp((nm + 32) / 64, 0, 1), `rgba(${SK.cmap("inferno", cT(r.v[k]))},.85)`)); ctx.fillStyle = g; ctx.fillRect(x0, y, x1 - x0, h);
+          const N = L.wide ? 26 : 18, rnd = SK.rng(3 + i);
+          for (let k = 0; k < N; k++) {
+            const t = ((k / N + (clock * TS) / r.T) % 1) * r.T, py = y + 5 + rnd() * (h - 10), px = X(TC.interp(r.t, r.x, t)), pb = X(TC.interp(r.t, r.x, Math.max(0, t - 0.018)));
+            ctx.strokeStyle = "rgba(190,225,255,.75)"; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(pb, py); ctx.lineTo(px, py); ctx.stroke(); SK.ball(ctx, px, py, 2.8, "#2f8dff");
+          }
+        } else SK.text(ctx, act ? "푸는 중…" : "풀이 차례를 기다린다", (x0 + x1) / 2, y + h / 2, { size: 11, color: "#c5d1ea", align: "center", baseline: "middle" });
+        ctx.restore();
+        ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1; [-22.5, 22.5].forEach((q) => { ctx.beginPath(); ctx.moveTo(X(q), y); ctx.lineTo(X(q), y + h); ctx.stroke(); }); ctx.setLineDash([]);
+        if (r && act) SK.text(ctx, L.wide ? SK.num(r.vmax, 2) + " cm/s" : SK.num(r.vmax, 2), w - 6, y + h / 2, { size: 11, weight: 700, color: r.vmax > 1.2e7 ? P.bad : P.text, align: "right", baseline: "middle" });
+      });
+      const ly = L.y1 - 16; SK.text(ctx, "점선: 게이트 양 끝" + (L.wide ? ". 바탕색이 밝을수록 전자가 빠르다" : ""), x0, ly, { size: 11, color: P.dim, baseline: "middle" }); if (L.wide) SK.text(ctx, "포화 속도 1.07×10^{7} cm/s", w - 6, ly, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle" });
       const ser = MODELS.filter(([m]) => curves[m] && curves[m].length).map(([m]) => ({ data: [[0, lg ? 1e-9 : 0]].concat(curves[m]), color: col[m], width: m === "full" ? 2.8 : 2 }));
-      const cA = TB.chart(ctx, A, { x: [0, 1], y: lg ? [0.05, 60] : [0, 3], logY: lg, xLabel: "드레인 전압 Vd (V), Vg = 1 V", yLabel: "Id (mA/µm)", series: ser });
+      const cA = TB.chart(ctx, A, { x: [0, 1], y: lg ? [0.05, 60] : [0, 3], logY: lg, xLabel: "V_d (V), V_g = 1 V", yLabel: "I_d (mA/µm)", series: ser });
       MODELS.forEach(([m]) => { const c = curves[m]; if (c && c.length) { const q = c[c.length - 1]; if (!lg && q[1] > 3) return; ctx.fillStyle = col[m]; ctx.beginPath(); ctx.arc(cA.X(q[0]), cA.Y(q[1]), 3.5, 0, TAU); ctx.fill(); } });
       if (!lg && ion.const) { ctx.font = TB.font(11); tag(ctx, "상수 모델은 축 밖(" + ion.const.toFixed(0) + " mA/µm)", A.x + 8, A.y + 6, P, "left", "top", P.bad); }
       // 막대: Ion (로그)
       const n = MODELS.length, bw = B.w / n;
       const yl = (v) => B.y + B.h - ((Math.log10(v) - Math.log10(0.1)) / (Math.log10(50) - Math.log10(0.1))) * B.h;
-      ctx.strokeStyle = P.grid; ctx.lineWidth = 1; ctx.font = TB.font(10.5, true); ctx.fillStyle = P.dim;
+      ctx.strokeStyle = P.grid; ctx.lineWidth = 1; ctx.font = TB.font(11, true); ctx.fillStyle = P.dim;
       [0.1, 1, 10].forEach((v) => { const y = yl(v); ctx.beginPath(); ctx.moveTo(B.x, y); ctx.lineTo(B.x + B.w, y); ctx.stroke(); tag(ctx, String(v), B.x - 6, y, P, "right", "middle"); });
       ctx.strokeStyle = P.axis; ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x, B.y + B.h); ctx.lineTo(B.x + B.w, B.y + B.h); ctx.stroke();
       MODELS.forEach(([m, s], i) => {
-        const x0 = B.x + i * bw + bw * 0.14, ww = bw * 0.34;
-        if (ion[m]) { ctx.fillStyle = col[m]; const y = yl(ion[m]); ctx.fillRect(x0, y, ww, B.y + B.h - y); }
-        const yr = yl(REF[m]); ctx.strokeStyle = col[m]; ctx.lineWidth = 1.6; ctx.strokeRect(x0 + ww + 2, yr, ww, B.y + B.h - yr);
-        ctx.font = TB.font(10.5, true); tag(ctx, String(REF[m]), x0 + ww * 1.5 + 2, yr - 2, P, "center", "bottom");
-        ctx.font = TB.font(11);
-        ctx.save(); ctx.translate(x0 + ww, B.y + B.h + 6); if (!wide || bw < 60) ctx.rotate(-0.5); tag(ctx, s, 0, 0, P, !wide || bw < 60 ? "right" : "center", "top"); ctx.restore();
+        const bx = B.x + i * bw + bw * 0.14, ww = bw * 0.34;
+        if (ion[m]) { ctx.fillStyle = col[m]; const y = yl(ion[m]); ctx.fillRect(bx, y, ww, B.y + B.h - y); }
+        const yr = yl(REF[m]); ctx.strokeStyle = col[m]; ctx.lineWidth = 1.6; ctx.strokeRect(bx + ww + 2, yr, ww, B.y + B.h - yr);
+        SK.text(ctx, String(REF[m]), bx + ww + 1, Math.min(yr, ion[m] ? yl(ion[m]) : yr) - 4, { size: 11, mono: true, color: P.dim, align: "center", baseline: "bottom" });
+        SK.text(ctx, s.replace("도핑+", "+"), bx + ww, B.y + B.h + 12, { size: 11, weight: 600, color: col[m], align: "center", baseline: "middle" });
       });
-      ctx.font = TB.font(12); ctx.fillStyle = P.dim;
-      ctx.save(); ctx.translate(B.x - 40, B.y + B.h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("Ion (mA/µm)", 0, 0); ctx.restore();
-      ctx.font = TB.font(11); tag(ctx, "채움: coarse(이 페이지) · 빈 막대: normal", B.x + B.w, B.y - 2, P, "right", "bottom");
-      if (!Object.keys(curves).length) { ctx.font = TB.font(13); tag(ctx, "풀기를 누르면 모델마다 Id-Vd를 푼다", A.x + A.w / 2, A.y + A.h / 2, P, "center", "middle", P.text); }
+      SK.text(ctx, "I_{on} (mA/µm)", B.x + B.w / 2, B.y + B.h + 30, { size: 12, color: P.dim, align: "center", baseline: "middle" });
+      SK.text(ctx, "채움 coarse · 빈 막대 normal", B.x + B.w, B.y - 8, { size: 11, color: P.dim, align: "right", baseline: "middle" });
       MODELS.forEach(([m]) => TB.stat("sw-o-" + m, ion[m] ? (ion[m] >= 10 ? ion[m].toFixed(1) : ion[m].toFixed(3)) + " <small>mA/µm</small>" : curves[m] ? "<small>푸는 중</small>" : "—"));
-    }, { get height() { const el = document.getElementById("sw-cv").parentElement; return el.clientWidth >= 560 ? 340 : 600; } });
+    }, { height: (w) => lay(w).H });
+    SK.animate(cv, (dt) => { clock += dt; });
+    if (window.IntersectionObserver) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); } }, { rootMargin: "300px" }); io.observe(cv.canvas); } else go();
   })();
 
   /* ---------------------------------------------------------- 10. 민감도 */

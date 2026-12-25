@@ -389,7 +389,7 @@
         <div class="stat"><span class="k">평균 이온 에너지</span><span class="v" id="ie-m">—</span></div>
         <div class="stat"><span class="k">30 eV 초과 비율</span><span class="v" id="ie-f">—</span></div>
       </div>
-      <div class="sim-note">이온(30 amu) 2,000개를 무작위 위상에서 쉬스 가장자리에 놓고, 차일드 법칙 전위 \(\phi(x) = V(t)(x/s)^{4/3}\) 속에서 운동 방정식을 0.25 ns 간격으로 적분한다. 전하 교환 충돌(\(\sigma\) = 5×10⁻¹⁹ m², 평균 자유 행로 \(\lambda\))이 일어나면 속도가 0으로 초기화된다. \(V(t) = 15 + V_{HF}(1+\sin\omega_H t) + V_{LF}(1+\sin\omega_L t)\). 위: 한 LF 주기의 쉬스 전압. 해볼 것: ① 충돌을 끄고 LF를 켜면 그림 10-5의 넓은 두 봉우리가 나온다. ② 충돌을 켜면(3 Torr, \(s/\lambda \approx 10\)–20) 분포가 낮은 쪽으로 무너지지만 LF가 꼬리를 키운다. ③ 압력을 1 Torr로 낮추면 평균 에너지가 세 배쯤 된다.</div>
+      <div class="sim-note">장면은 플라스마와 웨이퍼 사이의 쉬스를 떨어지는 이온이다. 아래 분포를 만든 계산에서 90개를 뽑아 그대로 재생하며(화면 1초가 55 ns), 색은 그 순간의 에너지, 흰 고리는 전하 교환 충돌이다. 충돌한 이온은 멈췄다가 다시 가속되고 빠른 중성 입자(회색)가 먼저 떠난다. 이온(30 amu) 2,000개를 무작위 위상에서 쉬스 가장자리에 놓고, 차일드 법칙 전위 \(\phi(x) = V(t)(x/s)^{4/3}\) 속에서 운동 방정식을 0.25 ns 간격으로 적분한다. 전하 교환 충돌(\(\sigma\) = 5×10⁻¹⁹ m², 평균 자유 행로 \(\lambda\))이 일어나면 속도가 0으로 초기화된다. \(V(t) = 15 + V_{HF}(1+\sin\omega_H t) + V_{LF}(1+\sin\omega_L t)\). 해볼 것: ① 충돌을 끄고 LF를 켜면 그림 10-5의 넓은 두 봉우리가 나온다. ② 충돌을 켜면(3 Torr, \(s/\lambda \approx 10\)–20) 분포가 낮은 쪽으로 무너지지만 LF가 꼬리를 키운다. ③ 압력을 1 Torr로 낮추면 평균 에너지가 세 배쯤 된다.</div>
     </div>
   </section>
 
@@ -933,21 +933,24 @@
     if (!$("ie-cv")) return;
     const gH = TF.range("ie-H", (v) => v + " W", sched), gL = TF.range("ie-L", (v) => v + " W", sched), gP = TF.range("ie-P", (v) => v.toFixed(1) + " Torr", sched);
     $("ie-nc").addEventListener("change", sched);
-    let E = [], pend = 0;
+    const S = window.SimKit; let E = [], pend = 0, paths = [], clock = 0;
     function sched() { if (!pend) pend = requestAnimationFrame(() => { pend = 0; run(); }); }
     function run() {
       const sp = sheathParams(gH(), gL()), s = sp.s, M = 30 * AMU, lam = $("ie-nc").checked ? Infinity : lamIon(gP());
       const wH = 2 * Math.PI * 13.56e6, wL = 2 * Math.PI * 400e3, dt = 0.25e-9, N = 2000;
-      E = [];
+      const rnd = S.rng(77);   // 시드 고정: 같은 조건이면 같은 분포
+      E = []; paths = [];
       for (let n = 0; n < N; n++) {
-        let x = 0, v = 2500, t = Math.random() * 2.5e-6; const p1 = Math.random() * 6.283;
+        let x = 0, v = 2500, t = rnd() * 2.5e-6; const p1 = rnd() * 6.283, keep = n < NP ? { x: [], e: [], hit: [], u: rnd() } : null;
         for (let k = 0; k < 400000; k++) {
           const V = 15 + sp.VH * (1 + Math.sin(wH * t + p1)) + sp.VL * (1 + Math.sin(wL * t));
           const Ef = (4 / 3) * V * Math.pow(Math.max(x, 1e-9), 1 / 3) / Math.pow(s, 4 / 3);
           v += QE * Ef / M * dt; x += v * dt; t += dt;
-          if (lam !== Infinity && Math.random() < v * dt / lam) v = 0;
-          if (x >= s) { E.push(0.5 * M * v * v / QE); break; }
+          if (lam !== Infinity && rnd() < v * dt / lam) { if (keep) keep.hit.push([k / 4, x, v]); v = 0; }
+          if (keep && k % 4 === 0) { keep.x.push(x); keep.e.push(0.5 * M * v * v / QE); }
+          if (x >= s) { E.push(0.5 * M * v * v / QE); if (keep) keep.E = E[E.length - 1]; break; }
         }
+        if (keep && keep.E != null) paths.push(keep);
       }
       const m = E.reduce((a, b) => a + b, 0) / Math.max(1, E.length);
       TF.stat("ie-v", sp.VH.toFixed(0) + " / " + sp.VL.toFixed(0) + " V");
@@ -956,25 +959,60 @@
       TF.stat("ie-f", (E.filter((e) => e > 30).length / Math.max(1, E.length) * 100).toFixed(1) + " %");
       cv.redraw();
     }
-    const cv = TF.canvas($("ie-cv"), (ctx, w, h) => {
-      const Pl = TF.palette(), sp = sheathParams(gH(), gL());
-      // waveform panel
-      const wb = { x: 62, y: 10, w: w - 80, h: h * 0.24 };
-      const wf = []; for (let i = 0; i <= 400; i++) { const t = i / 400 * 2.5e-6; wf.push([t * 1e6, 15 + sp.VH * (1 + Math.sin(2 * Math.PI * 13.56e6 * t)) + sp.VL * (1 + Math.sin(2 * Math.PI * 400e3 * t))]); }
-      TF.chart(ctx, wb, { x: [0, 2.5], y: [0, Math.max(100, sp.Vmax * 1.1)], series: [{ data: wf, color: Pl.bad, width: 1.2 }], xFmt: (v) => v + " µs", yFmt: (v) => v.toFixed(0) });
-      ctx.fillStyle = Pl.dim; ctx.font = font(11); ctx.textAlign = "left"; ctx.fillText("V(t) 쉬스 전압 (V), LF 한 주기", wb.x + 6, wb.y + 12);
-      // histogram
-      if (!E.length) return;
-      const emax = Math.max(40, Math.min(sp.Vmax * 1.05, Math.max(...E) * 1.05)), nb = 60, hist = new Array(nb).fill(0);
-      E.forEach((e) => { hist[Math.min(nb - 1, Math.floor(e / emax * nb))]++; });
-      const data = []; hist.forEach((c, i) => { data.push([i / nb * emax, c / E.length]); data.push([(i + 1) / nb * emax, c / E.length]); });
-      const m = E.reduce((a, b) => a + b, 0) / E.length;
-      TF.chart(ctx, { x: 62, y: wb.y + wb.h + 30, w: w - 80, h: h - wb.h - 76 }, {
-        x: [0, emax], y: [0, Math.max(...hist) / E.length * 1.1], xLabel: "이온 에너지 (eV)", yLabel: "비율",
-        series: [{ data, color: Pl.plasma, width: 1.8, fill: "rgba(112,72,232,0.18)" }], vlines: [{ x: m, color: Pl.bad, label: "평균" }],
+    // 장면: 같은 몬테카를로에서 뽑은 이온 궤적. 색 = 그 순간의 에너지, 고리 = 전하 교환 충돌
+    const NP = 90, RATE = 55, colE = (t) => { t = TF.clamp(t, 0, 1); return t < 0.5 ? S.mix("#7c6bff", "#ff4f9a", t * 2) : S.mix("#ff4f9a", "#ffc233", t * 2 - 1); };   // RATE: 화면 1초 = 55 ns
+    function sheath(ctx, x, y, w, h, sp, emax) {
+      const wy = y + h - 30, k = (h - 74) / 0.9e-3, sy = wy - sp.s * k, lam = $("ie-nc").checked ? Infinity : lamIon(gP());
+      S.stage(ctx, x, y, w, h, "vacuum"); ctx.save(); S.rrect(ctx, x, y, w, h, 10); ctx.clip();
+      S.plasma(ctx, x - w * 0.12, y - 16, w * 1.24, sy - y + 24, "#9a6bff", 0.85, S.still ? 0 : clock);
+      const g = ctx.createLinearGradient(0, sy, 0, wy); g.addColorStop(0, "rgba(120,140,255,0)"); g.addColorStop(1, "rgba(120,140,255,.2)"); ctx.fillStyle = g; ctx.fillRect(x, sy, w, wy - sy);
+      ctx.strokeStyle = "rgba(210,195,255,.6)"; ctx.setLineDash([5, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, sy); ctx.lineTo(x + w, sy); ctx.stroke(); ctx.setLineDash([]);
+      const x0 = x + 92, ww = w - 104;
+      paths.forEach((p, i) => {
+        const T = p.x.length, cyc = T + 110, at = (p.u * cyc + clock * RATE + (i * 37) % cyc) % cyc, px = x0 + ((i * 0.618034) % 1) * ww;
+        if (at >= T) { const d = (at - T) / 30; if (d < 1) S.glow(ctx, px, wy, 7 + 12 * Math.min(1, p.E / emax), colE(p.E / emax), 0.8 * (1 - d)); }
+        const n = Math.min(T - 1, Math.floor(at)), fade = at >= T ? Math.max(0, 1 - (at - T) / 60) : 1;
+        if (fade <= 0) return;
+        const m0 = Math.max(0, n - 70); ctx.lineWidth = 2;
+        for (let q = m0; q < n; q += 3) { const b = Math.min(n, q + 3); ctx.strokeStyle = S.alpha(colE(p.e[b] / emax), fade * (0.12 + 0.75 * (q - m0) / Math.max(1, n - m0))); ctx.beginPath(); ctx.moveTo(px, sy + p.x[q] * k); ctx.lineTo(px, sy + p.x[b] * k); ctx.stroke(); }
+        p.hit.forEach(([hk, hx, hv]) => {
+          const a = at - hk; if (a < 0 || a > 70) return;
+          if (a < 26) { ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - a / 26)})`; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(px, sy + hx * k, 2 + a * 0.22, 0, 7); ctx.stroke(); }
+          const nx = hx + hv * a * 1e-9; if (nx < sp.s) { ctx.fillStyle = `rgba(190,200,220,${0.6 * (1 - a / 70)})`; ctx.beginPath(); ctx.arc(px + 5, sy + nx * k, 1.8, 0, 7); ctx.fill(); }
+        });
+        if (at < T) S.ball(ctx, px, sy + p.x[n] * k, 3.4, colE(p.e[n] / emax));
       });
-    }, { aspect: 0.66, minHeight: 330, maxHeight: 480 });
-    run();
+      S.block(ctx, x - 2, wy, w + 4, 40, "si", { edge: false }); ctx.restore();
+      const tx = { size: 11, weight: 600, color: "#e6ecfa", align: "left", baseline: "middle", halo: "rgba(8,12,26,.8)" };
+      S.text(ctx, "플라스마", x + 10, y + 14, tx);
+      S.arrow(ctx, x + 16, sy + 1, x + 16, wy - 1, { color: "#cdd6f2", width: 1.3, both: true, head: 6 });
+      S.text(ctx, "쉬스 " + (sp.s * 1e3).toFixed(2) + " mm", x + 23, (sy + wy) / 2 - 8, tx);
+      const lp = lam * k; if (lp < wy - sy) { ctx.fillStyle = "#ffd28a"; ctx.fillRect(x + 25, (sy + wy) / 2 + 3, 3, Math.max(2, lp)); S.text(ctx, "λ " + (lam * 1e6).toFixed(0) + " µm", x + 33, (sy + wy) / 2 + 8, Object.assign({}, tx, { color: "#ffd28a" })); }
+      S.text(ctx, "웨이퍼", x + w / 2, wy + 15, { size: 11, weight: 650, color: TF.isDark() ? "#f3f6fb" : "#1a2233", align: "center", baseline: "middle" });
+      const bw = 90, bx = x + w - bw - 60, gg = ctx.createLinearGradient(bx, 0, bx + bw, 0); for (let i = 0; i <= 8; i++) gg.addColorStop(i / 8, colE(i / 8));
+      ctx.fillStyle = gg; S.rrect(ctx, bx, y + 10, bw, 8, 4); ctx.fill(); S.text(ctx, "0", bx - 5, y + 14, Object.assign({}, tx, { align: "right" })); S.text(ctx, Math.round(emax) + " eV", bx + bw + 5, y + 14, tx);
+    }
+    const cv = TF.canvas($("ie-cv"), (ctx, w, h) => {
+      const Pl = TF.palette(), sp = sheathParams(gH(), gL()), narrow = w < 460;
+      if (!E.length) return;
+      const emax = Math.max(40, Math.min(sp.Vmax * 1.05, Math.max(...E) * 1.05)), nb = 60, hist = new Array(nb).fill(0), sh = narrow ? 260 : Math.round(h * 0.56);
+      sheath(ctx, 8, 8, w - 16, sh - 8, sp, emax);
+      // 쉬스 전압 파형
+      const wb = narrow ? { x: 54, y: sh + 22, w: w - 70, h: 62 } : { x: 54, y: sh + 24, w: w * 0.36 - 58, h: h - sh - 70 };
+      const wf = []; for (let i = 0; i <= 700; i++) { const t = i / 700 * 2.5e-6; wf.push([t * 1e6, 15 + sp.VH * (1 + Math.sin(2 * Math.PI * 13.56e6 * t)) + sp.VL * (1 + Math.sin(2 * Math.PI * 400e3 * t))]); }
+      TF.chart(ctx, wb, { x: [0, 2.5], y: [0, Math.max(100, sp.Vmax * 1.1)], series: [{ data: wf, color: Pl.bad, width: 1.1 }], xTicks: [0, 1, 2], yTicks: 3, xLabel: narrow ? "" : "시간 (µs), LF 한 주기" });
+      S.caption(ctx, "쉬스 전압 (V)", wb.x + 2, wb.y - 15, { size: 11 });
+      // 도착 에너지 분포: 막대 색은 장면의 이온 색과 같은 눈금
+      E.forEach((e) => { hist[Math.min(nb - 1, Math.floor(e / emax * nb))]++; });
+      const data = [], top = Math.max(...hist) / E.length * 1.12; hist.forEach((c, i) => { data.push([i / nb * emax, c / E.length]); data.push([(i + 1) / nb * emax, c / E.length]); });
+      const m = E.reduce((a, b) => a + b, 0) / E.length, hx = narrow ? 54 : w * 0.36 + 62, hy = narrow ? sh + 124 : sh + 24;
+      TF.chart(ctx, { x: hx, y: hy, w: w - hx - 16, h: h - hy - 46 }, {
+        x: [0, emax], y: [0, top], xLabel: "도착 이온 에너지 (eV)", yLabel: "비율", yTicks: 4,
+        series: [{ data, color: Pl.dim, width: 1 }],
+        after: (c, a) => { hist.forEach((n, i) => { if (!n) return; const xa = a.X(i / nb * emax), xb = a.X((i + 1) / nb * emax), yy = a.Y(n / E.length); c.fillStyle = colE((i + 0.5) / nb); c.fillRect(xa + 0.4, yy, Math.max(1, xb - xa - 0.8), a.box.y + a.box.h - yy); }); const X = a.X(m); c.strokeStyle = Pl.text; c.setLineDash([4, 3]); c.lineWidth = 1.3; c.beginPath(); c.moveTo(X, a.box.y); c.lineTo(X, a.box.y + a.box.h); c.stroke(); c.setLineDash([]); const rt = X > a.box.x + a.box.w * 0.75; S.text(c, "평균 " + m.toFixed(1) + " eV", X + (rt ? -5 : 5), a.box.y + 4, { size: 11.5, weight: 650, color: Pl.text, align: rt ? "right" : "left", baseline: "top", halo: true }); },
+      });
+    }, { height: (w) => (w < 460 ? 600 : 490) });
+    run(); S.animate(cv, (dt) => { clock += dt; });
   })();
 
   /* =============================================================

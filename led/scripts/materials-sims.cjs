@@ -101,7 +101,7 @@ for (const x of [0, 0.5, 1]) { const q = M.inganIQE(x); ok(q >= 0 && q <= 1, "in
 near(M.subAt("sapph", 1050, 25, 450).f, 0.161, 0.001, "sapphire mismatch"); near(M.subAt("sic", 1050, 25, 450).f, 0.035, 0.001, "SiC mismatch");
 near(M.subAt("si", 1050, 25, 450).f, -0.170, 0.001, "Si mismatch"); near(M.subAt("aln", 1050, 25, 450).f, 0.025, 0.001, "AlN mismatch");
 near(M.subAt("sapph", 1050, 25, 450).eps, -1.96e-3, 1e-5, "sapphire ε"); near(M.subAt("sapph", 1050, 25, 450).sigma, -0.94, 0.01, "sapphire σ");
-near(M.subAt("si", 1050, 25, 450).eps, 3.07e-3, 1e-5, "Si ε"); near(M.subAt("si", 1050, 25, 450).sigma, 1.47, 0.01, "Si σ");
+near(M.subAt("si", 1050, 25, 450).eps, 1.94e-3, 1e-5, "Si ε"); near(M.subAt("si", 1050, 25, 450).sigma, 0.927, 0.005, "Si σ");
 ok(!M.subAt("sic", 1050, 25, 450).absorbs && M.subAt("sic", 1050, 25, 400).absorbs, "SiC absorbs < 410 nm"); near(HC / 3.02, 410.5, 0.5, "6H-SiC edge");
 ok(M.subAt("si", 1050, 25, 700).absorbs && M.subAt("gaas", 1050, 25, 625).absorbs && !M.subAt("sapph", 1050, 25, 250).absorbs, "absorption");
 for (const k of Object.keys(M.SUBS)) for (const Tg of [600, 1200]) fin(M.subAt(k, Tg, 25, 450).sigma, "sub finite " + k);

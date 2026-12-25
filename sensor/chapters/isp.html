@@ -628,7 +628,7 @@
         <div class="stat"><span class="k">포화 픽셀</span><span class="v" id="o-ae-clip">—</span></div>
         <div class="stat"><span class="k">조정 횟수</span><span class="v" id="o-ae-it">—</span></div>
       </div>
-      <div class="sim-note">AE는 초당 4번 돈다. 히스토그램의 주황 선 = 목표 휘도의 sRGB 위치. 해볼 것: ① "역광"(하늘이 9배 밝음)·평균 측광: 측광값을 18 %에 맞추느라 −2.11 EV까지 내려가 구와 체커가 어둡다(포화 14.5 %). ② 중앙 중점으로 바꾸고 다시 시작하면 −1.67 EV, 피사체가 0.44 EV 밝아진다. ③ 하이라이트 보호는 −2.56 EV로 포화를 8.7 %로 줄이는 대신 전체가 어두워진다. ④ k를 1로 올리면 19번이 아니라 5번 만에 수렴한다. 작은 k는 느리지만 장면이 잠깐 바뀔 때 밝기가 덜 출렁인다.</div>
+      <div class="sim-note">지금 노출로 찍은 화면을 재고(측광), 노출계 바늘이 가리키는 오차의 k배만큼(빨간 호) 노출을 고치는 일을 초당 4번 되풀이한다. 화면의 빨간 빗금은 포화한 화소, 히스토그램의 초록 선은 목표 휘도, 주황 점선은 잰 값이다. 필름은 아래 그래프와 가로축이 같아 어느 프레임이 어떻게 찍혔는지 이어 읽는다. 처음에는 +3 EV에서 출발해 수렴한 상태로 열린다. 단추를 누르면 다시 흐트러진다. 해볼 것: ① "역광"(하늘이 9배 밝음)·평균 측광: 측광값을 18 %에 맞추느라 −2.11 EV까지 내려가 구와 체커가 어둡다(포화 14.5 %). ② 중앙 중점으로 바꾸고 다시 시작하면 −1.67 EV, 피사체가 0.44 EV 밝아진다. ③ 하이라이트 보호는 −2.56 EV로 포화를 8.7 %로 줄이는 대신 전체가 어두워진다. ④ k를 1로 올리면 19번이 아니라 5번 만에 수렴한다. 작은 k는 느리지만 장면이 잠깐 바뀔 때 밝기가 덜 출렁인다.</div>
     </div>
   </section>
 
@@ -1414,7 +1414,7 @@ function ImgView(canvas, o) {
   var aeK = SB.range("ae-k", function (v) { return v.toFixed(2); });
   var aeMeter = SB.seg("ae-meter");
   SB.seg("ae-scene", function (v) { AE.scene = v; aeScene(v); AE.it = 0; });
-  $("ae-reset").addEventListener("click", function () { AE.ev = SB.clamp(AE.ev + (Math.random() < 0.5 ? -3 : 3), -8, 8); AE.hist = []; AE.it = 0; });
+  $("ae-reset").addEventListener("click", function () { AE.ev = SB.clamp(AE.ev + (Math.random() < 0.5 ? -3 : 3), -8, 8); AE.hist = []; AE.it = 0; AE.n = 0; });
   aeScene("indoor");
   function aeMeasure() {
     var gain = Math.pow(2, AE.ev + SCENE_L[AE.scene]), s = 0, ws = 0, clip = 0, lums = [], mode = aeMeter();
@@ -1428,42 +1428,80 @@ function ImgView(canvas, o) {
     if (mode === "hl") { lums.sort(function (a, b) { return a - b; }); p99 = lums[Math.floor(lums.length * 0.98)]; }
     return { mean: mean, clip: clip / (AW * AH), p99: p99 };
   }
-  var aeAcc = 0;
-  var aeCv = SB.canvas($("cv-ae"), function (ctx, w, h) {
-    var P = SB.palette(), m = aeMeasure(), wide = w >= 540, pad = 8;
-    var iw = wide ? Math.min(w * 0.45, (h - 2 * pad - 60) * 4 / 3) : w - 2 * pad, ih = iw * 0.75;
+  var aeAcc = 0, aeOC = document.createElement("canvas"); aeOC.width = AW; aeOC.height = AH;
+  /** 지금 노출로 찍은 화면. zebra면 포화 화소에 빨간 빗금을 친다 */
+  function aeShot(zebra) {
     var id = new ImageData(AW, AH), d = id.data, gain = Math.pow(2, AE.ev + SCENE_L[AE.scene]);
-    for (var p = 0; p < AW * AH; p++) for (var c = 0; c < 3; c++) d[p * 4 + c] = enc8(aeRGB[p * 3 + c] * gain); for (p = 0; p < AW * AH; p++) d[p * 4 + 3] = 255;
-    var oc = document.createElement("canvas"); oc.width = AW; oc.height = AH; oc.getContext("2d").putImageData(id, 0, 0);
-    ctx.imageSmoothingEnabled = true; ctx.drawImage(oc, pad, pad, iw, ih);
-    if (aeMeter() === "center") { ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.ellipse(pad + iw / 2, pad + ih / 2, iw * 0.22, ih * 0.22, 0, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
-    // 휘도 히스토그램
-    var hx = pad, hy = pad + ih + 8, hw = iw, hh = wide ? h - hy - pad : 60, bins = new Float32Array(48), mx = 1;
-    for (p = 0; p < AW * AH; p++) { var sv = linToSrgb(aeLum[p]); bins[Math.min(47, Math.floor(sv * 48))]++; }
-    for (var i = 0; i < 47; i++) mx = Math.max(mx, bins[i]);
-    ctx.fillStyle = P.surface; ctx.fillRect(hx, hy, hw, hh); ctx.fillStyle = P.accent;
-    for (i = 0; i < 48; i++) { var bh = Math.min(1, bins[i] / mx) * (hh - 4); ctx.fillRect(hx + i * hw / 48, hy + hh - bh, hw / 48 - 1, bh); }
-    var tx = hx + linToSrgb(aeTarget() / 100) * hw; ctx.strokeStyle = P.warn; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(tx, hy); ctx.lineTo(tx, hy + hh); ctx.stroke();
-    // EV 궤적
-    var bx = wide ? { x: pad + iw + 56, y: pad + 6, w: w - iw - pad - 56 - 14, h: h - pad - 52 } : { x: 44, y: hy + hh + 20, w: w - 58, h: h - (hy + hh + 20) - 44 };
-    var hist = AE.hist.slice(-40), tg = aeTarget() / 100, data = hist.map(function (v, k) { return [k, v.ev]; }), dm = hist.map(function (v, k) { return [k, SB.clamp(Math.log2(Math.max(1e-4, v.mean) / tg), -8, 8)]; });
-    SB.chart(ctx, bx, { x: [0, 40], y: [-8, 8], xLabel: "프레임 (최근 40, 초당 4회)", yLabel: "EV (stop)", series: [{ data: data, color: P.accent, width: 2.5, label: "노출 설정 EV" }, { data: dm, color: P.warn, width: 1.8, label: "측광 오차 log_2(Ȳ/Y_t)" }], hlines: [{ y: 0, color: P.faint }], yTicks: [-8, -4, 0, 4, 8],
-      legend: "tr", hover: { xFmt: function (v) { return "프레임 " + Math.round(v); }, yFmt: function (v) { return (v >= 0 ? "+" : "") + v.toFixed(2) + " EV"; } } });
-    SB.stat("o-ae-ev", (AE.ev >= 0 ? "+" : "") + AE.ev.toFixed(2) + "<small>EV</small>");
-    SB.stat("o-ae-mean", (100 * m.mean).toFixed(1) + "<small>%</small>");
-    SB.stat("o-ae-clip", (100 * m.clip).toFixed(1) + "<small>%</small>");
-    SB.stat("o-ae-it", String(AE.it));
-  }, { get aspect() { var w = $("cv-ae").parentElement.clientWidth; return w >= 540 ? 0.5 : 1.35; }, hover: true });
-  SB.loop($("cv-ae"), function (dt) {
-    aeAcc += dt; if (aeAcc < 0.25) return; aeAcc = 0;
+    for (var p = 0; p < AW * AH; p++) {
+      var o = p * 4, r = aeRGB[p * 3] * gain, g = aeRGB[p * 3 + 1] * gain, b = aeRGB[p * 3 + 2] * gain;
+      d[o] = enc8(r); d[o + 1] = enc8(g); d[o + 2] = enc8(b); d[o + 3] = 255;
+      if (zebra && (r >= 1 || g >= 1 || b >= 1) && ((p % AW) + Math.floor(p / AW)) % 6 < 2) { d[o] = 224; d[o + 1] = 40; d[o + 2] = 60; }
+    }
+    aeOC.getContext("2d").putImageData(id, 0, 0); return aeOC;
+  }
+  function aeStep() {
     var m = aeMeasure(), tgt = aeTarget() / 100, k = aeK(), step;
     if (aeMeter() === "hl") { var a = Math.log2(tgt / Math.max(1e-4, m.mean)), b = Math.log2(0.9 / Math.max(1e-4, m.p99)); step = Math.min(a, b); }
     else step = Math.log2(tgt / Math.max(1e-4, m.mean));
     if (m.mean >= 0.999) step = -2;
     if (Math.abs(step) > 0.02) AE.it++;
     AE.ev = SB.clamp(AE.ev + k * step, -8, 8);
-    AE.hist.push({ ev: AE.ev, mean: m.mean }); if (AE.hist.length > 200) AE.hist.shift();
-    aeCv.redraw();
+    AE.n = (AE.n || 0) + 1;
+    var th = null; if (AE.n % 5 === 1) { th = document.createElement("canvas"); th.width = 64; th.height = 48; th.getContext("2d").drawImage(aeShot(false), 0, 0, 64, 48); }
+    AE.hist.push({ ev: AE.ev, mean: m.mean, img: th }); if (AE.hist.length > 200) AE.hist.shift();
+  }
+  /** 노출계: 바늘은 log2(측광/목표), 빨간 화살은 이번에 고칠 양 k×오차 */
+  function aeGauge(ctx, P, x, y, w, h, err, k) {
+    var K = SimKit, cx = x + w / 2, R = Math.min(w * 0.46, h - 26), cy = y + h - 14, an = function (v) { return -Math.PI / 2 + K.clamp(v, -4, 4) / 4 * 1.15; };
+    ctx.lineWidth = 8; ctx.strokeStyle = K.alpha(P.text, 0.1); ctx.beginPath(); ctx.arc(cx, cy, R - 8, an(-4), an(4)); ctx.stroke();
+    ctx.strokeStyle = K.alpha(P.ok, 0.75); ctx.beginPath(); ctx.arc(cx, cy, R - 8, an(-0.25), an(0.25)); ctx.stroke();
+    for (var v = -4; v <= 4; v++) { var a = an(v), c = Math.cos(a), s = Math.sin(a); ctx.strokeStyle = P.dim; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx + c * (R - 14), cy + s * (R - 14)); ctx.lineTo(cx + c * (R - 3), cy + s * (R - 3)); ctx.stroke(); if (v % 2 === 0) K.text(ctx, (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v), cx + c * (R + 6), cy + s * (R + 6), { size: 11, mono: true, color: P.dim, align: "center", baseline: "middle" }); }
+    if (Math.abs(err) > 0.06) { ctx.strokeStyle = P.bad; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, R - 22, an(err), an(err - k * err), err > 0); ctx.stroke(); }
+    K.arrow(ctx, cx, cy, cx + Math.cos(an(err)) * (R - 12), cy + Math.sin(an(err)) * (R - 12), { color: P.warn, width: 2.4, head: 8 });
+    ctx.beginPath(); ctx.arc(cx, cy, 4, 0, 7); ctx.fillStyle = P.text; ctx.fill();
+    K.text(ctx, "오차 " + (err >= 0 ? "+" : "−") + Math.abs(err).toFixed(2) + " EV", cx, cy + 12, { size: 11.5, weight: 650, color: P.warn, align: "center", baseline: "middle", halo: true });
+  }
+  while (AE.hist.length < 24) aeStep();   // 첫 화면은 +3 EV에서 수렴한 뒤의 상태로 연다
+  var aeCv = SB.canvas($("cv-ae"), function (ctx, w, h) {
+    var P = SB.palette(), K = SimKit, m = aeMeasure(), nar = w < 460, pad = 8, p, i, tgt = aeTarget() / 100, mode = aeMeter();
+    var iw = nar ? w - 2 * pad : Math.round(w * 0.52), ih = Math.round(iw * 0.72), iy = 8;
+    ctx.save(); K.rrect(ctx, pad, iy, iw, ih, 8); ctx.clip(); ctx.imageSmoothingEnabled = true; ctx.drawImage(aeShot(true), pad, iy, iw, ih);
+    if (mode === "center") { [1, 0.6, 0.3].forEach(function (q, j) { ctx.strokeStyle = "rgba(255,255,255," + (0.5 + 0.2 * j) + ")"; ctx.lineWidth = 1.4; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.ellipse(pad + iw / 2, iy + ih / 2, iw * 0.22 * q, ih * 0.22 * q, 0, 0, 7); ctx.stroke(); }); ctx.setLineDash([]); }
+    ctx.restore();
+    var tag = function (t, x, al) { K.badge(ctx, t, x, iy + 16, { align: al, bg: "rgba(8,14,26,.72)", fg: "#fff", border: false }); };
+    tag("노출 " + (AE.ev >= 0 ? "+" : "−") + Math.abs(AE.ev).toFixed(2) + " EV", pad + 7, "left"); if (m.clip > 0.0005) tag("포화 " + (100 * m.clip).toFixed(1) + " %", pad + iw - 7, "right");
+    K.badge(ctx, mode === "avg" ? "화면 전체 평균" : mode === "center" ? "중앙 중점" : "평균 + 상위 2 % 밝기", pad + 7, iy + ih - 15, { align: "left", bg: "rgba(8,14,26,.72)", fg: "#fff", border: false });
+    // 휘도 히스토그램
+    var hx = nar ? pad : pad + iw + 16, hy = nar ? iy + ih + 26 : iy + 18, hw = nar ? w * 0.5 - pad : w - hx - 14, hh = nar ? 78 : 74, bins = new Float32Array(48), mx = 1;
+    for (p = 0; p < AW * AH; p++) { var sv = linToSrgb(aeLum[p]); bins[Math.min(47, Math.floor(sv * 48))]++; }
+    for (i = 0; i < 47; i++) mx = Math.max(mx, bins[i]);
+    K.caption(ctx, "휘도 분포 (sRGB)", hx, hy - 17);
+    K.rrect(ctx, hx, hy, hw, hh, 5); ctx.fillStyle = P.surface; ctx.fill();
+    for (i = 0; i < 48; i++) { var bh = Math.min(1, bins[i] / mx) * (hh - 4), gv = Math.round(40 + 190 * i / 47); ctx.fillStyle = i === 47 && m.clip > 0.0005 ? P.bad : "rgb(" + gv + "," + gv + "," + gv + ")"; ctx.fillRect(hx + i * hw / 48, hy + hh - bh, hw / 48 - 0.6, bh); ctx.strokeStyle = K.alpha(P.text, 0.35); ctx.lineWidth = 0.6; ctx.strokeRect(hx + i * hw / 48, hy + hh - bh, hw / 48 - 0.6, bh); }
+    var tx = hx + linToSrgb(tgt) * hw, mxx = hx + linToSrgb(Math.min(1, m.mean)) * hw;
+    ctx.strokeStyle = P.ok; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(tx, hy); ctx.lineTo(tx, hy + hh); ctx.stroke();
+    ctx.strokeStyle = P.warn; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(mxx, hy); ctx.lineTo(mxx, hy + hh); ctx.stroke(); ctx.setLineDash([]);
+    var ly = hy + hh + 13; K.text(ctx, "━ 목표 " + aeTarget() + " %", hx, ly, { size: 11, weight: 600, color: P.ok, baseline: "middle" }); K.text(ctx, "╍ 측광 " + (100 * m.mean).toFixed(0) + " %", hx + hw, ly, { size: 11, weight: 600, color: P.warn, align: "right", baseline: "middle" });
+    // 노출계
+    var gx = nar ? w * 0.5 + 8 : hx, gy = nar ? iy + ih + 20 : ly + 14, gh = nar ? 100 : iy + ih - gy + 2;
+    aeGauge(ctx, P, gx, gy, nar ? w * 0.5 - 16 : hw, gh, Math.log2(Math.max(1e-4, m.mean) / tgt), aeK());
+    // EV 궤적과 같은 가로축의 필름
+    var fy = nar ? hy + hh + 36 : iy + ih + 14, fh = nar ? 26 : 34, fw = Math.min(fh * 4 / 3, (w - 78) / 8 - 2), bx = { x: 46, y: fy + fh + 26, w: w - 50 - fw / 2 - 4, h: h - (fy + fh + 26) - 44 };
+    var hist = AE.hist.slice(-41), data = hist.map(function (v, k) { return [k, v.ev]; }), dm = hist.map(function (v, k) { return [k, SB.clamp(Math.log2(Math.max(1e-4, v.mean) / tgt), -8, 8)]; });
+    K.rrect(ctx, bx.x - fw / 2 - 3, fy, bx.w + fw + 6, fh + 6, 4); ctx.fillStyle = "#10151f"; ctx.fill();
+    ctx.save(); K.rrect(ctx, bx.x - fw / 2 - 3, fy, bx.w + fw + 6, fh + 6, 4); ctx.clip();
+    hist.forEach(function (v, k) { if (v.img) { var X = bx.x + k / 40 * bx.w; ctx.drawImage(v.img, X - fw / 2, fy + 3 + (fh - fw * 0.75) / 2, fw, fw * 0.75); } }); ctx.restore();
+    hist.forEach(function (v, k) { if (v.img) { var X = bx.x + k / 40 * bx.w; ctx.strokeStyle = K.alpha(P.text, 0.18); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X, fy + fh + 7); ctx.lineTo(X, bx.y + bx.h); ctx.stroke(); } });
+    SB.chart(ctx, bx, { x: [0, 40], y: [-8, 8], xLabel: "프레임 (최근 40, 초당 4회)", yLabel: "EV (stop)", series: [{ data: data, color: P.accent, width: 2.5, label: "노출 설정" }, { data: dm, color: P.warn, width: 1.8, label: nar ? "측광 오차" : "측광 오차 log_2(Ȳ/Y_t)" }], hlines: [{ y: 0, color: P.faint }], yTicks: [-8, -4, 0, 4, 8],
+      points: data.length ? [{ x: data.length - 1, y: AE.ev, color: P.accent }] : [], legend: "above", hover: { xFmt: function (v) { return "프레임 " + Math.round(v); }, yFmt: function (v) { return (v >= 0 ? "+" : "") + v.toFixed(2) + " EV"; } } });
+    SB.stat("o-ae-ev", (AE.ev >= 0 ? "+" : "") + AE.ev.toFixed(2) + "<small>EV</small>");
+    SB.stat("o-ae-mean", (100 * m.mean).toFixed(1) + "<small>%</small>");
+    SB.stat("o-ae-clip", (100 * m.clip).toFixed(1) + "<small>%</small>");
+    SB.stat("o-ae-it", String(AE.it));
+  }, { height: function (w) { return w < 460 ? 600 : 490; }, hover: true });
+  SB.loop($("cv-ae"), function (dt) {
+    aeAcc += dt; if (aeAcc < 0.25) return; aeAcc = 0;
+    aeStep(); aeCv.redraw();
   });
 })();
 

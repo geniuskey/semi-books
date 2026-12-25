@@ -254,7 +254,7 @@
         <div class="btn-row"><button class="btn sm" id="cmp-csv">CSV 새로 만들기</button><button class="btn sm" id="cmp-sel">CSV 모두 선택</button><span class="lab-info" id="cmp-csv-info"></span></div>
         <textarea class="lab-csv" id="cmp-text" readonly spellcheck="false" aria-label="CSV 내보내기"></textarea>
       </div>
-      <div class="sim-note">해볼 것: ① 기본 레시피를 풀어 보관하고, 할로 도즈만 1.2e14로 올려 다시 풀어 보관한 뒤 포화 Id-Vg의 아래쪽(누설)과 위쪽(켜짐 전류)이 각각 얼마나 움직였는지 본다. ② 같은 레시피를 coarse와 normal로 풀어 보관하고 곡선이 어디에서 갈라지는지 본다. ③ CSV를 만들어 표 계산 프로그램에 붙여 넣는다(내려받기 없이 복사). 곡선 CSV의 전류 단위는 A/µm다.</div>
+      <div class="sim-note">화면에 들어오면 기본 레시피와 할로 도즈 1.2e14 레시피를 coarse 격자로 풀어 예시로 보관한다. 단면 쌍의 왼쪽은 도핑(빨강 p형, 파랑 n형), 오른쪽은 꺼진 상태에서 새는 전류의 밀도다. 해볼 것: ① 예시 둘을 견준다. 할로를 올리면 게이트 아래의 누설 경로가 어두워지고, 포화 Id-Vg의 아래쪽(누설)이 위쪽(켜짐 전류)보다 훨씬 크게 내려간다. 실험대에서 푼 결과는 현재 런 보관으로 겹친다(세 개까지, 오래된 것부터 밀려난다). ② 같은 레시피를 coarse와 normal로 풀어 보관하고 곡선이 어디에서 갈라지는지 본다. ③ CSV를 만들어 표 계산 프로그램에 붙여 넣는다(내려받기 없이 복사). 곡선 CSV의 전류 단위는 A/µm다.</div>
     </div>
   </section>
 
@@ -591,7 +591,7 @@
   }
   function solve() {
     if (!S.dev || S.dev.key !== devKey()) { buildDev(solve); return; }
-    const dev = S.dev, res = { key: dev.key, p: dev.p, dens: dev.dens, dev, nodes: dev.N, sw: null, m: null, done: false, t0: performance.now() };
+    const dev = S.dev, res = { key: dev.key, p: dev.p, dens: dev.dens, dev, proc: S.proc, nodes: dev.N, sw: null, m: null, done: false, t0: performance.now() };
     S.res = res; S.pt = Math.min(S.pt, 24);
     setMsg("풀이 중: " + dev.dens + " 격자 " + dev.N + " 노드. 곡선이 한 점씩 자란다.");
     startJob({
@@ -928,28 +928,91 @@
   });
 
   /* ================================================================ 비교·CSV */
-  function runOf(r, name) { return { name, label: diffLabel(r.p), p: r.p, dens: r.dens, nodes: r.nodes, m: r.m, curves: r.curves, failed: !!r.failed }; }
+  // 비교에 쓸 단면 자료: 공정이 끝난 도핑과 꺼짐 상태(Vg 0, Vd 1 V)의 전류 밀도
+  const offJ = (r) => { const c = r.sw && r.sw.curves.find((q) => q.key === "sat"), q = c && c.pts[4]; return q ? Float32Array.from(q.sol.Jnx, (v, k) => Math.log10(Math.max(1e-9, Math.hypot(v, q.sol.Jny[k])))) : null; };
+  function runOf(r, name) { return { name, label: diffLabel(r.p), p: r.p, dens: r.dens, nodes: r.nodes, m: r.m, curves: r.curves, failed: !!r.failed, R: r.proc, dev: r.dev, J: r.J || (r.J = offJ(r)) }; }
+  const SK = window.SimKit, EX = { cur: null, off: false, i: 0, f: 0 };
+  function cmpAll(P) {
+    const cols = [P.series[1], P.series[2], P.series[4]], all = S.runs.map((r, i) => Object.assign({ col: cols[i], dash: [6, 4] }, r));
+    if (EX.cur && all.length < 3) all.push(Object.assign({ col: cols[all.length], dash: [6, 4], busy: true }, EX.cur));
+    if (S.res && S.res.done) all.push(Object.assign({ col: P.accent, dash: [] }, runOf(S.res, "현재")));
+    return all;
+  }
+  // 단면 한 쌍의 자리: 넓으면 런마다 한 칸(둘 이하이면 칸 안에서 좌우로, 셋 이상이면 위아래로), 좁으면 런마다 한 줄
+  function cmpLay(w, n) {
+    const wide = w >= 620, m = Math.max(1, n), gap = 12, tw = wide ? (w - 16 - gap * (Math.max(2, m) - 1)) / Math.max(2, m) : w - 12, side = !wide || m <= 2;
+    const iw = side ? (tw - 6) / 2 : tw, ih = Math.round(iw * 0.52), th = 24 + (side ? ih : 2 * ih + 6);
+    const top = 22, tiles = Array.from({ length: m }, (_, i) => { const x = wide ? 8 + i * (tw + gap) : 6, y = top + (wide ? 0 : i * (th + 10)); return { x, y, w: tw, a: { x, y: y + 22, w: iw, h: ih }, b: side ? { x: x + iw + 6, y: y + 22, w: iw, h: ih } : { x, y: y + 22 + ih + 6, w: iw, h: ih } }; });
+    const y1 = top + (wide ? th : m * (th + 10)) + 6, h1 = wide ? 270 : 236;
+    return { wide, tiles, A: { x: 0, y: y1, w: wide ? w / 2 : w, h: h1 }, B: wide ? { x: w / 2, y: y1, w: w / 2, h: h1 } : { x: 0, y: y1 + h1, w, h: h1 }, H: y1 + (wide ? h1 : 2 * h1) };
+  }
+  const shots = new Map();
+  function cmpPic(ctx, b, kind, r, P) {
+    const V = { x0: -72, x1: 72, y0: -15, y1: 60 }, src = kind === "dop" ? r.R && r.R.net : r.J, d = ctx.getTransform().a, id = kind + r.name;
+    let s = shots.get(id);
+    if (!s) shots.set(id, (s = { c: document.createElement("canvas") }));
+    const key = [b.w, b.h, d, SK.isDark()].join("|");
+    if (s.src !== src || s.key !== key) {
+      s.src = src; s.key = key; s.c.width = Math.round(b.w * d); s.c.height = Math.round(b.h * d);
+      const g = s.c.getContext("2d"), box = { x: 0, y: 0, w: b.w, h: b.h }, Y0 = (15 / 75) * b.h;
+      g.setTransform(d, 0, 0, d, 0, 0); SK.rrect(g, 0, 0, b.w, b.h, 7); g.clip();
+      g.fillStyle = kind === "dop" ? SK.alpha(P.accent, 0.08) : "#0a0f1c"; g.fillRect(0, 0, b.w, b.h);
+      if (src && kind === "dop") {
+        const R = r.R, fb = { x: 0, y: Y0, w: b.w, h: b.h - Y0 }, fv = { x0: V.x0, x1: V.x1, y0: 0, y1: V.y1 };
+        TC.drawStruct(g, box, R.regions.filter((q) => q.m !== "si"), V, { outline: P.dim });
+        TC.putField(g, fb, R.net, R.nx, R.ny, { xs: R.xs, ys: R.ys, view: fv, map: "doping", fn: (v) => 0.5 + TC.slog(v, 1e14) / 14, res: 1 });
+        TC.drawContours(g, fb, R.net, R.nx, R.ny, [0], { xs: R.xs, ys: R.ys, view: fv, color: "rgba(20,20,28,.9)", width: 1.4, dash: [5, 3] });
+      } else if (src) TC.drawDevice2d(g, box, r.dev, null, { field: "J", data: src, log: false, view: V, lo: -1, hi: 5, res: 1, junctionColor: "rgba(140,220,255,.9)" });
+    }
+    ctx.drawImage(s.c, b.x, b.y, b.w, b.h);
+    SK.rrect(ctx, b.x, b.y, b.w, b.h, 7); ctx.strokeStyle = r.col; ctx.lineWidth = 1.8; ctx.stroke();
+    const o = { size: 11, weight: 700, color: "#fff", halo: "rgba(5,8,18,.8)", baseline: "middle" };
+    if (src) SK.text(ctx, kind === "dop" ? "도핑" : "꺼짐 전류 밀도", b.x + 7, b.y + b.h - 10, o);
+    else SK.text(ctx, "계산 중…", b.x + b.w / 2, b.y + b.h / 2, { size: 12, color: kind === "dop" ? P.dim : "#c5d1ea", align: "center", baseline: "middle" });
+    if (src && kind !== "dop" && r.m) SK.text(ctx, "I_{off} " + fmtM(SPEC[5], r.m.ioff).join(" "), b.x + b.w - 7, b.y + b.h - 10, Object.assign({}, o, { color: "#ffe9a8", align: "right" }));
+  }
   const cmpCv = TB.canvas("#cmp-cv", (ctx, w) => {
-    const P = TB.palette(), wide = w >= 620, h1 = wide ? Math.round(TB.clamp(w * 0.36, 260, 360)) : Math.round(w * 0.8);
-    const A = { x: 0, y: 0, w: wide ? w / 2 : w, h: h1 }, B = wide ? { x: w / 2, y: 0, w: w / 2, h: h1 } : { x: 0, y: h1, w, h: Math.round(w * 0.75) };
-    const runs = S.runs.slice(), cur = S.res && S.res.done ? runOf(S.res, "현재") : null, cols = [P.series[1], P.series[2], P.series[4]];
-    const all = runs.map((r, i) => Object.assign({ col: cols[i], dash: [6, 4] }, r));
-    if (cur) all.push(Object.assign({ col: P.accent, dash: [] }, cur));
+    const P = TB.palette(), all = cmpAll(P), L = cmpLay(w, all.length), A = L.A, B = L.B;
+    SK.text(ctx, "런마다 단면 한 쌍: 공정이 끝난 도핑과 꺼짐 상태의 누설 경로" + (L.wide ? "(V_g 0 V, V_d 1 V, 어두움 0.1 → 밝음 10^{5} A/cm^{2})" : ""), 8, 12, { size: 11, color: P.dim, baseline: "middle" });
+    L.tiles.forEach((t, i) => {
+      const r = all[i];
+      if (!r) { SK.stage(ctx, t.x, t.y, w - 16, t.a.h + 22); SK.text(ctx, "실험대에서 풀이를 끝내면 단면과 곡선이 여기에 놓인다", w / 2, t.y + t.a.h / 2 + 11, { size: 13, color: P.dim, align: "center", baseline: "middle" }); return; }
+      ctx.save(); ctx.strokeStyle = r.col; ctx.lineWidth = 2.6; ctx.setLineDash(r.dash); ctx.beginPath(); ctx.moveTo(t.x + 2, t.y + 11); ctx.lineTo(t.x + 24, t.y + 11); ctx.stroke(); ctx.restore();
+      SK.text(ctx, r.name + " · " + r.label.slice(0, L.wide && all.length > 2 ? 16 : 26) + " · " + r.dens + (r.busy ? " · " + Math.round(EX.f * 100) + "%" : ""), t.x + 30, t.y + 11, { size: 12, weight: 650, color: P.text, baseline: "middle" });
+      cmpPic(ctx, t.a, "dop", r, P); cmpPic(ctx, t.b, "off", r, P);
+    });
     title(ctx, A, "포화 Id-Vg (Vd 1.0 V)", P); title(ctx, B, "Id-Vd (Vg 1.0 V)", P);
-    TB.chart(ctx, { x: A.x + 62, y: A.y + 32, w: A.w - 62 - 16, h: A.h - 32 - 50 }, { x: [-0.2, 1], y: [1e-13, 1e-2], logY: true, xLabel: "Vg (V)", yLabel: "Id (A/µm)", yFmt: (v) => "1e" + Math.round(Math.log10(v)), series: all.map((r) => ({ data: r.curves.sat || [], color: r.col, width: r.name === "현재" ? 2.6 : 2, dash: r.dash })) });
+    TB.chart(ctx, { x: A.x + 62, y: A.y + 32, w: A.w - 62 - 16, h: A.h - 32 - 46 }, { x: [-0.2, 1], y: [1e-13, 1e-2], logY: true, xLabel: "V_g (V)", yLabel: "I_d (A/µm)", vlines: [{ x: 0, label: "꺼짐" }], series: all.map((r) => ({ data: r.curves.sat || [], color: r.col, width: r.name === "현재" ? 2.6 : 2, dash: r.dash })) });
     const ym = Math.max(0.8, ...all.map((r) => Math.max(0, ...(r.curves.vd1 || []).map((q) => q[1] * 1.12e3))));
-    TB.chart(ctx, { x: B.x + 56, y: B.y + 32, w: B.w - 56 - 16, h: B.h - 32 - 50 }, { x: [0, 1.2], y: [0, ym], xLabel: "Vd (V)", yLabel: "Id (mA/µm)", series: all.map((r) => ({ data: (r.curves.vd1 || []).map((q) => [q[0], q[1] * 1e3]), color: r.col, width: r.name === "현재" ? 2.6 : 2, dash: r.dash })) });
-    ctx.font = TB.font(11); ctx.textAlign = "left"; ctx.textBaseline = "top";
-    all.forEach((r, i) => { ctx.fillStyle = r.col; ctx.fillText(r.name + " · " + r.label.slice(0, 26) + " · " + r.dens, A.x + 70, A.y + 36 + i * 15); });
-    if (!all.length) note(ctx, A, "풀이를 끝내면 곡선이 여기에 겹쳐진다", P);
-  }, { get height() { const w = Math.max(200, $("cmp-cv").parentElement.clientWidth || 600); return w >= 620 ? Math.round(TB.clamp(w * 0.36, 260, 360)) : Math.round(w * 0.8) + Math.round(w * 0.75); } });
+    TB.chart(ctx, { x: B.x + 56, y: B.y + 32, w: B.w - 56 - 16, h: B.h - 32 - 46 }, { x: [0, 1.2], y: [0, ym], xLabel: "V_d (V)", yLabel: "I_d (mA/µm)", series: all.map((r) => ({ data: (r.curves.vd1 || []).map((q) => [q[0], q[1] * 1e3]), color: r.col, width: r.name === "현재" ? 2.6 : 2, dash: r.dash })) });
+  }, { get height() { const w = Math.max(200, $("cmp-cv").parentElement.clientWidth || 600); return cmpLay(w, S.runs.length + (EX.cur && S.runs.length < 3 ? 1 : 0) + (S.res && S.res.done ? 1 : 0)).H; } });
+  // 화면 근처에 오면 예시 런 둘(기본, 할로 1.2e14)을 coarse로 풀어 보관해 둔다
+  function examples() {
+    const list = [{}, { halo: 120 }], CV = (sw) => { const o = {}; sw.curves.forEach((c) => (o[c.key] = c.pts.map((q) => [Array.isArray(c.spec.vg) ? q.vg : q.vd, q.id]))); return o; };
+    let R = null, r = null, n = 0;
+    const step = () => {
+      if (EX.off || EX.i >= list.length || S.runs.length >= 3) { EX.cur = null; cmpDraw(); csv(); return; }
+      const name = "예시 " + (EX.i + 1), p = Object.assign({}, DEF, list[EX.i]);
+      if (!R) { R = makeProc(ov(p)); EX.cur = { name, label: diffLabel(p), p, dens: "coarse", m: null, curves: {} }; cmpCv.resize(); }
+      if (!R.done) { EX.f = 0.3 * R.advance(18); if (R.done) EX.cur.R = R; }
+      else if (!r) { const dev = TC.tn45Device({ doping: R.dopingFn, total: R.totalFn, density: "coarse", Lg: p.Lg, spacer: p.sp, eot: p.tox }); r = { p, dens: "coarse", dev, nodes: dev.N, proc: R, sw: makeSweeper(dev, PLAN, TC.poisson2d(dev, { vg: 0 })) }; EX.cur.dev = dev; }
+      else {
+        r.sw.advance(18); EX.f = 0.3 + (0.7 * r.sw.count()) / r.sw.total; EX.cur.curves = r.curves = CV(r.sw); EX.cur.m = metrics(r); EX.cur.J = r.J = r.J || offJ(r);
+        if (r.sw.done) { r.failed = r.sw.failed; r.m = metrics(r); S.runs.push(runOf(r, name)); EX.cur = null; EX.i++; R = r = null; cmpDraw(); csv(); requestAnimationFrame(step); return; }
+      }
+      if (n++ % 3 === 0) cmpCv.redraw();
+      requestAnimationFrame(step);
+    };
+    step();
+  }
+  if (window.IntersectionObserver) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); examples(); } }, { rootMargin: "500px" }); io.observe($("sim-cmp")); } else examples();
   function cmpDraw() {
-    cmpCv.redraw();
+    cmpCv.resize();
     const P = TB.palette(), cols = [P.series[1], P.series[2], P.series[4]], rows = S.runs.map((r, i) => [r, cols[i]]);
     if (S.res && S.res.done) rows.push([runOf(S.res, "현재"), P.accent]);
     const cell = (r, s) => { const v = r.m ? r.m[s.k] : NaN, [a] = fmtM(s, v); return "<td class='num'>" + (v === -Infinity ? "붕괴" : a) + (r.m && (isFinite(v) || v === -Infinity) ? (passes(s, v) ? "" : " <span class='chip bad'>실패</span>") : "") + "</td>"; };
     $("cmp-table").innerHTML = "<thead><tr><th>런</th><th>레시피 변경</th><th>격자</th>" + SPEC.map((s) => "<th class='num'>" + s.n + " (" + s.u + ")</th>").join("") + "<th>사양</th></tr></thead><tbody>" +
-      (rows.length ? rows.map(([r, c]) => "<tr><td><i class='sw' style='background:" + c + "'></i>" + r.name + "</td><td>" + r.label + "</td><td>" + r.dens + "</td>" + SPEC.map((s) => cell(r, s)).join("") + "<td>" + SPEC.filter((s) => passes(s, r.m[s.k])).length + " / 6</td></tr>").join("") : "<tr><td colspan='10'>아직 끝난 풀이가 없다.</td></tr>") + "</tbody>";
+      (rows.length ? rows.map(([r, c]) => "<tr><td><i class='sw' style='background:" + c + "'></i>" + r.name + "</td><td>" + r.label + "</td><td>" + r.dens + "</td>" + SPEC.map((s) => cell(r, s)).join("") + "<td>" + SPEC.filter((s) => passes(s, r.m[s.k])).length + " / 6</td></tr>").join("") : "<tr><td colspan='10'>" + (EX.cur ? "예시 런을 푸는 중이다." : "아직 끝난 풀이가 없다.") + "</td></tr>") + "</tbody>";
   }
   let runNo = 0;
   $("cmp-keep").addEventListener("click", () => {
@@ -957,7 +1020,7 @@
     S.runs.push(runOf(S.res, "런 " + ++runNo)); if (S.runs.length > 3) S.runs.shift();
     $("cmp-csv-info").textContent = "보관했다(" + S.runs.length + " / 3)."; cmpDraw(); csv();
   });
-  $("cmp-clear").addEventListener("click", () => { S.runs = []; cmpDraw(); csv(); $("cmp-csv-info").textContent = "보관을 비웠다."; });
+  $("cmp-clear").addEventListener("click", () => { S.runs = []; EX.off = true; cmpDraw(); csv(); $("cmp-csv-info").textContent = "보관을 비웠다."; });
   function csv() {
     const rows = S.runs.slice(); if (S.res && S.res.done) rows.push(runOf(S.res, "현재"));
     const q = (s) => '"' + String(s).replace(/"/g, '""') + '"', num = (v, d) => (isFinite(v) ? (+v).toPrecision(d) : "");

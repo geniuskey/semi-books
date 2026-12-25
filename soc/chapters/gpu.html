@@ -167,7 +167,7 @@
         <div class="stat"><span class="k">필요 워프 (식)</span><span class="v" id="oc-need">—</span></div>
         <div class="stat"><span class="k">ALU 사용률</span><span class="v" id="oc-util">—</span></div>
       </div>
-      <div class="sim-note">위 그림의 각 줄이 스케줄러 하나에 배정된 워프다. 진한 칸 = 명령을 낸 사이클, 연한 칸 = 준비됐지만 차례를 기다림, 빈 칸 = 메모리 대기. 아래 곡선은 50사이클 이동 평균 ALU 사용률이다. 스케줄러는 매 사이클 준비된 워프 하나에서 명령 하나를 낸다(가장 오래 기다린 워프 우선). 워프들은 서로 다른 시점에 출발한다고 가정했다. 레지스터는 워프당 256개 단위로 할당한다. 실제 GPU는 한 워프 안에서도 독립 명령을 겹쳐 내고(ILP), 캐시 적중 시 지연이 훨씬 짧다.</div>
+      <div class="sim-note">위 장면은 스케줄러 하나와 거기 딸린 워프 자리 16개다. 로드를 낸 워프는 번호 공이 DRAM에 다녀올 때까지 쉬고(막대가 진행률), 그동안 다른 워프가 ALU를 쓴다. 점선 자리는 자원이 모자라 비워 둔 곳이다. 세로 점선이 장면의 현재 사이클이다. 가운데 시간 띠의 각 줄이 워프다. 진한 칸 = 명령을 낸 사이클, 연한 칸 = 준비됐지만 차례를 기다림, 회색 칸 = 메모리 대기. 아래 곡선은 50사이클 이동 평균 ALU 사용률이다. 스케줄러는 매 사이클 준비된 워프 하나에서 명령 하나를 낸다(가장 오래 기다린 워프 우선). 워프들은 서로 다른 시점에 출발한다고 가정했다. 레지스터는 워프당 256개 단위로 할당한다. 실제 GPU는 한 워프 안에서도 독립 명령을 겹쳐 내고(ILP), 캐시 적중 시 지연이 훨씬 짧다.</div>
     </div>
     <p>몇 가지 실험을 해 보자. 레지스터를 32개에서 64개로 늘리면 상주 워프가 절반으로 줄고, ALU 사용률도 50% 안팎에서 25% 안팎으로 떨어진다. 반대로 로드 사이의 계산을 늘리면(산술 집약도를 높이면) 적은 워프로도 충분하다. 공유 메모리를 블록당 많이 쓰면 블록이 몇 개밖에 못 올라가는 것도 확인할 수 있다.</p>
     <div class="predict"><strong>지연 400사이클, 로드 사이 명령 12개. 스케줄러 하나에 워프가 몇 개 있어야 ALU가 쉬지 않을까?</strong>
@@ -645,7 +645,7 @@
     function recompute() {
       var o = occupancy(), Wsch = Math.max(1, Math.ceil(o.warps / 4));
       if (o.warps === 0) Wsch = 0;
-      res = Wsch ? simulate(Wsch) : null; res && (res.o = o); prog = 0;
+      res = Wsch ? simulate(Wsch) : null; if (res) { res.o = o; res.nap = naps(res.W); } prog = 560;
       var rows = [
         ["워프 슬롯", o.warps / LIM.warps, o.warps + "/64", o.lim === "워프 슬롯"],
         ["레지스터", o.regUse / LIM.regs, Math.round(o.regUse / 1024) + "K/64K", o.lim === "레지스터"],
@@ -660,17 +660,48 @@
       SB.stat("oc-util", res ? Math.round(res.utilSS * 100) + "<small>%</small>" : "0<small>% (블록 0개)</small>");
       cv.redraw();
     }
+    // 장면: 상주 워프 자리 → 스케줄러 → 32레인 ALU, 로드를 낸 워프의 요청은 DRAM까지 다녀온다. t는 아래 시간 띠의 세로선과 같은 사이클
+    var SK = SimKit;
+    function naps(W) { return Array.from({ length: W }, function (_, i) { var o = [], a = -1; for (var t = 0; t <= TC; t++) { var z = t < TC && res.st[i * TC + t] === 0; if (z && a < 0) a = t; if (!z && a >= 0) { o.push([a, t]); a = -1; } } return o; }); }
+    function scene(ctx, w, H, t, nar) {
+      var G = GPU(), W = res.W, dark = SB.isDark(), T = function (s, x, y, o) { return SK.text(ctx, s, x, y, Object.assign({ size: 11.5, weight: 650, color: P.text, align: "left", baseline: "middle" }, o)); };
+      SK.stage(ctx, 0, 0, w, H);
+      var pad = nar ? 8 : 12, sw = nar ? 32 : 40, sh = (H - 38) / 4, wx = pad, wy = 28, rx = wx + 4 * sw + (nar ? 18 : 30), rw = w - rx - pad, pick = -1;
+      T("상주 워프 " + W + "/16", wx, 14);
+      for (var i = 0; i < 16; i++) {
+        var x = wx + (i % 4) * sw, y = wy + Math.floor(i / 4) * sh, on = i < W, s = on ? res.st[i * TC + t] : -1, cw = sw - 4, ch = sh - 4;
+        SK.rrect(ctx, x, y, cw, ch, 5);
+        if (!on) { ctx.setLineDash([3, 3]); ctx.strokeStyle = SK.alpha(P.dim, 0.5); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); continue; }
+        ctx.fillStyle = s === 2 ? G : s === 1 ? SK.alpha(G, 0.3) : SK.alpha(P.dim, 0.13); ctx.fill(); ctx.strokeStyle = s === 0 ? SK.alpha(P.dim, 0.4) : G; ctx.lineWidth = s === 2 ? 2 : 1; ctx.stroke();
+        if (s === 2) { pick = i; SK.glow(ctx, x + cw / 2, y + ch / 2, sw * 0.8, G, 0.5); }
+        T("w" + i, x + cw / 2, y + ch / 2 - (s === 0 ? 4 : 0), { align: "center", size: 11, color: s === 2 ? "#fff" : s === 0 ? P.dim : P.text });
+        // 메모리를 기다리는 워프: 남은 시간 막대
+        if (s === 0) { var n = res.nap[i].find(function (q) { return t >= q[0] && t < q[1]; }), u = n ? (t - n[0]) / Math.max(1, n[1] - n[0]) : 0; ctx.fillStyle = SK.alpha(P.dim, 0.25); ctx.fillRect(x + 4, y + ch - 8, cw - 8, 3); ctx.fillStyle = P.accent2; ctx.fillRect(x + 4, y + ch - 8, (cw - 8) * u, 3); }
+      }
+      // ALU 32레인
+      var ay = 28, ah = H * 0.36, lw = rw / 16, lh = ah / 2, busy = pick >= 0;
+      T(nar ? "ALU" : "ALU 32레인", rx, 14); T(busy ? "w" + pick + " 명령 발행" : "이번 사이클은 쉼", rx + rw, 14, { align: "right", color: busy ? G : P.bad });
+      for (var j = 0; j < 32; j++) { var ax = rx + (j % 16) * lw, yy = ay + Math.floor(j / 16) * lh; if (busy) { var g = ctx.createLinearGradient(0, yy, 0, yy + lh); g.addColorStop(0, SK.mix(G, "#ffffff", 0.35)); g.addColorStop(1, G); ctx.fillStyle = g; } else ctx.fillStyle = SK.alpha(P.dim, dark ? 0.24 : 0.17); SK.rrect(ctx, ax + 1, yy + 1, lw - 2, lh - 2, 3); ctx.fill(); }
+      if (busy) { var bx = wx + (pick % 4) * sw + sw - 4, byy = wy + Math.floor(pick / 4) * sh + sh / 2 - 2; SK.arrow(ctx, bx, byy, rx - 3, ay + ah / 2, { color: G, width: 2.4 }); }
+      // 메모리 왕복로
+      var my = ay + ah + 32, mh = H - my - 12, dw = nar ? 42 : 58, dx = rx + rw - dw, y1 = my + mh * 0.25, y2 = my + mh * 0.75, away = 0;
+      SK.block(ctx, dx, my, dw, mh, "mold", { r: 5 }); T("DRAM", dx + dw / 2, my + mh / 2, { align: "center", color: "#eef2fa", size: nar ? 11 : 12 });
+      [[y1, 1], [y2, -1]].forEach(function (q) { ctx.fillStyle = SK.alpha(P.accent2, 0.1); ctx.fillRect(rx, q[0] - 9, dx - rx, 18); SK.arrow(ctx, q[1] > 0 ? rx + 2 : dx - 3, q[0], q[1] > 0 ? dx - 3 : rx + 2, q[0], { color: SK.alpha(P.accent2, 0.35), width: 1.2 }); });
+      for (i = 0; i < W; i++) { var nn = res.nap[i].find(function (q) { return t >= q[0] && t < q[1]; }); if (!nn) continue; away++; var v = (t - nn[0]) / Math.max(1, nn[1] - nn[0]), out = v < 0.5, px = out ? SK.lerp(rx + 8, dx - 8, v * 2) : SK.lerp(dx - 8, rx + 8, v * 2 - 1); SK.ball(ctx, px, out ? y1 : y2, nar ? 7.5 : 8.5, P.accent2, { label: String(i), size: 9.5 }); }
+      T((nar ? "로드 " : "메모리에 다녀오는 로드 ") + away + "개 · " + S.lat + "사이클", rx, my - 13, { size: 11, weight: 600, color: P.dim });
+    }
     var cv = SB.canvas("#cv-occ", function (ctx, w, h) {
-      if (!res) { ctx.fillStyle = P.bad; ctx.font = SB.font(14, false, 700); ctx.textAlign = "center"; ctx.fillText("자원이 부족해 블록이 하나도 올라가지 못한다", w / 2, h / 2); return; }
-      var lx = 34, top = 10, chartH = Math.max(70, h * 0.24), gh = h - top - chartH - 30, rh = Math.min(20, gh / res.W), gw = w - lx - 10;
-      var show = Math.min(TC, Math.floor(prog));
+      if (!res) { res = { W: 0, nap: [] }; scene(ctx, w, w < 460 ? 178 : 192, 0, w < 460); res = null; SK.text(ctx, "블록 하나의 몫이 SM 자원보다 커서 워프가 한 개도 올라가지 못한다", w / 2, 230, { size: w < 460 ? 11.5 : 13.5, weight: 700, color: P.bad, align: "center", baseline: "middle" }); return; }
+      var nar = w < 460, SH = nar ? 178 : 192, now = Math.min(TC - 1, Math.floor(prog)); scene(ctx, w, SH, now, nar);
+      var lx = 34, top = SH + 28, chartH = Math.max(66, h * 0.15), gh = h - top - chartH - 52, rh = Math.min(26, gh / res.W), gw = w - lx - 12, show = TC;
       var cyc2x = function (c) { return lx + c / TC * gw; };
-      var cIssue = GPU(), cReady = SOC.alpha(GPU(), 0.22);
+      var cIssue = GPU(), cReady = SK.alpha(GPU(), 0.25), D = { size: 11, color: P.dim, align: "left", baseline: "middle" };
+      var kx = lx; [[cIssue, "명령을 냄"], [cReady, nar ? "준비" : "준비됐지만 차례 대기"], [SK.alpha(P.dim, 0.14), "메모리 대기"]].forEach(function (q) { ctx.fillStyle = q[0]; SK.rrect(ctx, kx, SH + 9, 11, 10, 2); ctx.fill(); kx += 15; kx += SK.text(ctx, q[1], kx, SH + 14.5, D) + 12; });
+      SK.text(ctx, now + " / " + TC + (nar ? "" : " 사이클"), lx + gw, SH + 14.5, Object.assign({}, D, { align: "right" }));
       for (var wi = 0; wi < res.W; wi++) {
         var y = top + wi * rh;
-        ctx.fillStyle = P.dim; ctx.font = SB.font(Math.min(10.5, rh * 0.75), true); ctx.textAlign = "right"; ctx.textBaseline = "middle";
-        if (rh >= 9 || wi % 2 === 0) ctx.fillText("w" + wi, lx - 4, y + rh / 2);
-        ctx.fillStyle = P.grid; ctx.fillRect(lx, y + 1, gw, rh - 2);
+        if (rh >= 12 || wi % 2 === 0) SK.text(ctx, "w" + wi, lx - 5, y + rh / 2, Object.assign({}, D, { align: "right" }));
+        ctx.fillStyle = SK.alpha(P.dim, 0.1); ctx.fillRect(lx, y + 1, gw, rh - 2);
         // runs
         var base = wi * TC, s0 = 0, cs = res.st[base];
         for (var t = 1; t <= show; t++) {
@@ -682,21 +713,12 @@
         }
       }
       // utilization chart
-      var cy0 = top + res.W * rh + 18, cyh = h - cy0 - 18;
-      ctx.strokeStyle = P.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(lx, cy0); ctx.lineTo(lx, cy0 + cyh); ctx.lineTo(lx + gw, cy0 + cyh); ctx.stroke();
-      ctx.fillStyle = P.dim; ctx.font = SB.font(10, true); ctx.textAlign = "right"; ctx.fillText("100%", lx - 3, cy0 + 4); ctx.fillText("0", lx - 3, cy0 + cyh);
-      ctx.textAlign = "left"; ctx.fillText("ALU 사용률", lx + 4, cy0 - 7);
-      ctx.textAlign = "right"; ctx.fillText(show + " / " + TC + " 사이클", lx + gw, cy0 - 7);
-      ctx.strokeStyle = SOC.alpha(P.text, 0.25); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(lx, cy0); ctx.lineTo(lx + gw, cy0); ctx.stroke(); ctx.setLineDash([]);
-      ctx.strokeStyle = P.accent; ctx.lineWidth = 2; ctx.beginPath();
-      var win = 50, sum = 0;
-      for (var t2 = 0; t2 < show; t2++) {
-        sum += res.issued[t2]; if (t2 >= win) sum -= res.issued[t2 - win];
-        var u = sum / Math.min(win, t2 + 1), px = cyc2x(t2), py = cy0 + cyh * (1 - u);
-        t2 ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
-      }
-      ctx.stroke();
-    }, { aspect: 0.72, minHeight: 320, maxHeight: 520 });
+      var cy0 = top + res.W * rh + 28, cyh = h - cy0 - 10, win = 50, sum = 0, ud = [];
+      for (var t2 = 0; t2 < show; t2++) { sum += res.issued[t2]; if (t2 >= win) sum -= res.issued[t2 - win]; if (t2 % 3 === 0) ud.push([t2, sum / Math.min(win, t2 + 1) * 100]); }
+      SB.chart(ctx, { x: lx, y: cy0, w: gw, h: cyh }, { x: [0, TC], y: [0, 104], xTicks: [], yTicks: [0, 50, 100], yFmt: function (v) { return v + "%"; }, series: [{ data: ud, color: P.accent, width: 2, fill: true }], points: [{ x: now, y: ud[Math.floor(now / 3)][1], color: P.accent, r: 4.5 }] });
+      SK.text(ctx, "ALU 사용률 (50사이클 평균)", lx + 2, cy0 - 11, Object.assign({}, D, { weight: 650 }));
+      ctx.strokeStyle = P.text; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(cyc2x(now), top - 3); ctx.lineTo(cyc2x(now), cy0 + cyh); ctx.stroke(); ctx.setLineDash([]);
+    }, { height: function (w) { return w < 460 ? 520 : 540; } });
     var fmtKB = function (v) { return v + " KB"; };
     SB.range("oc-tpb", function (v) { return v + " (워프 " + v / 32 + ")"; }, function (v) { S.tpb = v; recompute(); });
     SB.range("oc-reg", function (v) { return v + "개"; }, function (v) { S.reg = v; recompute(); });
@@ -704,7 +726,7 @@
     SB.range("oc-lat", function (v) { return v + " 사이클"; }, function (v) { S.lat = v; recompute(); });
     SB.range("oc-c", function (v) { return v + "개"; }, function (v) { S.c = v; recompute(); });
     recompute();
-    SB.loop(document.getElementById("cv-occ"), function (dt) { if (res && prog < TC) { prog = Math.min(TC, prog + dt * TC / 2.5); cv.redraw(); } });
+    SK.animate(cv, function (dt) { prog += dt * 34; if (prog >= TC) prog = 0; });
   })();
 
   /* ---------------------------------------------------------------- 6. 메모리 병합 */

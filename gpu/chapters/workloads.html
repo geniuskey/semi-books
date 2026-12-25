@@ -526,7 +526,7 @@
         <div class="stat"><span class="k">온칩 SRAM</span><span class="v" id="ar-o-s">—</span></div>
         <div class="stat"><span class="k">가장 이득 / 손해</span><span class="v" id="ar-o-b">—</span></div>
       </div>
-      <div class="sim-note">슬라이더는 비율의 가중치이고 합이 100 %가 아니어도 자동으로 560 mm²에 맞추어 나눈다. 위 막대는 면적 배분, 아래 막대는 GX-1 대비 워크로드별 상대 성능(로그 축, 1 = GX-1)이다. 해볼 것: ① GX-G 비율에서 그래픽 약 6.2배, LLM 학습 약 0.37배, FP64 과학 약 0.07배, 디코드는 약 1.06배다. 디코드는 HBM이 같으면 면적 배분에 거의 둔감하다. ② "텐서 70 %"(벡터 10, SRAM 20)는 텐서 피크가 약 2.1배인데 학습은 약 1.07배에 그친다. SRAM이 줄어 재사용이 떨어지고 대역폭 지붕에 걸리기 때문이다. 그래픽·FP64는 약 0.29배로 떨어진다. ③ GX-1에서 SRAM만 32 → 10으로 줄이고 텐서에 주면 텐서 피크는 1.6배가 되지만 학습은 약 0.9배로 오히려 떨어진다. 재사용이 줄어 대역폭 지붕 아래로 내려가기 때문이다.</div>
+      <div class="sim-note">위: 배분한 면적을 그대로 그린 다이 평면(PHY와 크로스바는 고정, 나머지 560 mm²를 클러스터 8개에 나눔). 워크로드 넷을 차례로 돌며 그 일에 쓰이는 블록을 밝힌다. 아래: GX-1 대비 워크로드별 상대 성능(로그 축, 1 = GX-1)과 지금 막히는 곳. 점선 상자는 견주어 볼 GX-G 비율의 값이다. 슬라이더는 비율의 가중치이고 합이 100 %가 아니어도 자동으로 560 mm²에 맞추어 나눈다. 해볼 것: ① GX-G 비율에서 그래픽 약 6.2배, LLM 학습 약 0.37배, FP64 과학 약 0.07배, 디코드는 약 1.06배다. 디코드는 HBM이 같으면 면적 배분에 거의 둔감하다. ② "텐서 70 %"(벡터 10, SRAM 20)는 텐서 피크가 약 2.1배인데 학습은 약 1.06배에 그친다. SRAM이 줄어 재사용이 떨어지고 대역폭 지붕에 걸리기 때문이다. 그래픽·FP64는 약 0.29배로 떨어진다. ③ GX-1에서 SRAM만 32 → 10으로 줄이고 텐서에 주면 텐서 피크는 1.6배가 되지만 학습은 약 0.9배로 오히려 떨어진다. 재사용이 줄어 대역폭 지붕 아래로 내려가기 때문이다.</div>
     </div>
     <p><b>왜 이렇게 설계하는가.</b> 면적 한 mm²는 한 워크로드에만 효율적으로 쓰인다. 텐서 코어는 그래픽에, 고정 기능은 LLM에, FP64 레인은 둘 다에 거의 쓸모없다. 그래서 한 회사가 같은 아키텍처로 데이터센터용(텐서·HBM·FP64)과 그래픽용(FP32·고정 기능·GDDR) 다이를 따로 만든다. 다이 마스크 한 벌의 원가가 매우 커도 면적 배분을 워크로드에 맞추는 이득이 더 크기 때문이다. 시장이 충분히 크면 한 워크로드만을 위한 맞춤형 가속기(<a href="roadmap.html">16장</a>)까지 간다.</p>
   </section>
@@ -1093,24 +1093,69 @@ function areaPerf(a) {
       cv && cv.redraw();
     }
     upd();
+    var ph = 0, WK = ["train", "dec", "gfx", "sci"], REF = areaPerf(AREA.gxg);
+    // 워크로드마다 쓰는 블록과 지금 배분에서 막히는 곳(모델의 min·max 가지를 그대로 읽는다)
+    var USE = { train: { ten: 1, sram: 1, phy: 0.5 }, dec: { phy: 1, ten: 0.35 }, gfx: { vec: 1, ff: 1 }, sci: { vec: 1 } };
+    function limit(k) {
+      var c = R.chip, Ie = WL.trainI0 * Math.sqrt(Math.max(1e-6, c.sramMB) / 136);
+      if (k === "train") return c.ten <= Ie * GX.bw ? "텐서 연산량에 막힘" : "HBM 대역폭에 막힘 (SRAM 재사용 부족)";
+      if (k === "dec") return c.ten < WL.decI * GX.bw ? "텐서 연산량에 막힘" : "HBM 대역폭에 막힘";
+      if (k === "gfx") return c.A.ff > 0 ? (WL.gfxTff * AREA.ffRef / c.A.ff > WL.gfxTs * GX.fp32 / Math.max(1, c.p32) ? "고정 기능에 막힘" : "셰이더(FP32)에 막힘") : "고정 기능 없음: 셰이더가 대신함";
+      return "FP64 연산량에 막힘";
+    }
     cv = GP.canvas($("ar-cv"), function (ctx, w, h) {
-      var P = GP.palette(), pad = 12, bw = w - 2 * pad, A = R.chip.A, sc = bw / AREA.die, x = pad, y = 30, bh = 30;
-      GP.text(ctx, "780 mm² 배분", pad, 14, { size: 13, weight: 700, color: P.text, baseline: "middle" });
-      [["vec", P.compute, "벡터"], ["ten", P.tensor, "텐서"], ["sram", P.sram, "SRAM"], ["ff", P.ctrl, "고정"]].forEach(function (s) {
-        var ww = A[s[0]] * sc; if (ww <= 0) return;
-        ctx.fillStyle = GP.alpha(s[1], 0.82); ctx.fillRect(x, y, ww, bh);
-        if (ww > 44) GP.text(ctx, s[2] + " " + Math.round(A[s[0]]), x + ww / 2, y + bh / 2, { size: 12, color: P.bg, align: "center", baseline: "middle" });
-        x += ww;
+      var K = SimKit, P = GP.palette(), nar = w < 460, A = R.chip.A, on = WK[Math.floor(ph) % 4], use = USE[on], dw = nar ? 196 : 262, dh = dw * 26 / 30, x0 = 14, y0 = 32, mm = dw / 30;
+      var COL = { vec: P.compute, ten: P.tensor, sram: P.sram, ff: P.ctrl, phy: P.dram }, NM = { vec: "벡터", ten: "텐서", sram: "SRAM", ff: "고정 기능" }, WN2 = { train: P.tensor, dec: P.dram, gfx: P.ctrl, sci: P.compute };
+      K.stage(ctx, 6, 4, w - 12, dh + 42);
+      K.text(ctx, nar ? "다이 30 × 26 mm" : "다이 30 × 26 mm = 780 mm²", x0, 18, { size: 12, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      K.text(ctx, "켜진 곳: " + WN[on] + (nar ? "" : " 블록"), w - 16, 18, { size: 12, weight: 700, color: WN2[on], align: "right", baseline: "middle" });
+      K.block(ctx, x0, y0, dw, dh, "si", { r: 3 });
+      var lit = function (k) { return use[k] || 0; };
+      var paint = function (k, x, y, a, b) {   // 블록 질감: 벡터=레인, 텐서=곱셈기 격자, SRAM=비트 배열, 고정 기능=삼각형
+        if (a < 1 || b < 1) return; var c = COL[k], al = 0.34 + 0.6 * lit(k); ctx.save(); ctx.beginPath(); ctx.rect(x, y, a, b); ctx.clip();
+        ctx.fillStyle = K.alpha(c, al); ctx.fillRect(x, y, a, b); ctx.strokeStyle = "rgba(255,255,255," + (0.22 + 0.3 * lit(k)) + ")"; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 1; ctx.beginPath();
+        var i, j;
+        if (k === "vec") for (i = 3; i < a; i += 4) { ctx.moveTo(x + i, y + 1.5); ctx.lineTo(x + i, y + b - 1.5); }
+        else if (k === "ten") { for (i = 3; i < a; i += 5) for (j = 3; j < b; j += 5) ctx.rect(x + i - 1, y + j - 1, 2, 2); }
+        else if (k === "sram") { for (j = 3; j < b; j += 3) { ctx.moveTo(x + 1, y + j); ctx.lineTo(x + a - 1, y + j); } for (i = a / 4; i < a - 1; i += a / 4) { ctx.moveTo(x + i, y); ctx.lineTo(x + i, y + b); } }
+        else for (i = 0; i < a; i += 9) { ctx.moveTo(x + i, y + b - 2); ctx.lineTo(x + i + 4, y + Math.max(1, b - 9)); ctx.lineTo(x + i + 8, y + b - 2); }
+        k === "ten" ? ctx.fill() : ctx.stroke(); ctx.restore();
+      };
+      // 공통 220 mm²: 위아래 HBM PHY 30 × 2 mm 둘과 가운데 크로스바·입출력 30 × 3.33 mm
+      [0, 24].forEach(function (q) { ctx.fillStyle = K.alpha(COL.phy, 0.35 + 0.6 * lit("phy")); ctx.fillRect(x0 + 1, y0 + q * mm + 1, dw - 2, 2 * mm - 2); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1; ctx.beginPath(); for (var i = 1; i < 6; i++) { ctx.moveTo(x0 + dw * i / 6, y0 + q * mm + 1); ctx.lineTo(x0 + dw * i / 6, y0 + (q + 2) * mm - 1); } ctx.stroke(); });
+      ctx.fillStyle = K.alpha(P.dim, 0.45); ctx.fillRect(x0 + 1, y0 + 11.33 * mm + 1, dw - 2, 3.34 * mm - 2);
+      if (!nar) K.text(ctx, "HBM PHY", x0 + dw / 2, y0 + mm, { size: 11, weight: 700, color: "#fff", align: "center", baseline: "middle", halo: "rgba(0,0,0,.4)" });
+      K.text(ctx, nar ? "크로스바·입출력" : "크로스바·입출력 (공통 220 mm²)", x0 + dw / 2, y0 + 13 * mm, { size: 11, weight: 700, color: "#fff", align: "center", baseline: "middle", halo: "rgba(0,0,0,.4)" });
+      // 나머지 560 mm²: 클러스터 8개(7.5 × 9.33 mm)를 면적 몫대로 썬다
+      for (var r = 0; r < 2; r++) for (var q = 0; q < 4; q++) {
+        var cx = x0 + q * 7.5 * mm + 1.5, cy = y0 + (r ? 14.67 : 2) * mm + 1.5, cw = 7.5 * mm - 3, ch = 9.33 * mm - 3, yy = cy;
+        ["ten", "vec", "sram", "ff"].forEach(function (k) { var b = ch * A[k] / AREA.alloc; paint(k, cx, yy, cw, Math.max(0, b - 0.8)); yy += b; });
+      }
+      // 오른쪽: 면적과 그 면적이 주는 능력
+      var tx = x0 + dw + (nar ? 10 : 18), rows = [["ten", GP.fmt(R.chip.ten / 1e12, 4) + " TFLOPS"], ["vec", "FP32 " + GP.fmt(R.chip.p32 / 1e12, 3) + " TFLOPS"], ["sram", GP.fmt(R.chip.sramMB, 3) + " MB"], ["ff", A.ff > 0 ? "GX-G의 " + Math.round(100 * A.ff / AREA.ffRef) + " %" : "없음"]], rh = (dh - 6) / 4;
+      rows.forEach(function (q, i) {
+        var y = y0 + 6 + i * rh, k = q[0]; ctx.fillStyle = K.alpha(COL[k], 0.45 + 0.5 * lit(k)); K.rrect(ctx, tx, y, 12, 12, 2); ctx.fill();
+        K.text(ctx, NM[k], tx + 18, y + 6, { size: 12, weight: 700, color: P.text, align: "left", baseline: "middle" });
+        K.text(ctx, Math.round(A[k]) + " mm²", tx, y + 22, { size: nar ? 12 : 13, weight: 700, color: COL[k], align: "left", baseline: "middle" });
+        if (!nar) K.text(ctx, q[1], tx + 74, y + 22, { size: 12, color: P.dim, align: "left", baseline: "middle" });
       });
-      ctx.fillStyle = GP.alpha(P.dim, 0.25); ctx.fillRect(x, y, AREA.fixed * sc, bh);
-      GP.text(ctx, "공통 220", x + AREA.fixed * sc / 2, y + bh / 2, { size: 12, color: P.dim, align: "center", baseline: "middle" });
-      GP.text(ctx, "GX-1 대비 상대 성능 (로그, 1 = GX-1)", pad, y + bh + 26, { size: 13, weight: 700, color: P.text, baseline: "middle" });
-      var cols = { train: P.tensor, dec: P.dram, gfx: P.ctrl, sci: P.compute };
-      hbars(ctx, pad, y + bh + 50, bw, 30, ["train", "dec", "gfx", "sci"].map(function (k) {
-        return { label: WN[k], v: R[k], color: cols[k], txt: "×" + (R[k] < 0.001 ? "0.00" : GP.fmt(R[k], 3)), bold: R[k] >= 1 };
-      }), { log: true, min: 0.01, max: 10, ref: 1, refLabel: "GX-1", labelW: 86, valW: 60 });
-    }, { height: 236 });
+      // 아래: GX-1을 1로 둔 상대 성능(로그). 왼쪽은 손해, 오른쪽은 이득
+      var yb = dh + 42 + 30, lx = nar ? 78 : 90, bw = w - lx - 56, X = function (v) { return lx + bw * (Math.log10(K.clamp(v, 0.01, 10)) + 2) / 3; }, bh = (h - yb - 22) / 4;
+      K.text(ctx, "점선: GX-G 비율", w - 14, yb - 15, { size: 11, color: P.dim, align: "right", baseline: "middle" });
+      K.text(ctx, "GX-1 대비 성능 (로그 눈금)", 14, yb - 15, { size: 12, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      [0.01, 0.1, 1, 10].forEach(function (v) { ctx.strokeStyle = v === 1 ? P.text : P.grid; ctx.lineWidth = v === 1 ? 1.4 : 1; ctx.beginPath(); ctx.moveTo(X(v), yb - 2); ctx.lineTo(X(v), h - 20); ctx.stroke(); K.text(ctx, "×" + v, X(v), h - 10, { size: 11, color: P.dim, align: "center", baseline: "middle", mono: true }); });
+      WK.forEach(function (k, i) {
+        var v = R[k], y = yb + i * bh, a = X(1), b = X(v), cur = k === on, gain = v >= 1;
+        if (cur) { ctx.fillStyle = K.alpha(WN2[k], 0.1); ctx.fillRect(8, y, w - 16, bh - 2); }
+        K.text(ctx, WN[k], lx - 10, y + bh * 0.34, { size: 12, weight: cur ? 750 : 600, color: P.text, align: "right", baseline: "middle" });
+        var g = X(REF[k]); ctx.strokeStyle = K.alpha(P.text, 0.45); ctx.lineWidth = 1; ctx.setLineDash([3, 2]); ctx.strokeRect(Math.min(a, g) + 0.5, y + bh * 0.1 + 0.5, Math.max(1, Math.abs(g - a)), bh * 0.46 - 1); ctx.setLineDash([]);
+        ctx.fillStyle = K.alpha(gain ? P.ok : P.bad, 0.8); ctx.fillRect(Math.min(a, b), y + bh * 0.1, Math.max(2, Math.abs(b - a)), bh * 0.46);
+        K.text(ctx, "×" + (v < 0.001 ? "0.00" : GP.fmt(v, 3)), w - 14, y + bh * 0.34, { size: 13, weight: 750, color: Math.abs(v - 1) < 0.005 ? P.text : gain ? P.ok : P.bad, align: "right", baseline: "middle" });
+        K.text(ctx, limit(k), lx, y + bh * 0.76, { size: 11, color: P.dim, align: "left", baseline: "middle", halo: true });
+      });
+    }, { height: function (w) { return w < 460 ? 430 : 500; } });
     upd();
+    SimKit.animate(cv, function (dt) { ph = (ph + dt / 2.6) % 4; });
   })();
 })();
 </script>

@@ -775,7 +775,7 @@
         <div class="stat"><span class="k">상실 시 시간 상수</span><span class="v" id="o-ls-tau">—</span></div>
       </div>
       <div class="ex-verdict" id="o-ls-verdict">—</div>
-      <div class="sim-note">해볼 것: ① 기본값(1 m³ 캐비닛, 600 m³/h, 누출 100 sccm)에서는 정상 농도가 10 ppm이고, 배기가 5 %로 떨어지면 10초 사이에 약 25 ppm까지 오르지만 인터록이 누출원을 끊어 그 이상은 오르지 않는다. ② "인터록 없음"을 켜면 농도가 정상의 20배(200 ppm)를 향해 올라간다. ③ 지연을 30초 안팎 이상으로 늘리면 경보 농도(50 ppm)를 넘는다. 지연 타이머는 오작동(불필요한 정지)과 안전 사이의 절충이다. 누출량은 sccm(표준 cm³/min) 단위의 로그 눈금이다. 실제 가스별 노출 기준과 감지·대응은 <a href="safety.html">14장</a>에서 다룬다.</div>
+      <div class="sim-note">가스 캐비닛 단면이다. 빨간 점의 수는 인클로저 농도(경보 농도에서 90개)에, 덕트 줄무늬의 빠르기는 배기량에 비례하고, 그래프의 점은 장면의 시각이다. 노란 띠가 인터록 지연이며, 짧은 지연도 보이도록 재생 속도는 구간마다 다르다. 해볼 것: ① 기본값(1 m³ 캐비닛, 600 m³/h, 누출 100 sccm)에서는 정상 농도가 10 ppm이고, 배기가 5 %로 떨어지면 10초 사이에 약 25 ppm까지 오르지만 인터록이 누출원을 끊어 그 이상은 오르지 않는다. ② "인터록 없음"을 켜면 농도가 정상의 20배(200 ppm)를 향해 올라간다. ③ 지연을 30초 안팎 이상으로 늘리면 경보 농도(50 ppm)를 넘는다. 지연 타이머는 오작동(불필요한 정지)과 안전 사이의 절충이다. 누출량은 sccm(표준 cm³/min) 단위의 로그 눈금이다. 실제 가스별 노출 기준과 감지·대응은 <a href="safety.html">14장</a>에서 다룬다.</div>
     </div>
 
     <div class="callout deep"><strong>배기 이중화의 수준</strong>
@@ -1287,7 +1287,7 @@
   /* ================================================================ 7. 배기 상실 */
   (function () {
     var TF = 20;
-    var redraw = function () { cv.redraw(); };
+    var redraw = function () { M = null; fresh = true; cv.redraw(); };
     var gV = IB.range("ls-v", function (v) { return v.toFixed(1) + " m³"; }, redraw);
     var gQ = IB.range("ls-q", function (v) { return v + " m³/h"; }, redraw);
     var gG = IB.range("ls-g", function (v) { return IB.fmt(Math.pow(10, v), 3) + " sccm"; }, redraw);
@@ -1297,8 +1297,10 @@
     var noil = document.getElementById("ls-noil"); noil.addEventListener("change", redraw);
     var P0 = [[1, 600, 2, 5, 10, 50], [5, 2000, 2.7, 10, 10, 50], [1, 600, 2, 5, 60, 50]];
     presets("sim-loss", function (i) { var p = P0[i]; noil.checked = false; gV.set(p[0]); gQ.set(p[1]); gR.set(p[3]); gD.set(p[4]); gAl.set(p[5]); gG.set(p[2]); });
-    var cv = IB.canvas(document.getElementById("cv-loss"), function (ctx, w, h) {
-      var P = IB.palette();
+    // 장면: 가스 캐비닛 단면. 입자 수는 농도에, 덕트 흐름의 빠르기는 배기량에 비례한다. 재생 시각 now가 그래프의 점과 같다.
+    var S = window.SimKit, rnd = S.rng(5), cast = [], u = 0.52, mixP = 0, ductP = 0, M = null, fresh = true;
+    for (var k = 0; k < 260; k++) cast.push([rnd() * 6.28, rnd() * 6.28, 0.5 + rnd(), 0.5 + rnd(), rnd()]);
+    function model() {
       var V = gV(), Q = gQ(), G = Math.pow(10, gG()) * 60e-6, r = gR() / 100, dl = gD(), al = gAl(), off = noil.checked;
       var C0 = G / Q * 1e6;
       var Qf = Math.max(Q * r, 1e-6), tau = V / Qf * 3600; // s
@@ -1313,13 +1315,89 @@
         var css = g / q * 1e6, a = Math.exp(-q / 3600 / V * dt);
         C = css + (C - css) * a;
       }
+      return { V: V, Q: Q, G: G, r: r, dl: dl, al: al, off: off, C0: C0, Qf: Qf, tau: tau, tmax: tmax, dt: dt, d: d, pk: pk, ta: ta, tIL: tIL };
+    }
+    // 재생: 앞 15 %는 정상, 다음은 지연 구간, 나머지는 그 뒤. 짧은 지연 구간도 보이도록 구간마다 빠르기가 다르다.
+    function clock(m) {
+      if (u < 0.15) return TF * u / 0.15;
+      if (m.off) return TF + (m.tmax - TF) * (u - 0.15) / 0.85;
+      return u < 0.55 ? TF + m.dl * (u - 0.15) / 0.4 : m.tIL + (m.tmax - m.tIL) * (u - 0.55) / 0.45;
+    }
+    function concAt(m, t) { return m.d[Math.min(m.d.length - 1, Math.max(0, Math.round(t / m.dt)))][1]; }
+    function valve(ctx, x, y, col) {
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x - 8, y - 6); ctx.lineTo(x + 8, y + 6); ctx.lineTo(x + 8, y - 6); ctx.lineTo(x - 8, y + 6); ctx.closePath(); ctx.fill();
+      ctx.fillRect(x - 1, y - 11, 2, 11); ctx.fillRect(x - 5, y - 13, 10, 3);
+    }
+    function scene(ctx, x, y, w, h, m, t, P) {
+      var C = concAt(m, t), lost = t >= TF, shut = !m.off && t >= m.tIL, over = C >= m.al, narrow = w < 420, flow = lost ? m.r : 1;
+      S.stage(ctx, x, y, w, h);
+      var cw = w * ((narrow ? 0.24 : 0.36) + (narrow ? 0.17 : 0.12) * (Math.cbrt(m.V) - 0.669) / 1.486) + (narrow ? 40 : 0), ch = h - 100, cx = x + 26, cy = y + h - 18 - ch;
+      var dw = 22, dx = cx + cw * 0.62, dy = y + 26, fx = x + w - (narrow ? 34 : 60), fr = 20;
+      // 덕트와 팬
+      var met = S.mat("metal");
+      ctx.fillStyle = S.alpha(met[1], 0.3); ctx.strokeStyle = met[2]; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(dx, cy); ctx.lineTo(dx, dy); ctx.lineTo(fx - fr + 4, dy); ctx.lineTo(fx - fr + 4, dy + dw); ctx.lineTo(dx + dw, dy + dw); ctx.lineTo(dx + dw, cy); ctx.fill(); ctx.stroke();
+      // 캐비닛
+      ctx.fillStyle = S.alpha(P.bg, 0.75); S.rrect(ctx, cx, cy, cw, ch, 5); ctx.fill();
+      ctx.fillStyle = S.alpha(P.bad, Math.min(0.32, 0.16 * C / m.al)); ctx.fill();
+      ctx.strokeStyle = met[2]; ctx.lineWidth = 3; ctx.stroke();
+      ctx.fillStyle = P.bg; ctx.fillRect(dx + 1, cy - 3, dw - 2, 6);
+      ctx.fillStyle = P.bg; ctx.fillRect(cx - 3, cy + ch - 34, 6, 22);   // 흡기 루버
+      for (var l = 0; l < 4; l++) { ctx.fillStyle = met[2]; ctx.fillRect(cx - 4, cy + ch - 34 + l * 6.5, 8, 2); }
+      // 실린더, 밸브, 배관
+      var bw = Math.min(34, cw * 0.27), bh = ch * 0.56, bx = cx + 16, by = cy + ch - 6 - bh, py = by - 20, vx = bx + bw / 2 + Math.max(22, cw * 0.24), lx = Math.min(cx + cw - 12, vx + 26);
+      S.block(ctx, bx, by, bw, bh, "nitride", { r: 9 }); S.block(ctx, bx + bw / 2 - 5, by - 9, 10, 10, "metal");
+      ctx.strokeStyle = met[2]; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx + bw / 2, by - 8); ctx.lineTo(bx + bw / 2, py); ctx.lineTo(cx + cw + 16, py); ctx.stroke();
+      valve(ctx, vx, py, shut ? P.ok : P.bad);
+      // 누출 기체: 상자 안 입자 수 ∝ 농도(경보 농도 = 90개)
+      var n = Math.min(cast.length, 90 * C / m.al);
+      for (var i = 0; i < n; i++) {
+        var q = cast[i], a = Math.min(1, n - i);
+        var ux = Math.abs((q[0] + mixP * q[2] * 0.4) % 2 - 1), uy = Math.abs((q[1] + mixP * q[3] * 0.33) % 2 - 1);
+        ctx.fillStyle = S.alpha(P.bad, 0.75 * a); ctx.beginPath(); ctx.arc(cx + 6 + ux * (cw - 12), cy + 6 + uy * (ch - 12), 2, 0, 6.2832); ctx.fill();
+      }
+      if (!shut) { S.glow(ctx, lx, py, 17, P.bad, 0.75); S.arrow(ctx, lx, py + 3, lx + 3, py + 24, { color: P.bad, width: 1.8 }); }
+      // 덕트 안: 공기 줄무늬(배기량)와 섞여 나가는 가스
+      var L1 = cy - dy - dw / 2, L2 = fx - fr - dx - dw / 2, LL = L1 + L2;
+      function pos(s, o) { return s < L1 ? [dx + dw / 2 + o, cy - s] : [dx + dw / 2 + s - L1, dy + dw / 2 + o]; }
+      ctx.lineWidth = 1.6; ctx.lineCap = "round";
+      for (i = 0; i < 26; i++) {
+        var s0 = ((cast[i][4] + ductP * (0.9 + 0.2 * cast[i][2] / 1.5)) % 1) * LL, o0 = (cast[i][3] - 1) * 14, len = 3 + 15 * flow, A = pos(s0, o0), B = pos(Math.min(LL, s0 + len), o0);
+        if ((s0 < L1) !== (s0 + len < L1)) continue;
+        ctx.strokeStyle = S.alpha(P.air, 0.35 + 0.45 * flow); ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+      }
+      var nd = Math.min(60, 26 * C / m.al);
+      for (i = 0; i < nd; i++) { var z = cast[60 + i], D = pos(((z[4] + ductP) % 1) * LL, (z[3] - 1) * 15); ctx.fillStyle = S.alpha(P.bad, 0.85); ctx.beginPath(); ctx.arc(D[0], D[1], 1.9, 0, 6.2832); ctx.fill(); }
+      if (flow > 0.02) S.arrow(ctx, cx - 22, cy + ch - 23, cx - 22 + 14 + 8 * flow, cy + ch - 23, { color: P.air, width: 1 + 1.6 * flow });
+      // 팬
+      var fy = dy + dw / 2;
+      ctx.fillStyle = S.alpha(met[0], 0.9); ctx.strokeStyle = lost ? P.bad : met[2]; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, 6.2832); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = lost ? P.bad : P.air;
+      for (i = 0; i < 5; i++) { var an = i * 1.2566 + ductP * 26; ctx.save(); ctx.translate(fx, fy); ctx.rotate(an); ctx.beginPath(); ctx.ellipse(9, 0, 8, 3.6, 0.5, 0, 6.2832); ctx.fill(); ctx.restore(); }
+      // 상태판
+      var px = cx + cw + (narrow ? 24 : 40), pw = x + w - 12 - px, ly = dy + dw + 24, o = { size: 12, color: P.text, baseline: "middle", align: "left" };
+      S.text(ctx, "t = " + Math.round(t) + " s", px, ly, { size: 13, weight: 700, color: P.dim, baseline: "middle", align: "left" });
+      S.text(ctx, IB.fmt(C, 3) + " ppm", px, ly + 24, { size: narrow ? 19 : 24, weight: 750, color: over ? P.bad : P.text, baseline: "middle", align: "left" });
+      var rows = [[lost ? P.bad : P.ok, lost ? "팬 정지, 배기 " + Math.round(m.r * 100) + " %" : "배기 팬 정상"],
+        [m.off ? P.faint : shut ? P.bad : lost ? P.warn : P.ok, m.off ? "인터록 없음" : shut ? "인터록 작동" : lost ? "지연 " + Math.min(m.dl, Math.floor(t - TF)) + " / " + m.dl + " s" : "압력 스위치 대기"],
+        [shut ? P.ok : P.bad, shut ? "밸브 닫힘, 누출 끊김" : "밸브 열림, 누출 중"]];
+      rows.forEach(function (R, j) { var ry = ly + 54 + j * 23; S.ball(ctx, px + 6, ry, 5, R[0], { glow: 0.3 }); S.text(ctx, narrow ? R[1].replace("팬 정지, ", "").replace(", 누출 끊김", "").replace(", 누출 중", "") : R[1], px + 18, ry, o); });
+      if (!narrow && pw > 200) S.text(ctx, "가스 캐비닛 " + m.V.toFixed(1) + " m³, 누출 " + IB.fmt(m.G / 60e-6, 3) + " sccm", px, y + h - 26, { size: 11.5, color: P.dim, baseline: "middle", align: "left" });
+    }
+    var cv = IB.canvas(document.getElementById("cv-loss"), function (ctx, w, h) {
+      var P = IB.palette(), m = M || (M = model()), t = clock(m), sh = Math.round(h * (w < 460 ? 0.52 : 0.56)), C0 = m.C0, pk = m.pk, ta = m.ta, al = m.al, dl = m.dl, off = m.off, r = m.r, tau = m.tau, Qf = m.Qf, G = m.G;
+      scene(ctx, 8, 8, w - 16, sh - 8, m, t, P);
       var ymax = Math.max(pk, al, C0) * 1.2;
-      IB.chart(ctx, box(w, h), {
-        x: [0, tmax], y: [0, ymax], xLabel: "시간 (s)", yLabel: "인클로저 농도 (ppm)",
-        series: [{ data: d, color: P.bad, width: 2.6 }],
+      IB.chart(ctx, { x: 58, y: sh + 14, w: w - 58 - 18, h: h - sh - 14 - 46 }, {
+        x: [0, m.tmax], y: [0, ymax], xLabel: "시간 (s)", yLabel: "농도 (ppm)", yTicks: 4,
+        series: [{ data: m.d, color: P.bad, width: 2.6 }],
+        bands: off ? [] : [{ x0: TF, x1: m.tIL, color: S.alpha(P.warn, 0.16) }],
         hlines: [{ y: al, color: P.warn, label: "경보" }],
-        vlines: [{ x: TF, color: P.faint }].concat(off ? [] : [{ x: tIL, color: P.faint, dash: [2, 3] }])
+        vlines: [{ x: TF, color: P.faint }].concat(off ? [] : [{ x: m.tIL, color: P.faint, dash: [2, 3] }]),
+        points: [{ x: t, y: concAt(m, t), color: P.bad, r: 5 }]
       });
+      if (!fresh) return;
+      fresh = false;
       IB.stat("o-ls-c0", IB.fmt(C0, 3) + "<small>ppm</small>");
       IB.stat("o-ls-pk", IB.fmt(pk, 3) + "<small>ppm</small>");
       IB.stat("o-ls-ta", ta === null ? "도달 안 함" : (ta < TF ? "정상 운전 중 초과" : IB.fmt(ta - TF, 3) + "<small>s (상실 후)</small>"));
@@ -1327,7 +1405,12 @@
       if (C0 >= al) verdict("o-ls-verdict", "bad", "정상 배기에서도 농도 " + IB.fmt(C0, 3) + " ppm이 경보 농도를 넘는다. 누출 자체를 고쳐야 한다(배기는 누출을 희석할 뿐 없애지 않는다).");
       else if (ta !== null) verdict("o-ls-verdict", "bad", "배기 상실 " + IB.fmt(ta - TF, 3) + "초 뒤 경보 농도를 넘는다. " + (off ? "인터록이 없으면 농도는 " + IB.fmt(G / Qf * 1e6, 3) + " ppm을 향해 계속 오른다." : "인터록 지연(" + dl + " s)을 줄이거나 잔류 배기를 확보해야 한다."));
       else verdict("o-ls-verdict", "ok", "최고 " + IB.fmt(pk, 3) + " ppm으로 경보 농도 아래에서 멈춘다. 인터록이 " + dl + "초 안에 누출원을 끊었다.");
-    }, { aspect: 0.58, minHeight: 260, maxHeight: 400 });
+    }, { height: function (w) { return w < 460 ? 560 : 520; } });
+    S.animate(cv, function (dt) {
+      u = (u + dt / 14) % 1;
+      var fl = clock(M) < TF ? 1 : M.r;
+      mixP += dt * (0.35 + 0.9 * fl); ductP += dt * 0.55 * fl;
+    });
   })();
 })();
 </script>
