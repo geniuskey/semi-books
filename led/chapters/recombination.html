@@ -547,7 +547,7 @@ td.up { color: var(--bad); font-weight: 700; } td.dn { color: var(--ok); font-we
         <div class="stat"><span class="k">피크 이동</span><span class="v" id="ra-o-p">—</span></div>
         <div class="stat"><span class="k">반치폭 전 → 후</span><span class="v" id="ra-o-w">—</span></div>
       </div>
-      <div class="sim-note">점선: 처음 발광, 채운 선: 두께 L을 지난 스펙트럼, 회색 선: 투과율 e<sup>−αL</sup>(같은 0–1 축). 흡수 끝 위에서 α는 α₀(InGaN 10⁵, GaAs 10⁴ cm⁻¹)로 둔다(단순화). 해볼 것: ① LX-1 기본값(다른 우물 4개 = 12 nm): T₁ ≈ 0.96, 재활용 후 η<sub>out</sub> ≈ 0.99. 재흡수는 작다. ② 스토크스 이동을 0으로 하면 T₁ ≈ 0.91로 재흡수가 두 배 남짓 커진다. ③ GaAs, L = 10 µm: T₁ ≈ 0.02로 거의 다 흡수되고 피크가 약 10 nm 장파장으로 밀린다. IQE 0.99면 재활용으로 η<sub>out</sub> ≈ 0.64까지 되살아나지만 0.5면 0.03, 나머지는 열이 된다.</div>
+      <div class="sim-note">위 장면은 발광 스펙트럼에서 뽑은 광자들이 두께 L을 지나는 모습이다. 물결 색은 파장 차이를 과장한 것(보라 쪽이 짧은 파장)이고, 흡수된 광자는 IQE 확률로 다시 빛이 되거나(고리) 열로 사라진다(붉은 번쩍임). 아래 점선은 처음 발광, 채운 선은 L을 지난 스펙트럼, 회색 선은 투과율 e<sup>−αL</sup>(같은 0–1 축)이다. 장면에서는 재방출 광자도 앞으로만 나가게 그렸고, 읽음값은 모델 식이다. 흡수 끝 위에서 α는 α₀(InGaN 10⁵, GaAs 10⁴ cm⁻¹)로 둔다(단순화). 해볼 것: ① LX-1 기본값(다른 우물 4개 = 12 nm): T₁ ≈ 0.96, 재활용 후 η<sub>out</sub> ≈ 0.99. 재흡수는 작다. ② 스토크스 이동을 0으로 하면 T₁ ≈ 0.91로 재흡수가 두 배 남짓 커진다. ③ GaAs, L = 10 µm: T₁ ≈ 0.02로 거의 다 흡수되고 피크가 약 10 nm 장파장으로 밀린다. IQE 0.99면 재활용으로 η<sub>out</sub> ≈ 0.64까지 되살아나지만 0.5면 0.03, 나머지는 열이 된다.</div>
     </div>
   </section>
 
@@ -1233,16 +1233,54 @@ function hash1(i) { var v = Math.sin(i * 127.1 + 3.7) * 43758.5453; return v - M
     LD.stat("ra-o-p", (r.after.peakNm - r.before.peakNm >= 0 ? "+" : "") + (r.after.peakNm - r.before.peakNm).toFixed(1) + " nm");
     LD.stat("ra-o-w", r.before.fwhmNm.toFixed(1) + " → " + r.after.fwhmNm.toFixed(1) + " nm");
   }
-  cv = LD.canvas(document.getElementById("ra-cv"), function (ctx) {
-    var P = LD.palette(), r = cur(), lo = mat === "ingan" ? 400 : 820, hi = mat === "ingan" ? 510 : 920;
+  // 장면: 왼쪽에서 들어온 발광 스펙트럼의 광자들이 두께 L을 지난다. 광자마다 파장을 스펙트럼에서 뽑고, 흡수 깊이는 α(E)에서 뽑는다. IQE 확률로 다시 빛이 된다
+  var K = window.SimKit, rnd = K.rng(12), ph = [], fx = [], due = 0, st = null, key = "";
+  function phCol(l) { var u = mat === "ingan" ? K.clamp((l - 425) / 50, 0, 1) : K.clamp((l - 850) / 40, 0, 1); return mat === "ingan" ? K.mix("#7a5cff", "#38d0ff", u) : K.mix("#ffb14d", "#ff3b2f", u); }   // 색 차이를 과장
+  function setup() {
+    var k = [mat, gL(), gS(), gU(), gQ()].join("|"); if (k === key) return st; key = k;
+    var r = cur(), cdf = [], s = 0, i; for (i = 0; i < r.E.length; i++) { s += r.I0[i]; cdf.push(s); } st = { r: r, cdf: cdf, sum: s }; ph = []; fx = []; for (i = 0; i < 260; i++) adv(0.03); return st;
+  }
+  function pick(q) {   // 파장과 다음 흡수까지의 거리(두께 단위)
+    var u = rnd() * st.sum, lo = 0, hi = st.cdf.length - 1; while (lo < hi) { var m = (lo + hi) >> 1; if (st.cdf[m] < u) lo = m + 1; else hi = m; }
+    q.l = SP_HC / st.r.E[lo]; var tr = st.r.tr[lo]; q.free = tr > 0.999999 ? 99 : -Math.log(1 - rnd()) / -Math.log(Math.max(1e-300, tr));
+  }
+  function adv(dt) {
+    due += dt * 9; while (due > 1) { due -= 1; var q = { x: -0.28, y: 0.08 + 0.84 * rnd(), re: 0, tr: 0, d: 1 }; pick(q); ph.push(q); }
+    if (fx.length > 70) fx.splice(0, fx.length - 70); fx = fx.filter(function (e) { e.t += dt; return e.t < 0.8; });
+    ph = ph.filter(function (q) {
+      var s = dt * 0.34 * q.d; q.x += s; q.tr += dt;
+      if (q.d > 0 ? q.x > 1.3 : q.x < -0.3) return false;
+      if (q.x > 0 && q.x < 1) { q.free -= Math.abs(s); if (q.free < 0) { if (rnd() < gQ()) { fx.push({ x: q.x, y: q.y, t: 0, k: 1 }); q.re = 1; pick(q); } else { fx.push({ x: q.x, y: q.y, t: 0, k: 0 }); return false; } } }
+      return true;
+    });
+  }
+  function wave(ctx, x, y, c, d, W) { ctx.strokeStyle = c; ctx.lineWidth = 1.9; ctx.lineCap = "round"; ctx.beginPath(); for (var s = 0; s <= 22; s++) ctx[s ? "lineTo" : "moveTo"](x - d * s, y + 3.4 * Math.sin(s * 1.05 - x * 0.35) * Math.sin(Math.PI * s / 22)); ctx.stroke(); }
+  cv = LD.canvas(document.getElementById("ra-cv"), function (ctx, w, h) {
+    var P = LD.palette(), sd = setup(), r = sd.r, lo = mat === "ingan" ? 400 : 820, hi = mat === "ingan" ? 510 : 920, nar = w < 460, sh = nar ? 206 : 220;
+    var x0 = 8, y0 = 8, sw = w - 16, H = sh - 8, xa = x0 + sw * 0.2, xb = x0 + sw * 0.8, W = xb - xa, yt = y0 + 34, yb = y0 + H - 30;
+    K.stage(ctx, x0, y0, sw, H, "vacuum");
+    // 층: InGaN은 우물 줄무늬, GaAs는 두꺼운 벌크
+    var gm = K.mat(mat === "ingan" ? "gan" : "metal"), g = ctx.createLinearGradient(xa, 0, xb, 0); g.addColorStop(0, K.mix(gm[0], "#141a33", 0.62)); g.addColorStop(1, K.mix(gm[1], "#141a33", 0.7)); K.rrect(ctx, xa, yt, W, yb - yt, 3); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = gm[2]; ctx.lineWidth = 1.2; ctx.stroke();
+    if (mat === "ingan") for (var i = 0; i < 4; i++) { ctx.fillStyle = "rgba(120,150,255,.3)"; ctx.fillRect(xa + W * (0.125 + i * 0.25) - W * 0.05, yt, W * 0.1, yb - yt); }
+    K.arrow(ctx, xa + (nar ? 8 : 0), yb + 13, xb - (nar ? 16 : 0), yb + 13, { color: "#9fb0d4", width: 1.1, both: true, head: 6 });
+    K.text(ctx, "L = " + LD.si(Math.pow(10, gL()) * 1e-6, "m", 3), (xa + xb) / 2, yb + 13, { size: 11.5, weight: 700, color: "#fff", align: "center", baseline: "middle", halo: "#0b1224", haloWidth: 7 });
+    ctx.save(); K.rrect(ctx, x0, y0, sw, H, 10); ctx.clip();
+    fx.forEach(function (e) { var a = 1 - e.t / 0.8, px = xa + e.x * W, py = yt + e.y * (yb - yt); if (e.k) { K.glow(ctx, px, py, 16, "#9fd0ff", 0.8 * a); ctx.strokeStyle = K.alpha("#dff0ff", a); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(px, py, 4 + e.t * 16, 0, 7); ctx.stroke(); } else K.glow(ctx, px, py, 18, "#ff4a30", a); });
+    ph.forEach(function (q) { wave(ctx, xa + q.x * W, yt + q.y * (yb - yt), phCol(q.l), q.d); });
+    ctx.restore();
+    K.text(ctx, "처음 발광", x0 + 10, y0 + 17, { size: 11.5, weight: 700, color: "#dfe8fb", align: "left", baseline: "middle" });
+    K.text(ctx, "투과·재방출", x0 + sw - 10, y0 + 17, { size: 11.5, weight: 700, color: "#dfe8fb", align: "right", baseline: "middle" });
+    K.text(ctx, "흡수 → 재방출(고리) 또는 열(붉은 점)", (xa + xb) / 2, y0 + 17, { size: 11, color: "#aebcd8", align: "center", baseline: "middle" });
+    var cap = "T_1 " + r.T1.toFixed(3); K.text(ctx, cap, x0 + 10, yb + 14, { size: 12, weight: 700, color: "#fff", align: "left", baseline: "middle" }); K.text(ctx, "η_{out} " + r.out.toFixed(3), x0 + sw - 10, yb + 14, { size: 12, weight: 700, color: "#fff", align: "right", baseline: "middle" });
     var a = [], b = [], t = [];
-    for (var i = r.E.length - 1; i >= 0; i--) { var l = SP_HC / r.E[i]; if (l < lo || l > hi) continue; a.push([l, r.I0[i]]); b.push([l, r.It[i] * r.scale]); t.push([l, r.tr[i]]); }
+    for (i = r.E.length - 1; i >= 0; i--) { var l = SP_HC / r.E[i]; if (l < lo || l > hi) continue; a.push([l, r.I0[i]]); b.push([l, r.It[i] * r.scale]); t.push([l, r.tr[i]]); }
     var col = mat === "ingan" ? LD.led.wlCSS(450) : P.light;
-    LD.chart(ctx, null, { x: [lo, hi], y: [0, 1.08], xLabel: "파장 λ (nm)", yLabel: "세기 · 투과율",
-      series: [{ data: t, color: P.faint, width: 1.6, label: "e^{−αL}" }, { data: a, color: P.dim, width: 1.4, dash: [5, 4], label: "처음 발광" },
+    LD.chart(ctx, { x: 54, y: sh + 34, w: w - 72, h: h - sh - 34 - 44 }, { x: [lo, hi], y: [0, 1.08], xLabel: "파장 λ (nm)", yLabel: "세기 · 투과율",
+      series: [{ data: t, color: P.faint, width: 1.6, label: "e^{−αL}" }, { data: a, color: P.dim, width: 1.6, dash: [5, 4], label: "처음 발광" },
         { data: b, color: col, width: 2.6, fill: LD.alpha(col, 0.25), label: "L을 지난 뒤" }],
-      vlines: [{ x: SP_HC / r.Ea, color: P.srh, dash: [3, 3], label: "흡수 끝" }], legend: "tl" });
-  }, { aspect: 0.55, maxHeight: 360, minHeight: 240 });
+      vlines: [{ x: SP_HC / r.Ea, color: P.srh, dash: [3, 3], label: "흡수 끝" }], legend: "above" });
+  }, { height: function (w) { return w < 460 ? 470 : 480; } });
+  K.animate(cv, function (dt) { setup(); adv(Math.min(0.05, dt)); });
   readout();
 })();
 

@@ -110,7 +110,7 @@
         <div class="sim-view"><canvas id="dh-cv" class="game-cv"></canvas></div>
         <div class="sim-controls">
           <div class="ctrl-row"><button class="btn primary sm" id="dh-go">새 판 시작</button><button class="btn sm" id="dh-give">포기 (전부 보기)</button></div>
-          <div class="info-box" id="dh-info">“새 판 시작”을 누르자.</div>
+          <div class="info-box" id="dh-info">지금은 정답이 보이는 예시 판이다. 돋보기가 어떤 규칙을 어긴 곳을 짚는지 익힌 뒤 “새 판 시작”을 누르자.</div>
         </div>
       </div>
       <div class="sim-readout">
@@ -345,8 +345,8 @@
   /* ================================================== 3. DRC 찾기 */
   (function () {
     var cell = null, rs = [], marks = [], found = [], miss = 0, tLeft = 0, timer = null, playing = false, tr = null, cv, msg = document.getElementById("dh-info");
-    function mutate(base) {
-      var r = base.map(function (q) { return Object.assign({}, q); }), rnd = Math.random;
+    function mutate(base, rand) {
+      var r = base.map(function (q) { return Object.assign({}, q); }), rnd = rand || Math.random;
       var ops = [
         function () { var x = r.filter(function (q) { return q.l === "po" && q.y1 - q.y0 > 800; }); if (!x.length) return 0; x[0].y0 += 40 + Math.round(rnd() * 3) * 5; return 1; },   // 엔드캡
         function () { var x = r.filter(function (q) { return q.l === "m1" && /A|B/.test(q.net || ""); }); if (!x.length) return 0; var q = x[Math.floor(rnd() * x.length)]; q.x1 += 40; return 1; },   // M1 간격
@@ -366,7 +366,38 @@
       viol.forEach(function (v) { var m = C.util.grow(v.mark, 25), hit = g.filter(function (q) { return C.util.ov(q.box, m); })[0]; if (hit) { hit.v.push(v); hit.box = { x0: Math.min(hit.box.x0, m.x0), y0: Math.min(hit.box.y0, m.y0), x1: Math.max(hit.box.x1, m.x1), y1: Math.max(hit.box.y1, m.y1) }; } else g.push({ box: m, v: [v] }); });
       return g;
     }
+    // 첫 화면: 정답이 보이는 예시 판. 위반을 하나씩 짚으며 어떤 규칙인지 보여 준다
+    var SK = window.SimKit, demo = true, tick = 0;
+    function example() {
+      var names = Object.keys(C.CELLS), rnd = SK.rng(8); cell = C.CELLS[names[Math.min(2, names.length - 1)]];
+      for (var t = 0; t < 200; t++) { rs = mutate(cell.rects, rnd); marks = groups(C.drc(rs)); var ids = marks.map(function (g) { return g.v[0].id; }); if (marks.length >= 3 && marks.length <= 4 && ids.every(function (q, i) { return ids.indexOf(q) === i; })) break; }
+      found = marks.map(function () { return false; });
+    }
+    function wrap(ctx, s, x, y, wmax, o) { var ws = s.split(" "), ln = "", n = 0; ws.concat([null]).forEach(function (q) { var t = q == null ? null : ln ? ln + " " + q : q; if (t != null && SK.textWidth(ctx, t, o) <= wmax) { ln = t; return; } if (ln) SK.text(ctx, ln, x, y + n++ * (o.size + 6), o); ln = q || ""; }); return y + n * (o.size + 6); }
+    function legend(ctx, P) {
+      SK.text(ctx, cell.name, 16, 26, { size: 15, weight: 750, color: P.text, align: "left", baseline: "middle" });
+      C.LAYERS.filter(function (l) { return rs.some(function (q) { return q.l === l.key; }); }).forEach(function (l, i) { var y = 56 + i * 25, c = l.key === "co" ? (PB.isDark() ? "#dee2e6" : "#343a40") : l.color; SK.rrect(ctx, 16, y - 8, 22, 16, 3); ctx.fillStyle = SK.alpha(c, 0.45); ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 1.4; ctx.stroke(); SK.text(ctx, l.name, 46, y, { size: 12, color: P.dim, align: "left", baseline: "middle" }); });
+    }
+    function guide(ctx, w, h, P) {
+      var nar = w < 460, k = Math.floor(tick / 2.8) % marks.length, g = marks[k], v = g.v[0], bx = tr.X(g.box.x0), by = tr.Y(g.box.y1), bw = (g.box.x1 - g.box.x0) * tr.k, bh = (g.box.y1 - g.box.y0) * tr.k, cx = bx + bw / 2, cy = by + bh / 2;
+      SK.glow(ctx, cx, cy, Math.max(bw, bh) * (0.9 + 0.1 * Math.sin(tick * 5)), P.bad, 0.35); ctx.strokeStyle = P.bad; ctx.lineWidth = 3.2; ctx.strokeRect(bx - 3, by - 3, bw + 6, bh + 6);
+      // 돋보기: 같은 레이아웃을 그 자리만 크게
+      var R = nar ? 56 : 80, lx = w - R - (nar ? 10 : 16), ly = nar ? 100 : 132, half = Math.max(g.box.x1 - g.box.x0, g.box.y1 - g.box.y0) * 0.62, mx = (g.box.x0 + g.box.x1) / 2, my = (g.box.y0 + g.box.y1) / 2;
+      ctx.strokeStyle = SK.alpha(P.bad, 0.7); ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(bx + bw + 3, cy); ctx.lineTo(lx - R, ly + 8); ctx.stroke(); ctx.setLineDash([]);
+      ctx.save(); ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.fillStyle = P.bg; ctx.fill(); ctx.clip(); C.drawLayout(ctx, rs, { x: lx - R, y: ly - R, w: 2 * R, h: 2 * R }, { view: { x0: mx - half, y0: my - half, x1: mx + half, y1: my + half }, pad: 0 }); ctx.restore();
+      ctx.strokeStyle = P.bad; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.stroke();
+      SK.badge(ctx, "예시 판", nar ? 40 : w - 96, 24, { size: 12, weight: 700, bg: P.accent, fg: PB.isDark() ? "#14101f" : "#fff" });
+      if (nar) { SK.badge(ctx, v.id + "  " + v.rule.desc, w / 2, h - 18, { size: 11.5, weight: 700, fg: P.bad, border: P.bad }); return; }
+      var tx = w - 178, y = ly + R + 28; SK.text(ctx, v.id, tx, y, { size: 15, weight: 750, mono: true, color: P.bad, align: "left", baseline: "middle" });
+      y = wrap(ctx, v.rule.desc, tx, y + 24, 166, { size: 12.5, weight: 650, color: P.text, align: "left", baseline: "middle" }); wrap(ctx, v.msg, tx, y + 4, 166, { size: 12, color: P.dim, align: "left", baseline: "middle" });
+      marks.forEach(function (_, i) { ctx.fillStyle = i === k ? P.bad : SK.alpha(P.dim, 0.35); ctx.beginPath(); ctx.arc(tx + 5 + i * 15, h - 26, 4.5, 0, 7); ctx.fill(); });
+    }
+    function foundList(ctx, w, P) {
+      var y = 26, tx = w - 178; SK.text(ctx, playing ? "찾은 위반" : "위반 목록", tx, y, { size: 13, weight: 700, color: P.text, align: "left", baseline: "middle" }); y += 30;
+      marks.forEach(function (g, i) { if (playing && !found[i]) { SK.text(ctx, "?", tx, y, { size: 14, weight: 750, mono: true, color: P.faint, align: "left", baseline: "middle" }); y += 30; return; } SK.text(ctx, g.v[0].id, tx, y, { size: 13, weight: 750, mono: true, color: found[i] ? P.ok : P.bad, align: "left", baseline: "middle" }); y = wrap(ctx, g.v[0].rule.desc, tx, y + 19, 166, { size: 12, color: P.dim, align: "left", baseline: "middle" }) + 10; });
+    }
     function start() {
+      demo = false;
       var names = Object.keys(C.CELLS); cell = C.CELLS[names[Math.floor(Math.random() * names.length)]];
       for (var t = 0; t < 30; t++) { rs = mutate(cell.rects); marks = groups(C.drc(rs)); if (marks.length >= 2 && marks.length <= 5) break; }
       found = marks.map(function () { return false; }); miss = 0; tLeft = 60; playing = true;
@@ -379,7 +410,7 @@
     document.getElementById("dh-give").addEventListener("click", function () { if (playing) end(false); });
     cv = PB.canvas("#dh-cv", function (ctx, w, h) {
       var P = PB.palette();
-      if (!cell) { ctx.fillStyle = P.dim; ctx.font = PB.font(14); ctx.textAlign = "center"; ctx.fillText("새 판 시작을 눌러라", w / 2, h / 2); return; }
+      if (!cell) example();
       var show = marks.filter(function (_, i) { return found[i] || !playing; }).map(function (g, i) { return g; });
       tr = C.drawLayout(ctx, rs, { x: 0, y: 0, w: w, h: h }, { view: { x0: -70, y0: -110, x1: cell.w + 70, y1: cell.h + 120 }, boundary: { x0: 0, y0: 0, x1: cell.w, y1: cell.h } });
       marks.forEach(function (g, i) {
@@ -388,10 +419,14 @@
         ctx.strokeRect(tr.X(g.box.x0), tr.Y(g.box.y1), (g.box.x1 - g.box.x0) * tr.k, (g.box.y1 - g.box.y0) * tr.k); ctx.setLineDash([]);
         ctx.fillStyle = found[i] ? P.ok : P.bad; ctx.font = PB.font(11, true, 700); ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText(g.v[0].id, tr.X(g.box.x0), tr.Y(g.box.y1) - 2);
       });
+      if (w >= 460) legend(ctx, P);
+      if (demo) { guide(ctx, w, h, P); return; }
+      if (w >= 460) foundList(ctx, w, P);
       PB.stat("dh-o-t", playing ? small(tLeft, "초") : "—");
       PB.stat("dh-o-f", small(found.filter(Boolean).length + " / " + marks.length, ""));
       PB.stat("dh-o-p", small(score(), "점"));
     }, { aspect: 1.05, minHeight: 360, maxHeight: 540 });
+    SK.animate(cv, function (dt) { if (demo) tick += dt; });
     document.getElementById("dh-cv").addEventListener("click", function (e) {
       if (!playing || !tr) return; var b = this.getBoundingClientRect(), p = tr.inv(e.clientX - b.left, e.clientY - b.top), hit = -1;
       marks.forEach(function (g, i) { if (!found[i] && p[0] >= g.box.x0 && p[0] <= g.box.x1 && p[1] >= g.box.y0 && p[1] <= g.box.y1) hit = i; });

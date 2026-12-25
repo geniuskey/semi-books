@@ -116,7 +116,7 @@
         <div class="stat"><span class="k">마스크 바닥의 열린 폭</span><span class="v" id="fc-o-o">—</span></div>
         <div class="stat"><span class="k">깊이</span><span class="v" id="fc-o-d">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① Ar 이온 밀링으로 시작한다. 시간 60쯤 모서리에 약 60°의 빗면이 생기고, 마스크 가장 얇은 곳이 가운데보다 10 nm 가까이 얇다. ② 시간 120을 넘기면 패싯이 마스크 바닥에 닿아 열린 폭이 30에서 40 nm로 넓어진다. 패싯이 CD를 먹었다. ③ EB-20 레시피로 바꿔 같은 시간을 깎는다. 마스크는 훨씬 덜 닳고(선택비), 모서리만 몇 nm 둥글어진다. 스퍼터 성분(<code>sp</code>)이 작고 화학 성분이 크기 때문이다. (모델: 폭 80 nm 주기, 탄소 40 nm / 산화막 90 nm. Ar 레시피의 탄소 스퍼터 수율을 0.2로 낮췄다. 패싯 각은 마스크 두께가 최대의 15%와 85%인 점을 이은 기울기.)</div>
+      <div class="sim-note">페이지를 열면 Ar 이온 밀링을 시간 140까지 미리 깎아 둔다. 시간 손잡이로 되감아 본다. 표면의 색은 그 기울기에서 이온 하나가 떼어 내는 양이고, 오른쪽 위 곡선과 같은 색이다. 가장 밝은 65° 근처의 면이 가장 빨리 물러나므로 모서리는 그 각의 빗면으로 바뀐다. 실선은 처음 윤곽, 점선은 지난 윤곽이다. 해볼 것: ① 시간 60쯤으로 되감는다. 모서리에 약 60°의 빗면이 생기고, 마스크 가장 얇은 곳이 가운데보다 10 nm 가까이 얇다. ② 시간 120을 넘기면 패싯이 마스크 바닥에 닿아 열린 폭이 30에서 40 nm 이상으로 넓어진다. 패싯이 CD를 먹었다. ③ EB-20 레시피로 바꿔 같은 시간을 깎는다(몇 초 걸린다). 마스크는 훨씬 덜 닳고(선택비), 모서리만 몇 nm 둥글어진다. 스퍼터 성분(<code>sp</code>)이 작고 화학 성분이 커서 곡선이 평평하기 때문이다. (모델: 폭 80 nm 주기, 탄소 40 nm / 산화막 90 nm. Ar 레시피의 탄소 스퍼터 수율을 0.2로 낮췄다. 패싯 각은 마스크 두께가 최대의 15%와 85%인 점을 이은 기울기.)</div>
     </div>
 
     <p>패싯은 두 가지 값을 치르게 한다. 하나는 <strong>마스크 예산</strong>이다. 가장 얇은 곳이 먼저 바닥나므로 예산은 가운데가 아니라 모서리로 세워야 한다. 다른 하나는 <strong>CD</strong>다. 패싯이 마스크 바닥까지 내려오면 마스크의 열린 폭이 넓어지고, 그 아래 대상막의 윗 폭도 따라 넓어진다. 또 패싯은 이온을 반사하는 거울이다. 패싯에서 튄 이온은 반대편 측벽의 어느 깊이를 때리는데, 그것이 <a href="bowing.html">11장</a> 보잉의 주된 원인 가운데 하나다.</p>
@@ -441,9 +441,10 @@
 
   /* ---------------------------------------------------------- 2. 패싯 */
   (function () {
-    const TEND = 140;
-    let R = null;
-    const recSel = EB.seg("fc-rec", () => R.reset());
+    const TEND = 140, SK = window.SimKit;
+    let R = null, log = [], clock = 0.6, armed = true;
+    const frac = (v) => v - Math.floor(v);
+    const recSel = EB.seg("fc-rec", () => { armed = false; R.reset(); R.play(); });
     const setT = slider("fc-t", TEND);
     function facetAngle(s) {
       const t = [];
@@ -456,35 +457,101 @@
     }
     function readout(s) {
       const m = ET.measure(s, { x: 40 }), fa = facetAngle(s);
+      if (!log.length || s.t > log[log.length - 1][0] + 0.8) log.push([s.t, m.maskMax, m.maskLeft, m.maskOpen]);
       EB.stat("fc-o-m", f1(m.maskMax) + " / " + f1(m.maskLeft) + "<small>nm</small>");
       EB.stat("fc-o-f", isFinite(fa) ? fa.toFixed(0) + "°" : "<small>아직 없다</small>");
       EB.stat("fc-o-o", sp(f1(m.maskOpen) + "<small>nm</small>", m.maskOpen > 32 ? "bad-t" : "ok-t"));
       EB.stat("fc-o-d", f1(m.depth) + "<small>nm</small>");
     }
+    // 단면을 전자현미경 사진처럼 입체로 칠한다(셀 값은 그대로, 가장자리만 매끈하게). s가 바뀐 때만 다시 칠한다
+    function relief(s, o) {
+      const k = o.k || 3, W = s.W, H = s.H, N = W * H, key = [s.t, s.steps, SK.isDark(), o.tag].join();
+      if (s._rel && s._relKey === key) return s._rel;
+      const occ = new Float32Array(N), bl = new Float32Array(N), tmp = new Float32Array(N), col = new Float32Array(N * 3), has = new Uint8Array(N), C = {}, film = ET.parseColor(o.film || "#e08a3c");
+      for (let c = 0; c < N; c++) { const m = s.mat[c]; if (!m) continue; occ[c] = s.phi[c]; has[c] = 1; const q = C[m] || (C[m] = ET.parseColor((o.colors && o.colors[ET.MAT[m].key]) || ET.matColor(ET.MAT[m].key))), f = Math.min(0.9, s.poly[c]); for (let i = 0; i < 3; i++) col[c * 3 + i] = q[i] + (film[i] - q[i]) * f; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 0; for (let d = -3; d <= 3; d++) v += occ[y * W + ((x + d) % W + W) % W]; tmp[y * W + x] = v / 7; }
+      for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) { let v = 0; for (let d = -3; d <= 3; d++) { const j = y + d; v += j < 0 ? 0 : tmp[Math.min(H - 1, j) * W + x]; } bl[y * W + x] = v / 7; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = y * W + x; if (has[c]) continue; for (const [a, b] of [[0, 1], [-1, 0], [1, 0], [0, -1], [1, 1], [-1, 1]]) { const j = y + b; if (j < 0 || j >= H) continue; const e = j * W + ((x + a) % W + W) % W; if (s.mat[e]) { for (let i = 0; i < 3; i++) col[c * 3 + i] = col[e * 3 + i]; break; } } }
+      const cv = s._rel || document.createElement("canvas"); cv.width = W * k; cv.height = H * k;
+      const g = cv.getContext("2d"), im = g.createImageData(W * k, H * k), D = im.data;
+      for (let j = 0, p = 0; j < H * k; j++) {
+        const v = (j + 0.5) / k - 0.5, y0 = Math.max(0, Math.floor(v)), y1 = Math.min(H - 1, y0 + 1), fy = Math.max(0, v - y0), cy = Math.floor(j / k);
+        for (let i = 0; i < W * k; i++, p += 4) {
+          const u = (i + 0.5) / k - 0.5, x0 = Math.floor(u), fx = u - x0, a = (x0 + W) % W, b = (x0 + 1) % W;
+          const w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy, A = y0 * W, B = y1 * W;
+          const q = occ[A + a] * w0 + occ[A + b] * w1 + occ[B + a] * w2 + occ[B + b] * w3, al = Math.max(0, Math.min(1, (q - 0.5) * k * 0.8 + 0.5)); if (al <= 0) continue;
+          const z = bl[A + a] * w0 + bl[A + b] * w1 + bl[B + a] * w2 + bl[B + b] * w3, gx = (bl[A + b] - bl[A + a]) * (1 - fy) + (bl[B + b] - bl[B + a]) * fy, gy = (bl[B + a] - bl[A + a]) * (1 - fx) + (bl[B + b] - bl[A + b]) * fx;
+          const edge = Math.max(0, Math.min(1, (1 - z) * 2)), rim = q < 0.86 && z < 0.8 ? 0.3 : 0, sh = 0.86 + edge * (1.7 * gy + 1.1 * gx) + rim + 0.05 * (((i * 7919 + j * 104729 + i * j * 31) % 97) / 97 - 0.5), c = (cy * W + Math.floor(i / k)) * 3;
+          D[p] = col[c] * sh + rim * 60; D[p + 1] = col[c + 1] * sh + rim * 60; D[p + 2] = col[c + 2] * sh + rim * 60; D[p + 3] = 255 * al;
+        }
+      }
+      g.putImageData(im, 0, 0); s._rel = cv; s._relKey = key; return cv;
+    }
+    // 이온 하나가 탄소에서 떼어 내는 양(수직 입사 = 1): 셀 모델이 쓰는 두 수율 곡선을 레시피 비율로 더한 것
+    function yieldOf(deg) {
+      const r = R.s.recipe, m = r.mat.ac, hn = r.neu.flux * r.neu.stick, th = hn / (hn + r.gamma * r.ion.flux), a = m.ie * th, q = deg * Math.PI / 180;
+      return (a * ET.yIE(q) + m.sp * ET.ySP(q)) / (a + m.sp);
+    }
+    const hot = (y) => "rgb(" + SK.cmap("inferno", 0.33 + 0.62 * y / 1.72) + ")";
     const cv = EB.canvas("#fc-cv", (ctx, w, h) => {
       if (!R || !R.s) return;
-      const P = EB.palette(), s = R.s;
-      const v = ET.draw(ctx, { x: 10, y: 12, w: w - 20, h: h - 22 }, s, { x0: 0, x1: 80, y0: 0, y1: 140, keepAspect: true, outline: P.axis, history: true, historyColor: P.accent2 });
-      dash(ctx, v.X(25), v.Y(s.marks.acBot), v.X(25), v.Y(s.marks.acTop - 4), P.faint, [2, 3]);
-      dash(ctx, v.X(55), v.Y(s.marks.acBot), v.X(55), v.Y(s.marks.acTop - 4), P.faint, [2, 3]);
-      txt(ctx, "처음 열린 폭 30 nm", v.X(40), v.Y(s.marks.acTop - 5), P.dim, "center", "bottom", 12);
-      txt(ctx, "t = " + s.t.toFixed(0), v.box.x + 4, v.box.y + 14, P.text, "left", "alphabetic", 12, true);
-    }, { aspect: 0.85, minHeight: 300, maxHeight: 440 });
+      const P = EB.palette(), s = R.s, nar = w < 460, sw = nar ? w - 12 : Math.round(w * 0.6), sh = nar ? 400 : h - 12, x0 = 6, y0 = 6, k = nar ? sw / 104 : (sh - 34) / 140, nx0 = 40 - sw / k / 2, top = y0 + sh - 140 * k + (nar ? 34 : 0), X = (n) => x0 + (n - nx0) * k, Y = (n) => top + n * k;
+      SK.stage(ctx, x0, y0, sw, sh, "vacuum");
+      ctx.save(); SK.rrect(ctx, x0, y0, sw, sh, 10); ctx.clip();
+      const im = relief(s, { colors: { ac: "#7c879c" } }); ctx.imageSmoothingEnabled = true;
+      for (let q = -1; q <= 1; q++) ctx.drawImage(im, X(q * 80) - 0.3, Y(0), 80 * k + 0.6, 140 * k);
+      // 지난 윤곽(점선)과 지금 표면: 표면 색 = 그 기울기에서의 수율
+      s.snaps.forEach((sn, i) => { if (i % 2 && i) return; ctx.strokeStyle = "rgba(190,214,255," + (i ? 0.22 : 0.6) + ")"; ctx.lineWidth = i ? 1 : 1.4; ctx.setLineDash(i ? [2, 3] : [5, 4]); ctx.beginPath(); for (let q = -1; q <= 1; q++) for (let j = 0; j < sn.seg.length; j += 4) { ctx.moveTo(X(q * 80 + sn.seg[j]), Y(sn.seg[j + 1])); ctx.lineTo(X(q * 80 + sn.seg[j + 2]), Y(sn.seg[j + 3])); } ctx.stroke(); }); ctx.setLineDash([]);
+      const seg = ET.contour(s); ctx.lineWidth = 3.4; ctx.lineCap = "round";
+      for (let j = 0; j < seg.length; j += 4) {
+        if (seg[j + 1] > 139.2 && seg[j + 3] > 139.2) continue; // 계산 영역의 바닥선은 표면이 아니다
+        const mx = (seg[j] + seg[j + 2]) / 2, my = (seg[j + 1] + seg[j + 3]) / 2, ix = ((Math.floor(mx) % 80) + 80) % 80, iy = Math.min(139, Math.floor(my)), n = s.normal(ix, iy), a = Math.acos(Math.max(0, Math.min(1, -n[1]))) * 180 / Math.PI;
+        ctx.strokeStyle = hot(yieldOf(a));
+        for (let q = -1; q <= 1; q++) { ctx.beginPath(); ctx.moveTo(X(q * 80 + seg[j]), Y(seg[j + 1])); ctx.lineTo(X(q * 80 + seg[j + 2]), Y(seg[j + 3])); ctx.stroke(); }
+      }
+      // 이온: 거의 수직으로 떨어진다. 맞은 자리의 불꽃 크기 = 수율
+      for (let i = 0; i < 26; i++) {
+        const ph = clock * 0.55 + i * 0.618, f = ph % 1, xn = nx0 + frac(Math.sin(i * 91.7 + Math.floor(ph) * 47.3) * 4375.5) * (sw / k), xm = ((xn % 80) + 80) % 80, ye = ET.surfaceY(s, xm), yy = -14 + (ye + 14) * Math.min(1, f / 0.8), e = f > 0.8 ? (f - 0.8) / 0.2 : 0, px = X(xn), py = Math.max(y0 + 2, Y(yy));
+        if (!e) { const g = ctx.createLinearGradient(0, py - 30, 0, py); g.addColorStop(0, "rgba(160,200,255,0)"); g.addColorStop(1, "rgba(200,225,255,.85)"); ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(px, py - 30); ctx.lineTo(px, py); ctx.stroke(); }
+        else { const nn = s.normal(Math.floor(xm), Math.min(139, Math.floor(ye))), yv = yieldOf(Math.acos(Math.max(0, Math.min(1, -nn[1]))) * 180 / Math.PI); SK.glow(ctx, px, Y(ye), 4 + 9 * yv, "#ffd27a", (1 - e) * 0.9); }
+      }
+      ctx.restore();
+      SK.text(ctx, "t = " + s.t.toFixed(0), x0 + 12, y0 + 17, { size: 14, weight: 750, color: "#fff", align: "left", baseline: "middle" });
+      SK.text(ctx, recSel() === "argon" ? "Ar^{+} 이온" : "이온 + 라디칼(EB-20)", x0 + sw - 12, y0 + 17, { size: 12, weight: 650, color: "#cfe0ff", align: "right", baseline: "middle" });
+      const m = ET.measure(s, { x: 40 }), yb = Y(s.marks.acBot), hO = m.maskOpen / 2, bc = m.maskOpen > 32 ? "#ff8f9c" : "#8ff0c0";
+      SK.arrow(ctx, X(40 - hO), yb, X(40 + hO), yb, { color: bc, width: 2, both: true, head: 7 });
+      SK.text(ctx, "열린 폭 " + f1(m.maskOpen) + " nm", X(40), yb - 13, { size: 12, weight: 700, color: bc, halo: "rgba(8,12,26,.9)", align: "center", baseline: "middle" });
+      SK.text(ctx, "산화막", X(80), y0 + sh - 14, { size: 12, weight: 650, color: "#17324f", align: "center", baseline: "middle" });
+      if (ET.thick(s, "ac", 79) > 9) SK.text(ctx, "탄소", X(80), yb - 6, { size: 12, weight: 650, color: "#fff", halo: "rgba(20,26,44,.7)", align: "center", baseline: "bottom" });
+      // 오른쪽(모바일은 아래): 수율–각, 마스크 두께–시간
+      const bx = nar ? 40 : x0 + sw + 46, bw = nar ? (w - 104) / 2 : w - bx - 14, by = nar ? y0 + sh + 40 : 34, bh = nar ? h - by - 44 : (h - 34 - 108) / 2, fa = facetAngle(s), yv = [];
+      for (let a = 0; a <= 89; a++) yv.push([a, yieldOf(a)]);
+      EB.chart(ctx, { x: bx, y: by, w: bw, h: bh }, { x: [0, 90], y: [0, 1.8], xTicks: [0, 30, 60, 90], yTicks: [0, 0.5, 1, 1.5], xLabel: "면의 기울기 (°)", series: [{ data: yv, color: P.dim, width: 1 }], after: (c, q) => { c.lineWidth = 4.5; c.lineCap = "round"; for (let i = 1; i < yv.length; i++) { c.strokeStyle = hot(yv[i][1]); c.beginPath(); c.moveTo(q.X(yv[i - 1][0]), q.Y(yv[i - 1][1])); c.lineTo(q.X(yv[i][0]), q.Y(yv[i][1])); c.stroke(); } if (isFinite(fa)) SK.ball(c, q.X(fa), q.Y(yieldOf(fa)), 6.5, P.accent); } });
+      SK.caption(ctx, nar ? "이온 1개당 제거" : "이온 하나가 떼는 양(수직 = 1)", bx - (nar ? 26 : 30), by - 18);
+      const cx = nar ? bx + bw + 46 : bx, cy = nar ? by : by + bh + 66, L = log.filter((q) => q[0] <= R.tMax + 1);
+      EB.chart(ctx, { x: cx, y: cy, w: bw, h: bh }, { x: [0, TEND], y: [0, 52], xTicks: [0, 70, 140], yTicks: [0, 20, 40], xLabel: "시간", series: [{ data: L.map((q) => [q[0], q[1]]), color: P.dim, width: 2.2, label: "가운데" }, { data: L.map((q) => [q[0], q[2]]), color: P.accent2, width: 2.2, label: "가장 얇은 곳" }, { data: L.map((q) => [q[0], q[3]]), color: P.bad, width: 2.6, label: "열린 폭" }], vlines: [{ x: s.t, color: P.faint }], points: [{ x: s.t, y: m.maskMax, color: P.dim, r: 4 }, { x: s.t, y: m.maskLeft, color: P.accent2, r: 4 }, { x: s.t, y: m.maskOpen, color: P.bad, r: 4 }] });
+      let lx = cx - (nar ? 26 : 30); if (!nar) { SK.caption(ctx, "마스크 nm", lx, cy - 18); lx += 66; }
+      [["가운데", P.dim], [nar ? "최소" : "최소 두께", P.accent2], ["열린 폭", P.bad]].forEach((q) => { SK.text(ctx, q[0], lx, cy - 11, { size: 11.5, weight: 700, color: q[1], align: "left", baseline: "middle" }); lx += q[0].length * 11 + (nar ? 8 : 6); });
+    }, { height: (w) => (w < 460 ? 610 : 470) });
     R = Runner({
       tEnd: TEND, saveEvery: 4, snapEvery: 15, budget: 12,
       build() {
         const s = ET.sim({ width: 80, height: 140, seed: 3 });
         s.layer("ox", 90).layer("ac", 40); s.open("ac", [[25, 55]]);
         s.setRecipe(recSel() === "argon" ? ET.recipe("argon", { mat: { ac: { sp: 0.2 } } }) : ET.recipe("oxide"));
+        log = [];
         return s;
       },
       frame(s) { readout(s); setT(s.t); cv.redraw(); },
       state(on) { $("fc-play").textContent = on ? "일시정지" : "식각 시작"; },
     });
     R.reset();
-    $("fc-play").addEventListener("click", () => { if (R.running()) R.stop(); else { if (R.s.t >= TEND - 1e-6) R.reset(); R.play(); } });
-    $("fc-re").addEventListener("click", () => R.reset());
-    $("fc-t").addEventListener("input", (e) => { const got = R.seek(Math.min(Number(e.target.value), R.tMax)); setT(got); });
+    // 화면 가까이 오면 한 번 스스로 깎아 둔다(처음부터 결과가 보이게)
+    new IntersectionObserver((e, io) => { if (e[0].isIntersecting) { io.disconnect(); if (armed) { armed = false; R.play(); } } }, { rootMargin: "700px" }).observe($("fc-cv"));
+    SK.animate(cv, (dt) => { clock += dt; });
+    $("fc-play").addEventListener("click", () => { armed = false; if (R.running()) R.stop(); else { if (R.s.t >= TEND - 1e-6) R.reset(); R.play(); } });
+    $("fc-re").addEventListener("click", () => { armed = false; R.reset(); });
+    $("fc-t").addEventListener("input", (e) => { armed = false; const got = R.seek(Math.min(Number(e.target.value), R.tMax)); setT(got); });
   })();
 
   /* ---------------------------------------------------------- 3. 고분자 지도 */

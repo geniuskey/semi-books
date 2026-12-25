@@ -629,7 +629,7 @@
         <div class="stat"><span class="k">모터 피크</span><span class="v" id="rw-pk">—</span></div>
         <div class="stat"><span class="k">공통 모드 전류 (1 nF)</span><span class="v" id="rw-icm">—</span></div>
       </div>
-      <div class="sim-note">위: 인버터 출력과 모터 단자 전압. 반사 격자(lattice) 합 \(v_m(t) = \tfrac{1-\Gamma_s}{2}(1+\Gamma_m)V_{dc}\sum_{k\ge0}(\Gamma_s\Gamma_m)^k\,u_r\big(t-(2k+1)t_p\big)\)로 계산했다. \(u_r\)은 상승 시간 \(t_r\)의 램프, 인버터 쪽 반사 \(\Gamma_s = (Z_s - Z_c)/(Z_s + Z_c)\)(실효 출력 임피던스 \(Z_s \approx 4\ \Omega\)), 발사 전압 \(V_{dc}(1-\Gamma_s)/2\)이고 항은 최대 200개다. 정상 상태는 \(V_{dc}Z_m/(Z_m+Z_s) \approx V_{dc}\)로 수렴한다. 아래: 케이블 길이에 따른 피크(로그 축)와 현재 길이(점). 해볼 것: dv/dt를 5 V/ns(IGBT 수준)로 낮추면 l_c가 약 12 m로 늘어 같은 케이블에서 피크가 크게 준다. Z_m을 Z_c에 가깝게(종단 필터) 두면 Γ_m이 0으로 가고 반사가 사라진다.</div>
+      <div class="sim-note">장면은 PWM 에지 하나가 케이블을 오가는 모습을 느리게 편 것이다. 초록 점선은 모터로 가는 파, 주황 점선은 모터에서 되튀는 파, 굵은 선이 둘의 합이며 색이 붉을수록 \(V_{dc}\)를 넘는다. 왼쪽 그래프: 인버터 출력과 모터 단자 전압. 반사 격자(lattice) 합 \(v_m(t) = \tfrac{1-\Gamma_s}{2}(1+\Gamma_m)V_{dc}\sum_{k\ge0}(\Gamma_s\Gamma_m)^k\,u_r\big(t-(2k+1)t_p\big)\)로 계산했다. \(u_r\)은 상승 시간 \(t_r\)의 램프, 인버터 쪽 반사 \(\Gamma_s = (Z_s - Z_c)/(Z_s + Z_c)\)(실효 출력 임피던스 \(Z_s \approx 4\ \Omega\)), 발사 전압 \(V_{dc}(1-\Gamma_s)/2\)이고 항은 최대 200개다. 정상 상태는 \(V_{dc}Z_m/(Z_m+Z_s) \approx V_{dc}\)로 수렴한다. 오른쪽: 케이블 길이에 따른 피크(로그 축)와 현재 길이(점). 해볼 것: dv/dt를 5 V/ns(IGBT 수준)로 낮추면 l_c가 약 12 m로 늘어 같은 케이블에서 피크가 크게 준다. Z_m을 Z_c에 가깝게(종단 필터) 두면 Γ_m이 0으로 가고 반사가 사라진다.</div>
     </div>
     <div class="callout fab"><strong>모터 쪽 dv/dt 예산</strong>PW-800 SiC 턴오프 dv/dt는 약 20–40 V/ns다. 일체형 e-액슬(버스바·짧은 케이블 약 0.5 m)에서는 \(l \lt l_c \approx 2\) m라 반사 피크가 약 1.1–1.3 \(V_{dc}\)에 머물지만, 모터 권선 첫 턴의 전압 집중과 공통 모드 전류(프레임 수 nF × 30 V/ns ≈ 수십 A 펄스)는 남는다. 대책: 게이트 저항으로 dv/dt를 약 10–20 V/ns로 제한(스위칭 손실 증가와 맞바꿈, <a href="gatedrive.html">11장</a>), 공통 모드 초크, 축 접지 링·절연 베어링, 권선 절연 등급(PDIV) 상향. 3레벨 인버터는 계단이 400 V라 이 모두를 줄인다.</div>
   </section>
@@ -1445,29 +1445,55 @@
         for (let j = 0; j <= 300; j++) p = Math.max(p, vm((te * j) / 300, tr, tpp, gm, gs));
         curve.push([ll, p]);
       }
-      st = { wave, src, pk, tEnd, curve, l };
+      st = { wave, src, pk, tEnd, curve, l, tr, tp, gm, gs };
       const lc = (VEL * tr * 1e-3) / 2;
       PW.stat("rw-tr", tr.toFixed(1) + " ns"); PW.stat("rw-lc", lc.toFixed(2) + " m");
       PW.stat("rw-g", gm.toFixed(3));
       PW.stat("rw-pk", pk.toFixed(0) + " V (" + (pk / VDC).toFixed(2) + "×)"); setCls("rw-pk", pk > 1.6 * VDC ? "bad" : pk > 1.25 * VDC ? "warn" : "ok");
       PW.stat("rw-icm", (1e-9 * dv * 1e9).toFixed(0) + " A 펄스");
     }
+    const SK = window.SimKit; let tm = 0.1, ph = 0;
+    // 케이블 위치 x(0 = 인버터, 1 = 모터)의 전압: 오른쪽으로 가는 파와 왼쪽으로 돌아오는 파의 합
+    function line(t, x) {
+      const { tr, tp, gm, gs } = st, r = (q) => (q <= 0 ? 0 : Math.min(1, q / tr)); let c = (VDC * (1 - gs)) / 2, f = 0, b = 0;
+      for (let n = 0; n < 200; n++) { if (Math.abs(c) < 1e-3 || t < 2 * n * tp) break; f += c * r(t - (2 * n + x) * tp); b += c * gm * r(t - (2 * n + 2 - x) * tp); c *= gs * gm; }
+      return [f + b, f, b];
+    }
+    function scene(ctx, w, sh, P, t) {
+      const nar = w < 460, xa = nar ? 66 : 104, xb = w - (nar ? 78 : 118), yc = sh - 46, y0 = yc - 26, H = y0 - 62, Y = (v) => y0 - H * v / 1700, X = (q) => SK.lerp(xa, xb, q), n = 160, V = []; for (let k = 0; k <= n; k++) V.push(line(t, k / n));
+      const heat = (v) => (v <= 800 ? SK.mix(P.faint, P.volt, SK.clamp(v / 800, 0, 1)) : SK.mix(P.volt, P.bad, SK.clamp((v - 800) / 700, 0, 1)));
+      [[0, "0"], [800, "V_dc"], [1600, "2 V_dc"]].forEach(([v, s]) => { ctx.strokeStyle = v ? P.faint : P.axis; ctx.lineWidth = 1; ctx.setLineDash(v ? [4, 4] : []); ctx.beginPath(); ctx.moveTo(xa, Y(v)); ctx.lineTo(xb, Y(v)); ctx.stroke(); SK.text(ctx, s, xa - 7, Y(v), { size: 11, color: P.dim, align: "right", baseline: "middle" }); }); ctx.setLineDash([]);
+      const area = (j, col, a) => { ctx.beginPath(); ctx.moveTo(xa, Y(0)); V.forEach((q, k) => ctx.lineTo(X(k / n), Y(q[j]))); ctx.lineTo(xb, Y(0)); ctx.closePath(); ctx.fillStyle = SK.alpha(col, a); ctx.fill(); }; area(0, P.volt, 0.16);
+      [[1, P.ok], [2, P.accent]].forEach(([j, c]) => { ctx.strokeStyle = c; ctx.lineWidth = 1.8; ctx.setLineDash([6, 4]); ctx.beginPath(); V.forEach((q, k) => (k ? ctx.lineTo(X(k / n), Y(q[j])) : ctx.moveTo(xa, Y(q[j])))); ctx.stroke(); }); ctx.setLineDash([]);
+      ctx.lineWidth = 3.4; for (let k = 0; k < n; k++) { ctx.strokeStyle = heat(V[k][0]); ctx.beginPath(); ctx.moveTo(X(k / n), Y(V[k][0])); ctx.lineTo(X((k + 1) / n) + 0.4, Y(V[k + 1][0])); ctx.stroke(); }
+      // 케이블: 세 가닥을 전압 색으로
+      SK.block(ctx, xa - 4, yc - 15, xb - xa + 8, 30, "mold", { r: 13 }); for (let j = 0; j < 3; j++) for (let k = 0; k < n; k++) { ctx.fillStyle = heat(V[k][0]); ctx.fillRect(X(k / n), yc - 9 + j * 7, (xb - xa) / n + 0.7, 4); }
+      SK.text(ctx, "케이블 " + (st.l < 10 ? st.l.toFixed(2) : st.l.toFixed(0)) + " m, Z_c " + gZc() + " Ω, 편도 " + st.tp.toFixed(st.tp < 10 ? 1 : 0) + " ns", (xa + xb) / 2, yc + 28, { size: nar ? 11 : 11.5, weight: 600, color: P.dim, align: "center", baseline: "middle" });
+      // 인버터와 모터
+      const ix = nar ? 14 : 18, iw = xa - ix - 6; SK.block(ctx, ix, yc - 34, iw, 62, "mold", { r: 7 }); SK.text(ctx, "인버터", ix + iw / 2, yc - 12, { size: 11.5, weight: 700, color: "#fff", align: "center", baseline: "middle" }); SK.text(ctx, "Z_s 4 Ω", ix + iw / 2, yc + 8, { size: 11, color: "#d5dbe6", align: "center", baseline: "middle" });
+      const mx = xb + (nar ? 36 : 54), R = nar ? 30 : 40, vm0 = V[n][0], hot = SK.clamp((vm0 - 800) / 700, 0, 1); if (hot > 0) SK.glow(ctx, mx, yc - 8, R * 1.7, P.bad, hot * 0.75); ctx.fillStyle = SK.mat("al")[2]; ctx.beginPath(); ctx.arc(mx, yc - 8, R, 0, 7); ctx.fill(); ctx.fillStyle = SK.mat("al")[0]; ctx.beginPath(); ctx.arc(mx, yc - 8, R * 0.84, 0, 7); ctx.fill();
+      for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6 + 0.26, first = k % 4 === 0; ctx.fillStyle = first ? heat(vm0) : SK.mat("cu")[1]; ctx.beginPath(); ctx.arc(mx + R * 0.66 * Math.cos(a), yc - 8 + R * 0.66 * Math.sin(a), R * 0.13, 0, 7); ctx.fill(); } ctx.fillStyle = SK.mat("metal")[2]; ctx.beginPath(); ctx.arc(mx, yc - 8, R * 0.42, 0, 7); ctx.fill(); SK.text(ctx, "모터", mx, yc - 8, { size: 11, weight: 700, color: SK.isDark() ? "#fff" : "#1a2233", align: "center", baseline: "middle", halo: SK.mat("metal")[2] });
+      SK.text(ctx, vm0.toFixed(0) + " V", mx, yc - R - 24, { size: 14, weight: 700, color: heat(Math.max(vm0, 400)), align: "center", baseline: "middle", halo: true }); if (!nar) SK.text(ctx, "Z_m " + gZm() + " Ω", mx, yc + R + 3, { size: 11, color: P.dim, align: "center", baseline: "middle" });
+      SK.text(ctx, "합", nar ? 18 : 20, 23, { size: 12, weight: 700, color: P.volt, align: "left", baseline: "middle" }); SK.text(ctx, "모터로 가는 파 →", nar ? 40 : 48, 23, { size: 11.5, weight: 700, color: P.ok, align: "left", baseline: "middle" }); SK.text(ctx, "← 되튄 파", nar ? 148 : 176, 23, { size: 11.5, weight: 700, color: P.accent, align: "left", baseline: "middle" }); SK.text(ctx, "t = " + t.toFixed(0) + " ns", w - 18, 23, { size: 11.5, color: P.dim, align: "right", baseline: "middle" });
+    }
     const cv = PW.canvas($("rw-cv"), (ctx, w, h) => {
       if (!st) return;
-      const P = PW.palette(), h1 = h * 0.55;
-      PW.chart(ctx, { x: 58, y: 12, w: w - 76, h: h1 - 44 }, {
-        x: [0, st.tEnd], y: [0, 1800], yTicks: [0, 400, 800, 1200, 1600], xLabel: "시간 (ns)", yLabel: "전압 (V)",
+      const P = PW.palette(), nar = w < 460, sh = nar ? 250 : 256, t = Math.min(1, tm) * st.tEnd, vt = line(t, 1)[0]; SK.stage(ctx, 6, 6, w - 12, sh, "light"); scene(ctx, w, sh, P, t);
+      const cy = sh + 32, cw = nar ? w - 74 : (w - 144) * 0.55, ch = nar ? (h - cy - 106) / 2 : h - cy - 44, x2 = nar ? 58 : 58 + cw + 66, y2 = nar ? cy + ch + 62 : cy;
+      PW.chart(ctx, { x: 58, y: cy, w: cw, h: ch }, { vlines: [{ x: t, color: P.dim }], points: [{ x: t, y: vt, color: P.volt }],
+        x: [0, st.tEnd], y: [0, 1800], yTicks: [0, 400, 800, 1200, 1600], xLabel: "시간 (ns)",
         hlines: [{ y: 800, color: P.faint }, { y: 1600, color: P.faint, label: "2 V_dc" }],
         series: [{ data: st.src, color: P.faint, width: 1.6 }, { data: st.wave, color: P.volt, width: 2.2 }],
       });
-      label(ctx, "모터 단자", 66, 22, P.volt); label(ctx, "인버터 출력", 140, 22, P.dim);
-      const ch = PW.chart(ctx, { x: 58, y: h1 + 6, w: w - 76, h: h - h1 - 50 }, {
-        x: [0.2, 100], y: [700, 1700], logX: true, xLabel: "케이블 길이 (m)", yLabel: "피크 (V)", xFmt: (v) => String(v),
+      SK.text(ctx, "모터 단자 (V)", 58, cy - 12, { size: 11.5, weight: 650, color: P.volt, align: "left", baseline: "middle" }); SK.text(ctx, "인버터 출력", 146, cy - 12, { size: 11.5, weight: 650, color: P.dim, align: "left", baseline: "middle" }); SK.text(ctx, "피크 (V)", x2, y2 - 12, { size: 11.5, weight: 650, color: P.volt, align: "left", baseline: "middle" });
+      const ch2 = PW.chart(ctx, { x: x2, y: y2, w: nar ? cw : w - x2 - 16, h: ch }, {
+        x: [0.2, 100], y: [700, 1700], logX: true, xLabel: "케이블 길이 (m)", xFmt: (v) => String(v),
         series: [{ data: st.curve, color: P.volt, width: 2.2 }],
         points: [{ x: st.l, y: PW.clamp(st.pk, 700, 1700), color: P.heat }],
       });
-      void ch;
-    }, { aspect: 0.66, maxHeight: 480, minHeight: 340 });
+      void ch2;
+    }, { height: (w) => (w < 460 ? 640 : 480) });
+    SK.animate(cv, (dt) => { tm = (tm + dt / 9) % 1.08; ph += dt; });
     compute(); cv.redraw();
   })();
 })();

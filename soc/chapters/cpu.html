@@ -166,7 +166,7 @@
         <textarea class="cp-prog" id="ps-src" spellcheck="false" aria-label="프로그램 코드"></textarea>
         <div class="ctrl-row"><button class="btn sm" id="ps-load">이 코드로 다시 실행</button><span class="cp-err" id="ps-err"></span></div>
       </div>
-      <div class="sim-note">레지스터는 x0~x31(x0은 늘 0), 데이터 메모리는 64워드이며 처음에 mem[k] = k+1(주소 4k)로 채워 두었다. 분기 대상은 레이블로 쓴다. 분기는 EX에서 결정되므로 예측이 틀리면 2사이클을 잃는다. "항상 감"과 "2비트"는 분기 대상 주소를 바로 알려 주는 BTB가 있다고 가정했다. 안전을 위해 최대 400개 명령까지만 실행한다.</div>
+      <div class="sim-note">위 그림은 5단 데이터패스다. 켜진 선과 상자가 이번 사이클에 실제로 쓰인 길이고, 빨간 선은 앞 명령의 결과를 레지스터에 쓰기 전에 ALU로 당겨 오는 포워딩이다. 처음에는 lw 결과를 기다린 add가 x4를 받는 사이클에서 멈춰 있다. 아래는 같은 실행의 파이프라인 도표다. 레지스터는 x0~x31(x0은 늘 0), 데이터 메모리는 64워드이며 처음에 mem[k] = k+1(주소 4k)로 채워 두었다. 분기 대상은 레이블로 쓴다. 분기는 EX에서 결정되므로 예측이 틀리면 2사이클을 잃는다. "항상 감"과 "2비트"는 분기 대상 주소를 바로 알려 주는 BTB가 있다고 가정했다. 안전을 위해 최대 400개 명령까지만 실행한다.</div>
     </div>
     <p>"배열 합"을 포워딩 켜고 끝까지 돌리면 CPI가 1을 꽤 넘는다. 원인은 두 가지다. 반복마다 <code>lw</code> 직후 <code>add</code>가 그 값을 쓰는 적재-사용 거품 1개, 그리고 반복문 끝의 <code>bne</code>가 "안 감"으로 예측되었다가 실제로는 매번 뒤로 가서 생기는 플러시 2개다. 예측기를 2비트로 바꾸면 두 번째 반복부터 분기를 맞히기 시작하고, "순서 바꿈" 프로그램은 거품도 없앤다. 두 가지를 모두 하면 CPI가 1에 가까워진다.</p>
     <p>이 시뮬레이터가 바로 스마트폰 <b>효율 코어</b>의 뼈대다. Arm의 Cortex-A55·A520 같은 작은 코어는 명령을 프로그램 순서대로 처리하는 <span class="term">순차 실행</span><span class="en">(In-order)</span> 파이프라인에 한 사이클 두세 개씩(A55는 2개, A510·A520은 3개) 해독·발행하는 정도를 더한 구조다. 순서를 바꾸는 복잡한 회로가 없어 면적이 큰 코어의 1/4 안팎에 불과하고, 같은 일을 훨씬 적은 에너지로 한다. 대신 적재-사용 거품이나 캐시 미스를 만나면 꼼짝없이 기다린다. 그 기다림을 줄이는 것이 다음 장 큰 코어의 일이다.</p>
@@ -749,32 +749,97 @@
       errEl.textContent = p.errs.slice(0, 2).join(" · ");
       prog = p.prog;
       R = run(prog, fwd, pred, 400);
-      if (!keepC) C = -1;
+      if (!keepC) {   // 첫 화면: 앞 결과를 당겨 쓰는(없으면 기다리는) 첫 사이클에서 멈춘 상태로 연다
+        var hit = R.dyn.filter(function (e) { return e.stall && e.fw.some(function (q) { return !q.store; }); })[0] || R.dyn.filter(function (e) { return e.fw.length || e.stall; })[0];
+        C = hit ? hit.x : 6;
+      }
       C = Math.min(C, R.cycles - 1);
       upd();
     }
+    // 데이터패스: 단계마다 하드웨어 하나, 그 사이에 파이프라인 레지스터. 켜진 선은 이번 사이클에 실제로 쓰인 경로다
+    function occOf(s) { var o = null; R.rows.forEach(function (r) { var a = stageAt(r, C); if (a && a.replace("*", "") === s) o = { r: r, a: a, stall: a.indexOf("*") >= 0 }; }); return o; }
+    function datapath(ctx, x0, y0, w, h, P0) {
+      var S = SimKit, narrow = w < 560, z = w / 5, dk = S.isDark(), stg = ["IF", "ID", "EX", "MEM", "WB"], occ = stg.map(occOf), off = S.alpha(P0.dim, 0.38);
+      var live = function (i) { return occ[i] && !occ[i].r.flushed && !occ[i].stall; }, col = function (i) { return stageColor(stg[i]); };
+      var card = narrow ? 56 : 44, top = y0 + card + 8, bot = y0 + h, mid = top + (bot - top) * 0.45, cx = function (i) { return x0 + z * (i + 0.5); }, reg = function (i) { return x0 + z * i; };
+      var line = function (pts, on, c, lw) { ctx.strokeStyle = on ? c : off; ctx.lineWidth = on ? lw || 2.6 : 1.3; ctx.lineJoin = "round"; ctx.beginPath(); pts.forEach(function (p, i) { ctx[i ? "lineTo" : "moveTo"](p[0], p[1]); }); ctx.stroke(); };
+      var tip = function (x, y, a, on, c) { ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.fillStyle = on ? c : off; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-7, -4); ctx.lineTo(-7, 4); ctx.fill(); ctx.restore(); };
+      S.stage(ctx, x0 - 4, y0 - 4, w + 8, h + 8);
+      // 명령 이름표
+      stg.forEach(function (s, i) {
+        var o = occ[i], x = reg(i) + 4, bw = z - 8, on = live(i), parts = o ? o.r.txt.split(/\s+/) : [], op = parts.shift() || "", arg = parts.join(narrow ? "" : " ");
+        ctx.fillStyle = on ? SOC.alpha(col(i), 0.92) : o ? SOC.alpha(col(i), 0.16) : S.alpha(P0.bg, 0.7); ctx.strokeStyle = SOC.alpha(col(i), o ? 1 : 0.45); ctx.lineWidth = 1.4;
+        SOC.roundRect(ctx, x, y0, bw, card, 7); ctx.fill(); ctx.stroke();
+        var c = on ? "#fff" : P0.dim;
+        T(ctx, s, x + 6, y0 + 12, { size: 11, mono: true, weight: 700, color: on ? "#fff" : col(i) });
+        if (o && (o.stall || o.r.flushed)) T(ctx, o.stall ? "대기" : "버림", x + bw - 5, y0 + 12, { size: 11, align: "right", color: P0.bad, weight: 700 });
+        else if (o) T(ctx, op, x + bw - 5, y0 + 12, { size: 11, mono: true, align: "right", color: c, weight: 700 });
+        ctx.font = SB.font(11, true, 600); if (!arg) arg = o ? op : "거품"; else if (o.stall || o.r.flushed) arg = op + (narrow ? "," : " ") + arg;
+        if (narrow && ctx.measureText(arg).width > bw - 6 && arg.indexOf(",") > 0) {   // 좁은 화면: 피연산자를 두 줄로
+          var cut = arg.lastIndexOf(",", arg.indexOf("(") > 0 ? arg.indexOf("(") : arg.length) + 1;
+          T(ctx, arg.slice(0, cut), x + bw / 2, y0 + 28, { size: 11, mono: true, weight: 600, align: "center", color: c }); T(ctx, arg.slice(cut), x + bw / 2, y0 + 43, { size: 11, mono: true, weight: 600, align: "center", color: c });
+          return;
+        }
+        while (ctx.measureText(arg).width > bw - 6 && arg.length > 3) arg = arg.slice(0, -2) + "…";
+        T(ctx, arg, x + bw / 2, y0 + 31, { size: 11, mono: true, weight: 600, align: "center", color: c });
+      });
+      // 되돌아가는 선: 쓰기(위), 분기(맨 위), 포워딩(아래)
+      var ex = occ[2], yWb = top + 9, yF1 = bot - 24, yF2 = bot - 9, fw1 = null, fw2 = null, fwS = null;
+      if (live(2)) (ex.r.fw || []).forEach(function (q) { if (!q.store) { if (q.p.m === C) fw1 = q; else if (q.p.w === C) fw2 = q; } });
+      if (live(3)) (occ[3].r.fw || []).forEach(function (q) { if (q.store && q.p.w === C) fwS = q; });
+      var wb = live(4) && occ[4].r.wr, br = live(2) && ex.r.I && ex.r.I.kind === "br";
+      line([[cx(4) + z * 0.24, mid], [cx(4) + z * 0.36, mid], [cx(4) + z * 0.36, yWb], [cx(1), yWb], [cx(1), mid - 34]], wb, col(4)); tip(cx(1), mid - 32, Math.PI / 2, wb, col(4));
+      line([[reg(3), mid + 12], [reg(3) + 9, mid + 12], [reg(3) + 9, yF1], [cx(2) - z * 0.36, yF1], [cx(2) - z * 0.36, mid + 14], [cx(2) - z * 0.2, mid + 14]], fw1, P0.bad, 3); tip(cx(2) - z * 0.17, mid + 14, 0, fw1, P0.bad);
+      line([[reg(4), mid + 12], [reg(4) + 9, mid + 12], [reg(4) + 9, yF2], [cx(2) - z * 0.42, yF2], [cx(2) - z * 0.42, mid - 14], [cx(2) - z * 0.2, mid - 14]], fw2, P0.bad, 3); tip(cx(2) - z * 0.17, mid - 14, 0, fw2, P0.bad);
+      if (fwS) { line([[reg(4) + 9, yF2], [cx(3), yF2], [cx(3), mid + 36]], true, P0.bad, 3); line([[reg(4), mid + 12], [reg(4) + 9, mid + 12], [reg(4) + 9, yF2]], true, P0.bad, 3); tip(cx(3), mid + 32, -Math.PI / 2, true, P0.bad); }
+      // 단계 사이 본선
+      for (var i = 0; i < 4; i++) { var on = live(i); line([[cx(i), mid], [cx(i + 1), mid]], on, col(i)); }
+      // 파이프라인 레지스터(다음 단계 명령의 색으로 채운다)
+      for (i = 1; i < 5; i++) {
+        var hh = Math.min(66, bot - top - 50);
+        ctx.fillStyle = live(i) ? SOC.alpha(col(i), 0.95) : S.mix(P0.bg, P0.dim, 0.3); S.rrect(ctx, reg(i) - 4, mid - hh / 2, 8, hh, 3); ctx.fill();
+        if (!narrow) T(ctx, stg[i - 1] + "/" + stg[i], reg(i), mid - hh / 2 - 8, { size: 11, mono: true, align: "center", color: P0.dim });
+      }
+      // 하드웨어
+      var hw = narrow ? z * 0.6 : 78, box = function (i, y, bh, name) {
+        var on = live(i); if (on) S.glow(ctx, cx(i), y + bh / 2, hw * 0.95, col(i), 0.35);
+        ctx.fillStyle = dk ? "#1b2437" : "#fff"; ctx.strokeStyle = on ? col(i) : S.mix(P0.bg, P0.dim, 0.6); ctx.lineWidth = on ? 2.2 : 1.3; S.rrect(ctx, cx(i) - hw / 2, y, hw, bh, 5); ctx.fill(); ctx.stroke();
+      };
+      var mem = function (i, name, a) {  // 배열을 가진 메모리: 접근한 줄만 켠다
+        box(i, mid - 32, 64);
+        for (var k = 0; k < 6; k++) { ctx.fillStyle = a != null && a % 6 === k ? col(i) : S.alpha(P0.dim, 0.16); ctx.fillRect(cx(i) - hw / 2 + 5, mid - 27 + k * 6.6, hw - 10, 4.6); }
+        T(ctx, name, cx(i), mid + 22, { size: 11, weight: 700, align: "center", color: P0.text });
+      };
+      var pcOf = function (o) { return o && o.r.I ? prog.indexOf(o.r.I) : o ? o.r.f : null; };
+      mem(0, narrow ? "I$" : "명령 캐시", occ[0] && !occ[0].stall ? pcOf(occ[0]) : null);
+      box(1, mid - 32, 64);
+      var I1 = live(1) && occ[1].r.I, rd = I1 ? [I1.rs1, I1.rs2] : [];
+      for (var k = 0; k < 8; k++) {
+        var gx = cx(1) - hw / 2 + 5 + (k % 4) * (hw - 10) / 4, gy = mid - 27 + (k >> 2) * 20, isR = rd.indexOf(k) >= 0 && k, isW = wb && wb[0] === k;
+        ctx.fillStyle = isW ? col(4) : isR ? col(1) : S.alpha(P0.dim, 0.16); ctx.fillRect(gx + 0.5, gy, (hw - 10) / 4 - 1.5, 18);
+        if (!narrow) T(ctx, "x" + k, gx + (hw - 10) / 8, gy + 9.5, { size: 11, mono: true, align: "center", color: isW || isR ? "#fff" : P0.dim });
+      }
+      T(ctx, narrow ? "Reg" : "레지스터", cx(1), mid + 22, { size: 11, weight: 700, align: "center", color: P0.text });
+      var on2 = live(2), aw = narrow ? z * 0.36 : 34, ax = cx(2); if (on2) S.glow(ctx, ax, mid, 52, col(2), 0.4);
+      ctx.beginPath(); ctx.moveTo(ax - aw / 2, mid - 32); ctx.lineTo(ax + aw / 2, mid - 15); ctx.lineTo(ax + aw / 2, mid + 15); ctx.lineTo(ax - aw / 2, mid + 32); ctx.lineTo(ax - aw / 2, mid + 7); ctx.lineTo(ax - aw / 4, mid); ctx.lineTo(ax - aw / 2, mid - 7); ctx.closePath();
+      ctx.fillStyle = on2 ? SOC.alpha(col(2), 0.9) : dk ? "#1b2437" : "#fff"; ctx.fill(); ctx.strokeStyle = on2 ? col(2) : S.mix(P0.bg, P0.dim, 0.6); ctx.lineWidth = 1.6; ctx.stroke();
+      T(ctx, "ALU", ax + aw * 0.1, mid, { size: 11, weight: 700, align: "center", color: on2 ? "#fff" : P0.text });
+      mem(3, narrow ? "D$" : "데이터 캐시", live(3) && occ[3].r.addr != null ? occ[3].r.addr : null);
+      box(4, mid - 18, 36); T(ctx, narrow ? "WB" : "쓰기", cx(4), mid, { size: 11, weight: 700, align: "center", color: P0.text });
+      // 이번 사이클의 값
+      if (wb) S.badge(ctx, "x" + wb[0] + " ← " + wb[1], (cx(1) + cx(4)) / 2, yWb, { bg: S.mix(P0.bg, col(4), 0.18), border: col(4), mono: true, r: 5 });
+      if (fw1) S.badge(ctx, "포워딩 x" + fw1.r, (cx(2) + reg(3)) / 2 - z * 0.12, yF1, { bg: S.mix(P0.bg, P0.bad, 0.16), border: P0.bad, fg: P0.bad, r: 5 });
+      if (fw2 || fwS) S.badge(ctx, "포워딩 x" + (fw2 || fwS).r, cx(3) - (fwS ? z * 0.6 : z * 0.2), yF2 - 2, { bg: S.mix(P0.bg, P0.bad, 0.16), border: P0.bad, fg: P0.bad, r: 5 });
+      if (br) S.badge(ctx, (ex.r.taken ? "분기 감" : "분기 안 감") + (ex.r.mis ? " · 예측 실패" : ""), narrow ? cx(1) - 6 : cx(1), bot - 14, { bg: S.mix(P0.bg, ex.r.mis ? P0.bad : P0.ok, 0.16), border: ex.r.mis ? P0.bad : P0.ok, fg: ex.r.mis ? P0.bad : P0.ok, r: 5 });
+    }
     var cv = SB.canvas("#cv-pipe", function (ctx, w, h) {
       if (!R) return;
-      // 위: 단계 상자
-      var stg = ["IF", "ID", "EX", "MEM", "WB"], g = 6, bw = (w - 20 - g * 4) / 5, bh = 46;
-      stg.forEach(function (s, i) {
-        var x = 10 + i * (bw + g), occ = null;
-        R.rows.forEach(function (r) { var a = stageAt(r, C); if (a && a.replace("*", "") === s) occ = { r: r, a: a }; });
-        var col = stageColor(s);
-        ctx.fillStyle = occ ? SOC.alpha(col, occ.r.flushed ? 0.25 : occ.a.indexOf("*") >= 0 ? 0.35 : 0.9) : P.surface;
-        ctx.strokeStyle = col; ctx.lineWidth = 1.5;
-        SOC.roundRect(ctx, x, 8, bw, bh, 8); ctx.fill(); ctx.stroke();
-        T(ctx, s, x + 6, 18, { size: 10.5, mono: true, weight: 700, color: occ && !occ.r.flushed ? "#fff" : col });
-        var t = occ ? occ.r.txt : "(거품)";
-        ctx.font = SB.font(w < 560 ? 9.5 : 11.5, true, 600);
-        while (ctx.measureText(t).width > bw - 8 && t.length > 3) t = t.slice(0, -2) + "…";
-        T(ctx, t, x + bw / 2, 38, { size: w < 560 ? 9.5 : 11.5, mono: true, weight: 600, align: "center", color: occ && !occ.r.flushed && occ.a.indexOf("*") < 0 ? "#fff" : P.dim });
-        if (occ && occ.a.indexOf("*") >= 0) T(ctx, "대기", x + bw - 6, 18, { size: 10, align: "right", color: P.bad, weight: 700 });
-        if (occ && occ.r.flushed) T(ctx, "버림", x + bw - 6, 18, { size: 10, align: "right", color: P.bad, weight: 700 });
-      });
-      drawDiagram(ctx, { x: 10, y: 66, w: w - 20, h: h - 72 }, R.rows, C < 0 ? -1 : C, { cw: w < 560 ? 26 : 34, rh: 21, labW: w < 560 ? 96 : 150 });
-      if (C < 0) T(ctx, "‘한 사이클 →’을 눌러 시작", w / 2, h / 2 + 30, { size: 13, align: "center", color: P.faint });
-    }, aopt("#cv-pipe", 0.5, 1.2, 560, { minHeight: 340, maxHeight: 520 }));
+      var narrow = w < 560, dh = narrow ? 218 : 222;
+      datapath(ctx, 12, 12, w - 24, dh, SB.palette());
+      var seen = R.rows.filter(function (r) { return r.f <= C; }).length, fit = Math.floor((h - dh - 50) / 21);   // 늘 가장 최근 명령이 보이게
+      drawDiagram(ctx, { x: 10, y: dh + 26, w: w - 20, h: h - dh - 32 }, R.rows, C < 0 ? -1 : C, { r0: Math.max(0, seen - fit), cw: narrow ? 26 : 34, rh: 21, labW: narrow ? 100 : 150 });
+      if (C < 0) T(ctx, "‘한 사이클 →’을 누르면 첫 명령이 IF로 들어온다", w / 2, dh + 26 + (h - dh) / 2, { size: 12.5, align: "center", color: P.faint });
+    }, { height: function (w) { return w < 560 ? 480 : 500; } });
     function upd() {
       var done = R.dyn.filter(function (e) { return e.w <= C; }), stl = 0, fl = 0;
       R.dyn.forEach(function (e) { if (e.x <= C) stl += e.stall; else if (e.d < C) stl += Math.max(0, C - e.d - 0); if (e.mis && e.x <= C) fl += 2; });
@@ -791,7 +856,7 @@
         var s = stageAt(r, C); if (!s) return;
         if (s === "ID*") ev.push("<b>" + r.txt + "</b>: 피연산자를 기다리며 ID에 멈춤 → EX에 거품");
         if (!r.flushed && r.I && r.I.kind === "br" && r.x === C) ev.push("<b>" + r.txt + "</b>: EX에서 분기 결정 — 실제 " + (r.taken ? "감" : "안 감") + ", 예측 " + (r.pred ? "감" : "안 감") + (r.mis ? ' → <span class="bad-t">예측 실패, 뒤따르던 2개 명령을 버림</span>' : ' → <span class="ok-t">적중</span>'));
-        if (!r.flushed && r.fw && r.fw.length && (r.x === C)) r.fw.forEach(function (q) { if (!q.store) ev.push("<b>" + r.txt + "</b>: x" + q.r + " 값을 " + (q.p.I.kind === "load" ? "MEM/WB" : "EX/MEM") + " 레지스터에서 포워딩"); });
+        if (!r.flushed && r.fw && r.fw.length && (r.x === C)) r.fw.forEach(function (q) { if (!q.store) ev.push("<b>" + r.txt + "</b>: x" + q.r + " 값을 " + (q.p.m === C ? "EX/MEM" : "MEM/WB") + " 레지스터에서 포워딩"); });
         if (!r.flushed && r.w === C && r.wr) ev.push("<b>" + r.txt + "</b>: x" + r.wr[0] + " ← " + r.wr[1] + " 기록");
       });
       var regs = {}, newest = null;

@@ -46,13 +46,14 @@
     for (let i = 0; i < Nf; i++) {
       const x = ((i + 0.5) / Nf) * P;   // 0 ~ P, 라인 중심은 0 (와 p)
       const xm = ((x % p) + p) % p, d = Math.min(xm, p - xm);
-      const inLine = d < w / 2;
+      // 칸이 라인에 덮인 비율. 0/1로 자르면 선폭이 칸(P/Nf) 단위로 튀어 넓은 피치에서 CD 곡선이 들쭉날쭉해진다.
+      const cov = Math.max(0, Math.min(1, (w / 2 - d) / (P / Nf) + 0.5));
       if (m.tone === "space") { // 어두운 배경에 밝은 스페이스(트렌치)
-        t[i] = inLine ? 1 : a;
-        if (type === "alt" && inLine && Math.floor(x / p + 0.5) % 2 === 1) t[i] = -1;
+        const s = type === "alt" && Math.floor(x / p + 0.5) % 2 === 1 ? -1 : 1;
+        t[i] = s * cov + a * (1 - cov);
       } else {
-        t[i] = inLine ? a : 1;
-        if (type === "alt" && !inLine && Math.floor(x / p) % 2 === 1) t[i] = -1;
+        const s = type === "alt" && Math.floor(x / p) % 2 === 1 ? -1 : 1;
+        t[i] = a * cov + s * (1 - cov);
       }
     }
     return { t, P };

@@ -240,7 +240,7 @@
         <div class="stat"><span class="k">30 fps 대기 프레임</span><span class="v" id="o-vc-fr">—</span></div>
         <div class="stat"><span class="k">자세 오차</span><span class="v" id="o-vc-sag">—</span></div>
       </div>
-      <div class="sim-note">t = 0에 100 µm 이동을 명령한다. 점선은 명령, 굵은 선은 렌즈 위치, 초록 점선 사이가 초점 심도에 해당하는 ±3 µm 창이다. 클로즈드 루프는 이상적인 위치 센서와 대역 약 120 Hz의 서보를 가정하고 전류 한계는 무시했다. 해볼 것: ① 기본값(스텝)에서 정착까지 다섯 프레임이 걸린다. ② '정형 입력'으로 바꾸면 반주기 뒤에 진동이 사라진다. 추정 오차를 ±15 %로 벌리면 진동이 되살아난다. ③ 자세를 '위 보기'로 바꾸면 렌즈가 통째로 약 39 µm 내려앉는다. 클로즈드 루프에서는 이 오차가 0이 된다. ④ 질량을 300 mg으로 올리면 공진이 낮아져 정착이 더 느려지고 자세 오차가 커진다.</div>
+      <div class="sim-note">왼쪽은 VCM 단면이다. 코일과 렌즈가 한 덩어리로 판스프링에 매달려 자석 사이를 오르내리고, 광선은 목표 위치에서만 센서에 모인다(이동은 과장, 시간은 40배 느리게). t = 0에 100 µm 이동을 명령한다. 그래프의 점선은 명령, 굵은 선은 렌즈 위치, 초록 점선 사이가 초점 심도에 해당하는 ±3 µm 창이다. 클로즈드 루프는 이상적인 위치 센서와 대역 약 120 Hz의 서보를 가정하고 전류 한계는 무시했다. 해볼 것: ① 기본값(스텝)에서 정착까지 다섯 프레임이 걸린다. ② '정형 입력'으로 바꾸면 반주기 뒤에 진동이 사라진다. 추정 오차를 ±15 %로 벌리면 진동이 되살아난다. ③ 자세를 '위 보기'로 바꾸면 렌즈가 통째로 약 39 µm 내려앉는다. 클로즈드 루프에서는 이 오차가 0이 된다. ④ 질량을 300 mg으로 올리면 공진이 낮아져 정착이 더 느려지고 자세 오차가 커진다.</div>
     </div>
   </section>
 
@@ -946,7 +946,9 @@
   /* =================================================== Sim 0: VCM step response */
   (function () {
     const STEP = 100, TOL = 3, TMAX = 0.25, DT = 2e-5, REC = 10;
-    const redraw = () => cv.redraw();
+    let run = null, tt = 34;   // 장면 시각(ms)
+    const redraw = () => { run = simulate(); tt = SK.still ? 34 : 0; cv.redraw(); };
+    const SK = window.SimKit;
     const gM = SB.range("vc-m", (v) => v.toFixed(0) + " mg", redraw);
     const gK = SB.range("vc-k", (v) => v.toFixed(0) + " N/m", redraw);
     const gZ = SB.range("vc-z", (v) => v.toFixed(2), redraw);
@@ -981,15 +983,72 @@
       }
       return { data, cmd, fn: wn / (2 * Math.PI), sag, fin, closed, ts: last, os: Math.max(0, ((mx - fin) / STEP) * 100), mx };
     }
+    function posAt(S, ms) {
+      if (ms <= 0) return S.data[0][1];
+      return S.data[Math.min(S.data.length - 1, 2 + Math.floor((ms * 1e-3) / (DT * REC)))][1];
+    }
+    // 장면: VCM 단면. 렌즈 이동은 과장해 100 µm를 26 px로 그린다. 초점면이 센서와 어긋난 만큼 광선이 퍼진다.
+    function actuator(ctx, x0, y0, w, h, S, P) {
+      const K = SK, x = posAt(S, tt), k = Math.min(1, h / 412), cx = x0 + w / 2, HW = Math.min(118, w / 2 - 24);
+      const amp = 0.26 * k, sensorY = y0 + h - 40 * k, rest = sensorY - 128 * k, ly = rest - x * amp;   // 렌즈 중심
+      K.stage(ctx, x0, y0, w, h);
+      K.caption(ctx, "VCM 단면 (이동량 과장)", x0 + 12, y0 + 9);
+      K.text(ctx, tt < 0 ? "명령 전" : "t = " + Math.min(250, tt).toFixed(0) + " ms", x0 + w - 12, y0 + 9, { size: 11.5, weight: 700, color: P.accent, align: "right", baseline: "top", mono: true });
+      const top = y0 + 74 * k, bot = sensorY - 22 * k, metal = K.mat("metal"), cu = K.mat("cu");
+      // 케이스(요크)와 자석
+      K.block(ctx, cx - HW, top, 12, bot - top, "metal", { r: 2 }); K.block(ctx, cx + HW - 12, top, 12, bot - top, "metal", { r: 2 });
+      const mh = (bot - top) * 0.62, my = top + (bot - top) * 0.17;
+      [-1, 1].forEach((d) => {
+        const mx = d < 0 ? cx - HW + 12 : cx + HW - 28;
+        K.block(ctx, mx, my, 16, mh / 2, "p", { label: "N", size: 11 }); K.block(ctx, mx, my + mh / 2, 16, mh / 2, "n", { label: "S", size: 11 });
+      });
+      // 광선: 물체 쪽에서 온 평행광 → 렌즈 → 초점(명령 위치에서 센서와 일치)
+      const R = 40, focusY = ly + (sensorY - (rest - STEP * amp)), rays = [-1, -0.6, -0.2, 0.2, 0.6, 1];
+      ctx.save(); ctx.beginPath(); ctx.rect(x0 + 2, y0 + 28 * k, w - 4, sensorY - y0 - 28 * k); ctx.clip();
+      rays.forEach((u) => { K.beam(ctx, cx + u * R, y0 + 30 * k, cx + u * R, ly, P.accent, { width: 1.1, alpha: 0.55 }); const g = (sensorY - ly) / (focusY - ly); K.beam(ctx, cx + u * R, ly, cx + u * R * (1 - g), sensorY, P.accent, { width: 1.1, alpha: 0.75 }); });
+      ctx.restore();
+      // 판스프링: 케이스에서 가동부까지 휜 선
+      const bw = 58, bh = 66 * k, bt = ly - bh / 2;
+      [[-1, 0], [1, 0], [-1, 1], [1, 1]].forEach(([d, b]) => {
+        const y1 = b ? ly + bh / 2 + 3 : bt - 3, yc = b ? rest - 50 * amp + bh / 2 + 3 : rest - 50 * amp - bh / 2 - 3, xa = cx + d * (HW - 12), xb = cx + d * bw;
+        ctx.strokeStyle = P.warn; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(xa, yc); ctx.bezierCurveTo((xa + xb) / 2, yc, (xa + xb) / 2, y1, xb, y1); ctx.stroke();
+        ctx.fillStyle = metal[2]; ctx.fillRect(xa - 2, yc - 3, 4, 6);
+      });
+      // 가동부: 배럴 + 코일 + 렌즈 두 장
+      [-1, 1].forEach((d) => { const bx = d < 0 ? cx - bw : cx + bw - 14; K.block(ctx, bx, bt, 14, bh, "mold", { r: 2 }); });
+      [-1, 1].forEach((d) => { for (let i = 0; i < 6; i++) { const yy = bt + bh * (0.2 + 0.12 * i); K.ball(ctx, cx + d * (bw + 4), yy, 3.6 * k + 0.5, cu[1]); } });
+      const glass = K.mat("glass");
+      [[-0.24, 9], [0.22, 7]].forEach(([o, t]) => {
+        const yy = ly + o * bh, L = bw - 14, g = ctx.createLinearGradient(0, yy - t, 0, yy + t); g.addColorStop(0, K.alpha(glass[0], 0.95)); g.addColorStop(1, K.alpha(glass[1], 0.85));
+        ctx.beginPath(); ctx.moveTo(cx - L, yy); ctx.quadraticCurveTo(cx, yy - t * 2, cx + L, yy); ctx.quadraticCurveTo(cx, yy + t * 1.6, cx - L, yy); ctx.closePath(); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = glass[2]; ctx.lineWidth = 1.2; ctx.stroke();
+      });
+      // 센서와 착란원
+      K.block(ctx, cx - HW, sensorY, HW * 2, 12, "si", { r: 2, label: "" });
+      const spot = Math.abs(R * (1 - (sensorY - ly) / (focusY - ly))), inTol = Math.abs(x - STEP) <= TOL;
+      ctx.fillStyle = inTol ? P.ok : P.bad; ctx.fillRect(cx - Math.max(2.5, spot), sensorY - 1, Math.max(5, spot * 2), 4);
+      K.text(ctx, "센서 · " + (inTol ? "초점 맞음" : "초점 어긋남 " + Math.abs(x - STEP).toFixed(0) + " µm"), cx, sensorY + 16, { size: 11.5, weight: 650, color: inTol ? P.ok : P.bad, align: "center", baseline: "top" });
+      // 목표 위치와 현재 위치 눈금
+      const gx = cx + HW + 8, tick = (v, col, str, wd) => { const yy = rest - v * amp; ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.beginPath(); ctx.moveTo(gx - 4, yy); ctx.lineTo(gx + 6, yy); ctx.stroke(); };
+      tick(0, P.dim, "0", 1.5); tick(STEP, P.ok, "목표", 2.5); ctx.strokeStyle = P.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(gx, rest); ctx.lineTo(gx, rest - STEP * amp); ctx.stroke();
+      ctx.fillStyle = P.accent; ctx.beginPath(); ctx.moveTo(gx - 4, ly); ctx.lineTo(gx - 11, ly - 4); ctx.lineTo(gx - 11, ly + 4); ctx.fill();
+      // 중력
+      const pos = gPos(), ax = cx - HW - 9, ay = y0 + 46 * k;
+      const gv = pos === "up" ? [0, 1] : pos === "down" ? [0, -1] : [1, 0];
+      K.arrow(ctx, ax + 12 - gv[0] * 13, ay - gv[1] * 13, ax + 12 + gv[0] * 13, ay + gv[1] * 13, { color: P.accent2, width: 2, head: 8 });
+      K.text(ctx, "중력", ax + 30, ay, { size: 11, weight: 650, color: P.accent2, align: "left", baseline: "middle" });
+    }
     function draw(ctx, w, h) {
-      const P = SB.palette(), S = simulate();
+      if (!run) run = simulate();
+      const P = SB.palette(), S = run, narrow = w < 460, sw = narrow ? w - 8 : Math.round(w * 0.46), sh = narrow ? 290 : h - 8;
+      actuator(ctx, 4, 4, sw, sh, S, P);
       const lo = Math.min(0, S.sag) - 15, hi = Math.max(S.mx, STEP + Math.max(0, S.sag)) + 15;
-      const box = { x: 52, y: 14, w: w - 52 - 14, h: h - 14 - 46 };
+      const bx = narrow ? 52 : sw + 58, by = narrow ? sh + 24 : 14, box = { x: bx, y: by, w: w - bx - 14, h: h - by - 46 };
       const settled = S.ts < TMAX - 1e-3;
       SB.chart(ctx, box, { x: [-20, TMAX * 1e3], y: [lo, hi], xLabel: "시간 (ms)", yLabel: "렌즈 위치 (µm)",
         series: [{ data: S.cmd, color: P.dim, width: 1.4, dash: [5, 4], label: "명령" }, { data: S.data, color: P.accent, width: 2.4, label: "렌즈 위치" }],
         hlines: [{ y: S.fin + TOL, color: P.ok, dash: [3, 3] }, { y: S.fin - TOL, color: P.ok, dash: [3, 3] }],
         vlines: settled ? [{ x: S.ts * 1e3, color: P.warn, label: "정착" }] : [],
+        points: [{ x: tt, y: posAt(S, tt), color: P.accent, r: 4.5 }],
         legend: { pos: "br", items: [{ label: "±3 µm 창", color: P.ok, dash: [3, 3] }] },
         hover: { xLabel: "t = ", xFmt: (v) => v.toFixed(1) + " ms", yFmt: (v) => v.toFixed(1) + " µm" } });
       SB.stat("o-vc-fn", S.fn.toFixed(0) + "<small>Hz</small>");
@@ -998,7 +1057,9 @@
       SB.stat("o-vc-fr", settled ? Math.ceil(S.ts * 30) + "<small>장</small>" : "8+<small>장</small>");
       SB.stat("o-vc-sag", S.closed ? "0<small>µm (보정됨)</small>" : (S.sag > 0 ? "+" : "") + S.sag.toFixed(1) + "<small>µm</small>");
     }
-    const cv = SB.canvas($("cv-vc"), draw, { aspect: 0.6, minHeight: 260, maxHeight: 400, hover: true });
+    const cv = SB.canvas($("cv-vc"), draw, { height: (w) => (w < 460 ? 560 : 420), hover: true });
+    // 실제보다 40배 느리게 0~250 ms를 되풀이한다
+    SK.animate(cv, (dt) => { tt += dt * 25; if (tt > 290) tt = -12; });
   })();
 
   /* =================================================== Sim 1: OIS */

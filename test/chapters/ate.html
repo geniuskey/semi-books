@@ -494,7 +494,7 @@
         <div class="stat"><span class="k">정상 상태 전압(부하 중)</span><span class="v" id="dps-o-ss">—</span></div>
         <div class="stat"><span class="k">판정 (0.70–0.80 V)</span><span class="v" id="dps-o-g">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 원격 감지를 끄면 전압이 흐르는 전류 × R만큼 계속 낮게 머문다. 대기 2 A에서 이미 40 mV, 계단 뒤에는 8 A × 20 mΩ = 160 mV다. ② 원격 감지를 켜면 정상 상태는 0.75 V로 돌아오지만 계단 직후의 출렁임은 남는다. 디커플링 C를 늘려 최저 전압을 0.70 V 위로 올려 보자. 부하가 빠지는 40 µs의 위쪽 튐(0.80 V 초과)도 함께 봐야 한다. ③ 루프 대역을 높이면 회복이 빨라지지만 너무 높이면 공진과 겹쳐 출렁임이 오래 간다. ④ ΔI를 10 A로 올리면 어떤 조합이 통과하는가? (DPS를 대역이 제한된 적분형 제어기로, 경로를 R–L, 디커플링을 C + ESR 2 mΩ으로 둔 회로를 10 ns 간격으로 수치 적분했다. 대기 2 A에서 10 µs에 ΔI 계단(상승 50 ns), 30 µs 동안 유지. 경로 인덕턴스 20 nH.)</div>
+      <div class="sim-note">위 그림은 전원이 DUT까지 가는 길이다. 흰 알갱이 수가 전류에 비례하고, 노란 화살표는 디커플링 커패시터가 대신 대 주는(또는 되받는) 전류다. 계단 순간 DPS의 전류가 따라오기 전까지 커패시터가 빈자리를 메우며 스스로 전압이 내려간다. 해볼 것: ① 원격 감지를 끄면 전압이 흐르는 전류 × R만큼 계속 낮게 머문다. 대기 2 A에서 이미 40 mV, 계단 뒤에는 8 A × 20 mΩ = 160 mV다. ② 원격 감지를 켜면 정상 상태는 0.75 V로 돌아오지만 계단 직후의 출렁임은 남는다. 디커플링 C를 늘려 최저 전압을 0.70 V 위로 올려 보자. 부하가 빠지는 40 µs의 위쪽 튐(0.80 V 초과)도 함께 봐야 한다. ③ 루프 대역을 높이면 회복이 빨라지지만 너무 높이면 공진과 겹쳐 출렁임이 오래 간다. ④ ΔI를 10 A로 올리면 어떤 조합이 통과하는가? (DPS를 대역이 제한된 적분형 제어기로, 경로를 R–L, 디커플링을 C + ESR 2 mΩ으로 둔 회로를 10 ns 간격으로 수치 적분했다. 대기 2 A에서 10 µs에 ΔI 계단(상승 50 ns), 30 µs 동안 유지. 경로 인덕턴스 20 nH.)</div>
     </div>
   </section>
 
@@ -1124,7 +1124,7 @@
     function simulate() {
       const C = Math.pow(10, cc()) * 1e-6, R = rp() * 1e-3, k = 2 * Math.PI * bw() * 1e3, dI = di(), remote = rs.checked;
       let iL = I0, vC = remote ? VSET : VSET - I0 * R, vs = remote ? VSET + I0 * R : VSET;
-      const out = [], cur = []; let vmin = 9, vmax = 0, vEnd = 0;
+      const out = [], cur = [], tr = []; let vmin = 9, vmax = 0, vEnd = 0;
       const n = Math.round(TEND / DT);
       for (let s = 0; s <= n; s++) {
         const t = s * DT, ramp = (x) => TB.clamp(x / 50e-9, 0, 1);
@@ -1134,21 +1134,64 @@
         vC += (DT / C) * (iL - Il);
         const sense = remote ? vd : vs;
         vs = TB.clamp(vs + DT * k * (VSET - sense), 0, 1.5);
-        if (s % 20 === 0) { out.push([t * 1e6, vd]); cur.push([t * 1e6, Il]); }
+        if (s % 20 === 0) { out.push([t * 1e6, vd]); cur.push([t * 1e6, Il]); tr.push([vd, Il, iL, vs]); }
         if (t > 9e-6) { vmin = Math.min(vmin, vd); vmax = Math.max(vmax, vd); }
         if (Math.abs(t - 38e-6) < DT / 2) vEnd = vd;
       }
-      res = { out, cur, vmin, vmax, vEnd };
+      res = { out, cur, tr, vmin, vmax, vEnd };
+    }
+    /* 장면: DPS → 케이블(R·L) → 로드보드 디커플링 → DUT. 알갱이 수가 각 갈래의 전류에 비례한다 */
+    const S = SimKit, play = { t: 11.2 }, ph = { l: 0, c: 0 };
+    function board(ctx, x, y, w, h, P) {
+      const nar = w < 420, q = res.tr[TB.clamp(Math.round(play.t * 5), 0, res.tr.length - 1)], Il = q[1], iL = q[2], vs = q[3], vd = q[0], ic = Il - iL, remote = rs.checked;
+      const yb = y + h - 44, yw = yb - 30, x1 = x + (nar ? 62 : 96), xc = x + w * (nar ? 0.56 : 0.58), xd = x + w - (nar ? 78 : 118), cap = S.mat("cu")[1];
+      // 로드보드
+      S.block(ctx, x + w * 0.4, yb, w * 0.6, 14, "glass", { r: 3 }); ctx.fillStyle = TB.isDark && TB.isDark() ? "#1f6b52" : "#3f9c7c"; S.rrect(ctx, x + w * 0.4, yb, w * 0.6, 14, 3); ctx.fill();
+      if (!nar) S.text(ctx, "로드보드", x + w * 0.4 + 8, yb + 25, { size: 11, color: P.dim });
+      // DPS
+      S.block(ctx, x, yw - 42, x1 - x, 74, "mold", { r: 6 }); S.text(ctx, "DPS", x + (x1 - x) / 2, yw - 26, { size: 12, weight: 700, color: "#eef2f9", align: "center", baseline: "middle" });
+      S.rrect(ctx, x + 7, yw - 14, x1 - x - 14, 22, 4); ctx.fillStyle = "#0c1a14"; ctx.fill(); S.text(ctx, vs.toFixed(3), x + (x1 - x) / 2, yw - 2.5, { size: nar ? 12 : 13, weight: 700, mono: true, color: "#5eead4", align: "center", baseline: "middle" });
+      if (!nar) S.text(ctx, "출력 V", x + (x1 - x) / 2, yw + 21, { size: 11, color: "#b8c4d8", align: "center", baseline: "middle" });
+      // 포스 경로: 저항이 클수록 붉다
+      const rk = (rp() - 5) / 45, wc = S.mix(cap, P.bad, rk * 0.7), path = [[x1, yw], [xd, yw]];
+      ctx.strokeStyle = wc; ctx.lineWidth = 7; ctx.lineCap = "butt"; ctx.beginPath(); ctx.moveTo(x1, yw); ctx.lineTo(xd, yw); ctx.stroke();
+      const zx = x1 + (xc - x1) * 0.42; ctx.strokeStyle = P.bg; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(zx - 24, yw); ctx.lineTo(zx + 24, yw); ctx.stroke(); ctx.strokeStyle = wc; ctx.lineWidth = 2.6; ctx.lineJoin = "round"; ctx.beginPath(); ctx.moveTo(zx - 24, yw); for (let i = 0; i < 6; i++) ctx.lineTo(zx - 20 + i * 8, yw + (i % 2 ? 8 : -8)); ctx.lineTo(zx + 24, yw); ctx.stroke();
+      S.text(ctx, (nar ? "" : rp() + " mΩ · ") + (iL * rp()).toFixed(0) + " mV 강하", zx, yw + 21, { size: 11, weight: 600, color: P.text, align: "center", baseline: "middle" });
+      // 원격 감지 선
+      const ys = yw - 56; ctx.setLineDash([5, 4]); ctx.strokeStyle = remote ? P.accent2 : S.alpha(P.dim, 0.4); ctx.lineWidth = 1.8; ctx.beginPath(); if (remote) { ctx.moveTo(xd + 20, yw - 20); ctx.lineTo(xd + 20, ys); ctx.lineTo(x + (x1 - x) / 2, ys); ctx.lineTo(x + (x1 - x) / 2, yw - 42); } else { ctx.moveTo(x1 - 14, yw - 42); ctx.lineTo(x1 - 14, ys); ctx.lineTo(x1 + 16, ys); ctx.lineTo(x1 + 16, yw - 4); } ctx.stroke(); ctx.setLineDash([]);
+      S.text(ctx, remote ? "원격 감지: DUT 핀 전압을 본다" : "감지점이 DPS 출력에 있다", remote ? x + w * 0.46 : x1 + 24, ys - 9, { size: 11, weight: 600, color: remote ? P.accent2 : P.dim, align: remote ? "center" : "left", baseline: "middle" });
+      // 디커플링 커패시터: 저장된 전하만큼 채운다
+      const n = Math.round(TB.clamp(1 + (cc() - 1) * 2.2, 1, 6)), cw = nar ? 9 : 13, lv = TB.clamp((vd - 0.5) / 0.3, 0.04, 1);
+      for (let i = 0; i < n; i++) { const cx = xc + (i - (n - 1) / 2) * (cw + 5) - cw / 2; ctx.fillStyle = cap; ctx.fillRect(cx + cw / 2 - 1.5, yw, 3, 10); S.rrect(ctx, cx, yw + 8, cw, 22, 2); ctx.fillStyle = "#7a5a34"; ctx.fill(); ctx.fillStyle = "#f2c14e"; ctx.fillRect(cx + 2, yw + 28 - 18 * lv, cw - 4, 18 * lv); }
+      S.text(ctx, Math.round(Math.pow(10, cc())) + " µF", xc, yb + 25, { size: 11, weight: 700, color: P.text, align: "center", baseline: "middle" });
+      // DUT
+      const heat = Il / 12; S.glow(ctx, xd + 38, yw - 8, 48, P.bad, 0.55 * heat); S.block(ctx, xd, yw - 4, nar ? 72 : 96, 12, "si", { r: 2 }); S.block(ctx, xd + 8, yw - 20, nar ? 56 : 80, 17, "sic", { r: 2 }); ctx.fillStyle = S.alpha("#ef4444", heat * 0.8); ctx.fillRect(xd + 8, yw - 20, nar ? 56 : 80, 17);
+      for (let i = 0; i < 8; i++) { ctx.fillStyle = "#cbb06a"; ctx.fillRect(xd + 6 + i * (nar ? 8.2 : 11.6), yw + 8, 3, yb - yw - 8); }
+      const okv = vd >= 0.7 && vd <= 0.8, dcx = xd + (nar ? 36 : 48); S.badge(ctx, "DUT " + vd.toFixed(3) + " V", Math.min(dcx, x + w - 52), yw - 34, { align: "center", size: 12, weight: 700, bg: okv ? P.ok : P.bad, fg: "#fff", border: false, r: 6 });
+      S.text(ctx, "소비 " + Il.toFixed(1) + " A", dcx, yb + 25, { size: 11, weight: 700, color: P.accent2, align: "center", baseline: "middle" });
+      // 전류 알갱이
+      const flow = (a, b, i, p, col) => { const N = Math.round(Math.abs(i) * (nar ? 1.4 : 2)); for (let k = 0; k < N; k++) { let u = (k / N + p) % 1; if (i < 0) u = 1 - u; ctx.beginPath(); ctx.arc(a + (b - a) * u, yw, 2.6, 0, 7); ctx.fillStyle = col; ctx.fill(); } };
+      flow(x1 + 2, xc, iL, ph.l, "#fff"); flow(xc, xd, Il, ph.l, "#fff");
+      if (Math.abs(ic) > 0.25) { const m = Math.min(5, Math.ceil(Math.abs(ic) / 1.2)), up = ic > 0, ax = xc + n * (cw + 5) / 2 + 5; S.arrow(ctx, ax, up ? yw + 30 : yw + 8, ax, up ? yw + 8 : yw + 30, { color: "#f2a516", width: 1.5 + m * 0.7, head: 7 }); }
+      S.text(ctx, "DPS가 " + iL.toFixed(1) + " A" + (Math.abs(ic) > 0.25 ? (ic > 0 ? " + 커패시터가 " : ", 커패시터로 ") + Math.abs(ic).toFixed(1) + " A" : ""), x, y + 9, { size: 12, weight: 700, color: P.text, baseline: "middle" });
+      S.text(ctx, "t = " + play.t.toFixed(1) + " µs", x + w, y + 9, { size: 12, weight: 700, mono: true, color: P.dim, align: "right", baseline: "middle" });
     }
     const cv = TB.canvas($("dps-cv"), (ctx, w, h) => {
       if (!res) return;
-      const P = TB.palette(), h1 = h * 0.66;
-      TB.chart(ctx, { x: 56, y: 12, w: w - 70, h: h1 - 40 }, { x: [0, 60], y: [0.5, 0.9], xTicks: [0, 10, 20, 30, 40, 50, 60], yLabel: "DUT 코어 전압 (V)", yFmt: (v) => v.toFixed(2),
-        bands: [], series: [{ data: res.out, color: P.accent, width: 2.2 }],
+      const P = TB.palette(), sh = 194, H = h - sh, h1 = sh + H * 0.66, v = [{ x: play.t, color: P.text, width: 1.2, dash: [2, 2] }], q = res.tr[TB.clamp(Math.round(play.t * 5), 0, res.tr.length - 1)];
+      board(ctx, 12, 8, w - 24, sh - 8, P);
+      S.text(ctx, "DUT 코어 전압 (V)", 56, sh + 12, { size: 11, color: P.dim, baseline: "middle" });
+      TB.chart(ctx, { x: 56, y: sh + 22, w: w - 70, h: h1 - sh - 46 }, { x: [0, 60], y: [0.5, 0.9], xTicks: [0, 10, 20, 30, 40, 50, 60], yFmt: (v) => v.toFixed(2),
+        bands: [], series: [{ data: res.out, color: P.accent, width: 2.2 }], vlines: v, points: [{ x: play.t, y: TB.clamp(q[0], 0.5, 0.9), color: q[0] >= 0.7 && q[0] <= 0.8 ? P.ok : P.bad, r: 5 }],
         hlines: [{ y: 0.7, color: P.bad, label: "0.70 V" }, { y: 0.8, color: P.warn, label: "0.80 V" }, { y: 0.75, color: P.faint, dash: [2, 3] }] });
-      TB.chart(ctx, { x: 56, y: h1 + 4, w: w - 70, h: h - h1 - 46 }, { x: [0, 60], y: [0, 12], xTicks: [0, 10, 20, 30, 40, 50, 60], yTicks: [0, 6, 12], xLabel: "시간 (µs)", yLabel: "I (A)",
-        series: [{ data: res.cur, color: P.accent2, width: 2, fill: alpha(P.accent2, 0.15) }] });
-    }, { aspect: 0.78, minHeight: 330, maxHeight: 460 });
+      S.text(ctx, "전류 (A): 채움 = DUT, 선 = DPS가 대는 몫", 56, h1 + 6, { size: 11, color: P.dim, baseline: "middle" });
+      TB.chart(ctx, { x: 56, y: h1 + 16, w: w - 70, h: h - h1 - 58 }, { x: [0, 60], y: [0, 12], xTicks: [0, 10, 20, 30, 40, 50, 60], yTicks: [0, 6, 12], xLabel: "시간 (µs)", vlines: v,
+        series: [{ data: res.cur, color: P.accent2, width: 1.4, fill: alpha(P.accent2, 0.15) }, { data: res.tr.map((d, i) => [i * 0.2, d[2]]), color: P.warn, width: 2 }] });
+    }, { height: (w) => (w < 460 ? 540 : 530) });
+    S.animate(cv, (dt) => {   // 화면 1초 = 7 µs, 계단 둘레는 3 µs로 천천히
+      const slow = (play.t > 9.5 && play.t < 20) || (play.t > 39.5 && play.t < 50) ? 3 : 7; play.t += dt * slow; if (play.t > 60) play.t = 6;
+      const q = res && res.tr[TB.clamp(Math.round(play.t * 5), 0, res.tr.length - 1)]; if (q) ph.l = (ph.l + dt * 0.35) % 1;
+    });
     function upd() {
       simulate();
       TB.stat("dps-o-min", res.vmin.toFixed(3) + " V");

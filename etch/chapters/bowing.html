@@ -243,7 +243,7 @@
         <thead><tr><th>#</th><th>σ</th><th>마스크</th><th>반사</th><th class="num">깊이</th><th class="num">보잉</th><th class="num">위치</th><th class="num">남은 마스크</th><th>판정</th></tr></thead>
         <tbody id="lb-log"><tr><td colspan="9">아직 기록이 없다.</td></tr></tbody>
       </table></div>
-      <div class="sim-note">해볼 것: ① 기본(σ 8°, 마스크 60, 반사 0.7)으로 한 번 돌려 기준을 남긴다. 보잉 약 6~7 nm. ② 마스크를 80 nm로 키운다. 보잉은 크게 줄지 않고(4~6 nm, 2 nm 단위의 흔들림 안) 남은 마스크가 넉넉해진다. ③ 반사를 0으로 내린다. 보잉이 10 nm를 넘는다. ④ σ를 5°로 줄인다. 보잉이 2 nm 안팎으로 줄어 규격을 통과한다. 이 모델에서 보잉을 가장 확실하게 줄이는 손잡이는 이온 각도 퍼짐이다. (모델: <code>ET.sim</code>, 1 nm 셀. 한 번에 몇 초 걸린다. 판정은 보잉 ≤ 3 nm, 남은 마스크 ≥ 15 nm, 정지막 도달.)</div>
+      <div class="sim-note">페이지를 열면 기본 조건으로 한 번 돌려 첫 기록을 남긴다(몇 초). 왼쪽 단면의 선은 이온의 길이다. 분홍은 곧장 날아온 이온, 노랑은 벽에서 튕긴 이온이다. 옆의 막대는 지금 단면에서 옆벽의 각 깊이에 맞는 이온의 양으로, 단면과 깊이 눈금이 같다. 오른쪽 그래프에는 실험할 때마다 점이 하나씩 쌓인다. 해볼 것: ① 기본(σ 8°, 마스크 60, 반사 0.7)의 결과를 기준으로 삼는다. 보잉 약 6~7 nm. ② 마스크를 80 nm로 키우고 식각 시작을 누른다. 보잉은 크게 줄지 않고(4~6 nm, 2 nm 단위의 흔들림 안) 남은 마스크가 넉넉해진다. ③ 반사를 0으로 내린다. 보잉이 10 nm를 넘는다. ④ σ를 5°로 줄인다. 보잉이 2 nm 안팎으로 줄어 규격을 통과한다. 이 모델에서 보잉을 가장 확실하게 줄이는 손잡이는 이온 각도 퍼짐이다. (모델: <code>ET.sim</code>, 1 nm 셀. 한 번에 몇 초 걸린다. 판정은 보잉 ≤ 3 nm, 남은 마스크 ≥ 15 nm, 정지막 도달.)</div>
     </div>
 
     <p>엔진으로 미리 돌려 둔 값을 표로 정리한다. 시간 400, 다른 조건은 기본 레시피다.</p>
@@ -671,13 +671,14 @@
 
   /* ---------------------------------------------------------- 6. 보잉 실험 노트 */
   (function () {
+    const SK = window.SimKit;
     const Sg = EB.range("lb-s", (v) => v.toFixed(1) + "°", () => preview());
     const Mk = EB.range("lb-m", (v) => v + " nm", () => preview());
     const Rf = EB.range("lb-r", (v) => v.toFixed(2), () => preview());
-    let s = null, ctl = null, n = 0;
+    let s = null, ctl = null, n = 0, clock = 0.5, armed = true, rays = null;
     const log = [];
     function make() { const b = E.build({ mask: Mk() }); b.setRecipe(E.recipe({ ion: { sigma: Sg(), reflect: Rf() } })); b.snap(); return b; }
-    function preview() { if (ctl) { ctl.stop(); ctl = null; $("lb-go").textContent = "식각 시작"; } s = make(); cv.redraw(); }
+    function preview() { armed = false; if (ctl) { ctl.stop(); ctl = null; } $("lb-go").textContent = "식각 시작"; s = make(); cv.redraw(); }
     function judge(m, s) {
       const nit = ET.thick(s, "nit", 20), open = m.depth >= 159;
       const bad = [];
@@ -685,28 +686,87 @@
       return { ok: !bad.length, txt: bad.length ? bad.join(" · ") : "통과", nit };
     }
     s = make();
+    // 단면을 전자현미경 사진처럼 입체로 칠한다(셀 값은 그대로, 가장자리만 매끈하게). s가 바뀐 때만 다시 칠한다
+    function relief(s, o) {
+      const k = o.k || 3, W = s.W, H = s.H, N = W * H, key = [s.t, s.steps, SK.isDark(), o.tag].join();
+      if (s._rel && s._relKey === key) return s._rel;
+      const occ = new Float32Array(N), bl = new Float32Array(N), tmp = new Float32Array(N), col = new Float32Array(N * 3), has = new Uint8Array(N), C = {}, film = ET.parseColor(o.film || "#e08a3c");
+      for (let c = 0; c < N; c++) { const m = s.mat[c]; if (!m) continue; occ[c] = s.phi[c]; has[c] = 1; const q = C[m] || (C[m] = ET.parseColor((o.colors && o.colors[ET.MAT[m].key]) || ET.matColor(ET.MAT[m].key))), f = Math.min(0.9, s.poly[c]); for (let i = 0; i < 3; i++) col[c * 3 + i] = q[i] + (film[i] - q[i]) * f; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 0; for (let d = -3; d <= 3; d++) v += occ[y * W + ((x + d) % W + W) % W]; tmp[y * W + x] = v / 7; }
+      for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) { let v = 0; for (let d = -3; d <= 3; d++) { const j = y + d; v += j < 0 ? 0 : tmp[Math.min(H - 1, j) * W + x]; } bl[y * W + x] = v / 7; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = y * W + x; if (has[c]) continue; for (const [a, b] of [[0, 1], [-1, 0], [1, 0], [0, -1], [1, 1], [-1, 1]]) { const j = y + b; if (j < 0 || j >= H) continue; const e = j * W + ((x + a) % W + W) % W; if (s.mat[e]) { for (let i = 0; i < 3; i++) col[c * 3 + i] = col[e * 3 + i]; break; } } }
+      const cv = s._rel || document.createElement("canvas"); cv.width = W * k; cv.height = H * k;
+      const g = cv.getContext("2d"), im = g.createImageData(W * k, H * k), D = im.data;
+      for (let j = 0, p = 0; j < H * k; j++) {
+        const v = (j + 0.5) / k - 0.5, y0 = Math.max(0, Math.floor(v)), y1 = Math.min(H - 1, y0 + 1), fy = Math.max(0, v - y0), cy = Math.floor(j / k);
+        for (let i = 0; i < W * k; i++, p += 4) {
+          const u = (i + 0.5) / k - 0.5, x0 = Math.floor(u), fx = u - x0, a = (x0 + W) % W, b = (x0 + 1) % W;
+          const w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy, A = y0 * W, B = y1 * W;
+          const q = occ[A + a] * w0 + occ[A + b] * w1 + occ[B + a] * w2 + occ[B + b] * w3, al = Math.max(0, Math.min(1, (q - 0.5) * k * 0.8 + 0.5)); if (al <= 0) continue;
+          const z = bl[A + a] * w0 + bl[A + b] * w1 + bl[B + a] * w2 + bl[B + b] * w3, gx = (bl[A + b] - bl[A + a]) * (1 - fy) + (bl[B + b] - bl[B + a]) * fy, gy = (bl[B + a] - bl[A + a]) * (1 - fx) + (bl[B + b] - bl[A + b]) * fx;
+          const edge = Math.max(0, Math.min(1, (1 - z) * 2)), rim = q < 0.86 && z < 0.8 ? 0.3 : 0, sh = 0.86 + edge * (1.7 * gy + 0.7 * gx) + rim + 0.05 * (((i * 7919 + j * 104729 + i * j * 31) % 97) / 97 - 0.5), c = (cy * W + Math.floor(i / k)) * 3;
+          D[p] = col[c] * sh + rim * 60; D[p + 1] = col[c + 1] * sh + rim * 60; D[p + 2] = col[c + 2] * sh + rim * 60; D[p + 3] = 255 * al;
+        }
+      }
+      g.putImageData(im, 0, 0); s._rel = cv; s._relKey = key; return cv;
+    }
+    // 지금 단면에 이온만 쏘아 어디에 맞는지 센다(복사본이라 식각 결과는 그대로). 옆벽 적중을 깊이 10 nm마다 모은다
+    function shoot() {
+      const key = [Mk(), Sg(), Rf()].join(); if (rays && rays.key === key && (rays.t === s.t || (ctl && Math.abs(rays.t - s.t) < 25))) return rays;
+      const q = E.build({ mask: Mk(), seed: 77 }), st = s.save(), nb = 17, dir = new Float64Array(nb), ref = new Float64Array(nb), show = [], dmax = ET.measure(s, { x: 20 }).depth - 12; q.setRecipe(E.recipe({ ion: { sigma: Sg(), reflect: Rf() }, neu: { flux: 0 }, pol: { flux: 0 } })); q.n = 1500; q.wantTraces = 1500; let tot = 0;
+      for (let i = 0; i < 6; i++) {
+        q.load(st); q.step(1e-6);
+        q.traces.forEach((tr, j) => { const p = tr.p, x = p[p.length - 2], y = p[p.length - 1], d = y - s.marks.oxTop, xm = ((x % 40) + 40) % 40; tot++; if (y < s.marks.acTop) return; if (!i && j < 420 && p.length > 2 && (xm > 8 && xm < 32)) show.push(p);
+          if (d < 0 || d >= nb * 10 || d > dmax) return; // 바닥 모서리는 빼고 옆벽만
+          const nn = q.normal(Math.min(39, Math.max(0, Math.floor(xm))), Math.min(q.H - 1, Math.max(0, Math.floor(y)))); if (Math.abs(nn[0]) < 0.55) return; (p.length > 4 ? ref : dir)[Math.floor(d / 10)]++; });
+      }
+      // 단위: 평평한 윗면 같은 넓이가 받는 이온을 100으로
+      const u = 100 / (tot / 4) / 2; for (let i = 0; i < nb; i++) { dir[i] *= u; ref[i] *= u; }
+      return (rays = { key, t: s.t, dir, ref, show });
+    }
     const cv = EB.canvas("#lb-cv", (ctx, w, h) => {
-      const P = EB.palette();
-      const wide = w >= 520;
-      const xb = wide ? { x: 8, y: 10, w: w * 0.38, h: h - 18 } : { x: 8, y: 10, w: w * 0.42, h: h - 18 };
-      const cb = { x: xb.x + xb.w + 56, y: 14, w: w - xb.x - xb.w - 72, h: h - 62 };
-      const v = ET.draw(ctx, xb, s, { keepAspect: true, history: true, outline: P.text, outlineWidth: 1.2, alignTop: true });
+      const P = EB.palette(), nar = w < 520, sh = nar ? 400 : h - 12, sw = nar ? w - 12 : Math.round(w * 0.56), x0 = 6, y0 = 6, H0 = s.H, k = (sh - 34) / (E.si + E.stop + E.depth + 90 - 8), top = y0 + sh - (H0 - 10) * k, cw = nar ? 208 : 196, cxm = x0 + cw / 2, X = (q) => cxm + (q - 20) * k, Y = (q) => top + q * k;
+      SK.stage(ctx, x0, y0, sw, sh, "vacuum"); ctx.save(); SK.rrect(ctx, x0, y0, sw, sh, 10); ctx.clip(); ctx.beginPath(); ctx.rect(x0, y0, cw, sh); ctx.clip();
+      const gl = ctx.createLinearGradient(0, y0, 0, y0 + 80); gl.addColorStop(0, "rgba(190,130,255,.4)"); gl.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = gl; ctx.fillRect(x0, y0, cw, 80);
+      const im = relief(s, { k: 4, colors: { ac: "#7c879c", nit: "#e3b259", si: "#8290ad" }, film: "#e8913f" }), rep = Math.ceil(cw / k / 80); for (let q = -rep; q <= rep; q++) ctx.drawImage(im, X(q * 40) - 0.3, Y(0), 40 * k + 0.6, H0 * k);
+      const R = shoot(), per = 26;
+      // 이온 길: 조금씩 바꿔 가며 보여 준다
+      for (let i = 0; i < per && R.show.length; i++) {
+        const ph = clock * 0.5 + i / per, g = Math.floor(ph), f = ph - g, p = R.show[(i * 37 + g * 11) % R.show.length], refl = p.length > 4, q0 = Math.floor(((i * 7 + g) % 3)) - 1; let L = 0; const seg = [];
+        for (let j = 2; j < p.length; j += 2) { const bx = p[j]; let ax = p[j - 2]; if (j > 2) ax = ((ax % 40) + 40) % 40; // 엔진은 튕길 때마다 가로 좌표를 한 주기 안으로 되돌린다
+          if (j === 2) { const sl = (bx - ax) / Math.max(1, p[j + 1] - p[j - 1]), up = p[j - 1] + 70; seg.push([ax - sl * up, p[j - 1] - up, bx, p[j + 1]]); } else seg.push([ax, p[j - 1], bx, p[j + 1]]); }
+        const len = seg.map((v) => Math.hypot(v[2] - v[0], v[3] - v[1])); L = len.reduce((a, b) => a + b, 0); let d = Math.min(1, f / 0.7) * L; ctx.strokeStyle = refl ? "#ffc35c" : "#ff9db0"; ctx.globalAlpha = f < 0.7 ? 0.95 : (1 - f) / 0.3; ctx.lineWidth = 1.5; ctx.beginPath(); let ex = 0, ey = 0;
+        for (let j = 0; j < seg.length && d > 0; j++) { const u = Math.min(1, d / Math.max(1e-6, len[j])), v = seg[j]; ex = v[0] + (v[2] - v[0]) * u; ey = v[1] + (v[3] - v[1]) * u; ctx.moveTo(X(v[0] + q0 * 40), Y(v[1])); ctx.lineTo(X(ex + q0 * 40), Y(ey)); d -= len[j]; }
+        ctx.stroke(); if (f > 0.7) SK.glow(ctx, X(ex + q0 * 40), Y(ey), 7, "#ffe08a", (1 - f) * 3); ctx.globalAlpha = 1;
+      }
+      ctx.restore();
       const m = ET.measure(s, { x: 20 });
-      if (m.bow > 0 && m.widths) { const q = m.widths.find((a) => a.d === m.bowAt); if (q) dimH(ctx, v.X(q.l), v.X(q.r), v.Y(s.marks.oxTop + q.d - 0.5), P.bad); }
-      const pts = log.map((L) => ({ x: L.sg, y: L.bow, color: L.ok ? P.ok : P.bad, r: 5 }));
-      EB.chart(ctx, cb, { x: [2, 12], y: [0, 14], xLabel: "σ (°)", yLabel: "보잉 (nm)", hlines: [{ y: SPEC_BOW, color: P.warn, label: "규격 3 nm" }], points: pts, series: [] });
+      if (m.bow > 0 && m.widths) { const q = m.widths.find((a) => a.d === m.bowAt); if (q) { const yy = Y(s.marks.oxTop + q.d - 0.5); SK.arrow(ctx, X(q.l), yy, X(q.r), yy, { color: "#ff6f86", width: 2.4, both: true, head: 6 }); SK.text(ctx, "보잉 +" + f0(m.bow) + " nm", X(20), yy - 12, { size: 12, weight: 750, color: "#ffb3c0", halo: "rgba(8,14,28,.9)", align: "center", baseline: "middle" }); } }
+      SK.text(ctx, "t = " + f0(s.t), x0 + 10, y0 + 16, { size: 13, weight: 750, color: "#fff", halo: "rgba(8,14,28,.75)", align: "left", baseline: "middle" });
+      // 옆벽 적중 분포: 단면과 같은 깊이 축
+      const hx = x0 + cw + 12, hw = sw - cw - 24, mx = 10, yt = Y(s.marks.oxTop); ctx.save(); ctx.beginPath(); ctx.rect(x0 + cw, y0, sw - cw, sh); ctx.clip();
+      SK.text(ctx, "옆벽에 맞는 이온", hx, yt - 38, { size: 12, weight: 700, color: "#e3eafa", align: "left", baseline: "middle" }); SK.text(ctx, "직접", hx, yt - 20, { size: 11.5, weight: 700, color: "#ff9db0", align: "left", baseline: "middle" }); SK.text(ctx, "튕긴 뒤", hx + 36, yt - 20, { size: 11.5, weight: 700, color: "#ffc35c", align: "left", baseline: "middle" });
+      ctx.strokeStyle = "rgba(200,215,245,.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hx, yt); ctx.lineTo(hx, Y(s.marks.oxBot)); ctx.stroke();
+      for (let i = 0; i < 16; i++) { const y = Y(s.marks.oxTop + i * 10), bh = 10 * k - 2, a = Math.min(1, R.dir[i] / mx) * hw, b = Math.min(Math.max(0, hw - a), R.ref[i] / mx * hw); ctx.fillStyle = "#f0798f"; ctx.fillRect(hx, y + 1, a, bh); ctx.fillStyle = "#efaa38"; ctx.fillRect(hx + a, y + 1, b, bh); if (i % 4 === 0) SK.text(ctx, i * 10 + (i ? "" : " nm"), x0 + sw - 6, y + 5, { size: 11, color: "#9fb0d0", align: "right", baseline: "middle" }); }
+      ctx.restore();
+      // σ–보잉 기록
+      const pts = log.map((L, i) => ({ x: L.sg, y: L.bow, color: L.ok ? P.ok : P.bad, r: i === log.length - 1 ? 7 : 5 }));
+      const bx = nar ? 44 : x0 + sw + 44, by = nar ? y0 + sh + 34 : 34;
+      EB.chart(ctx, { x: bx, y: by, w: w - bx - 14, h: h - by - 48 }, { x: [2, 12], y: [0, 14], xLabel: "이온 각도 퍼짐 σ (°)", hbands: [{ y0: 0, y1: SPEC_BOW, color: SK.alpha(P.ok, 0.13) }], hlines: [{ y: SPEC_BOW, color: P.ok, label: "규격 3 nm" }], vlines: [{ x: Sg(), color: P.faint, dash: [3, 4] }], points: pts, series: [] });
+      SK.caption(ctx, "내 실험 기록: 보잉 (nm)", bx - 30, by - 19);
       EB.stat("lb-o-t", ctl && ctl.running ? "시간 " + f0(s.t) + " / 400" : s.t > 399 ? "완료" : "대기");
       EB.stat("lb-o-b", f0(m.bow || 0) + NM + (m.bow > 0 ? " / " + f0(m.bowAt) + NM : ""));
       EB.stat("lb-o-m", f1(m.maskLeft) + NM);
       const j = judge(m, s);
       EB.stat("lb-o-st", s.t < 399 ? "—" : j.ok ? sp("통과", "ok-t") : sp(j.txt, "bad-t"));
-    }, { aspect: 0.62, minHeight: 300, maxHeight: 440 });
+    }, { height: (w) => (w < 520 ? 640 : 480) });
     function renderLog() {
       const tb = $("lb-log");
       if (!log.length) { tb.innerHTML = '<tr><td colspan="9">아직 기록이 없다.</td></tr>'; return; }
       tb.innerHTML = log.map((L) => "<tr><td>" + L.n + "</td><td>" + L.sg.toFixed(1) + "°</td><td>" + L.mk + "</td><td>" + L.rf.toFixed(2) + '</td><td class="num">' + f0(L.d) + '</td><td class="num">' + f0(L.bow) + '</td><td class="num">' + (L.bow > 0 ? f0(L.at) : "—") + '</td><td class="num">' + f1(L.mask) + "</td><td>" + sp(L.txt, L.ok ? "ok-t" : "bad-t") + "</td></tr>").join("");
     }
-    $("lb-go").addEventListener("click", () => {
+    function go() {
+      armed = false;
       if (ctl && ctl.running) { ctl.stop(); ctl = null; $("lb-go").textContent = "이어서"; cv.redraw(); return; }
       if (s.t > 399) s = make();
       $("lb-go").textContent = "일시정지";
@@ -722,8 +782,12 @@
           renderLog(); cv.redraw();
         },
       });
-    });
+    }
+    $("lb-go").addEventListener("click", go);
     $("lb-clr").addEventListener("click", () => { log.length = 0; renderLog(); cv.redraw(); });
+    // 화면 가까이 오면 기준 실험을 한 번 스스로 돌린다(처음부터 결과가 보이게)
+    new IntersectionObserver((e, io) => { if (e[0].isIntersecting) { io.disconnect(); if (armed) go(); } }, { rootMargin: "700px" }).observe($("lb-cv"));
+    SK.animate(cv, (dt) => { clock += dt; });
   })();
 })();
 </script>

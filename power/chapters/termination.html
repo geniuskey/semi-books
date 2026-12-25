@@ -451,6 +451,7 @@
             <label class="check"><input type="checkbox" id="qs-fp" checked> Si 필드 플레이트 (1 µm, 20 µm)</label>
             <label class="check"><input type="checkbox" id="qs-jte" checked> SiC JTE (1.2×10¹³, 40 µm)</label>
           </div>
+          <label class="ctrl"><span><span>단면에 보일 Q<sub>ss</sub></span> <output id="qs-q-out"></output></span><input type="range" id="qs-q" min="-0.5" max="3" step="0.5" value="1"></label>
           <div class="ctrl tm-btns"><button class="btn primary" id="qs-run">스캔 시작</button><button class="btn" id="qs-stop">멈춤</button></div>
         </div>
       </div>
@@ -460,7 +461,7 @@
         <div class="stat"><span class="k">FP η: Q<sub>ss</sub> 0 → +1</span><span class="v" id="qs-b">—</span></div>
         <div class="stat"><span class="k">JTE η: Q<sub>ss</sub> 0 → +1</span><span class="v" id="qs-c">—</span></div>
       </div>
-      <div class="sim-note">Q<sub>ss</sub>(10¹² cm⁻²)를 −0.5 ~ +3으로 바꾸며 위의 2D 솔버로 각 구조의 BV를 다시 찾는다(구조당 8점, 전체 수–십수 초, 화면에 보일 때만 진행). 해볼 것: ① Si 가드 링은 +1×10¹²에서 η가 절반 아래로 떨어진다 — Si에서 εE<sub>c</sub>/q가 약 2×10¹²에 불과해 같은 계면 전하가 상대적으로 크다. ② SiC JTE는 같은 전하에 몇 %만 움직인다. SiC는 εE<sub>c</sub>/q가 약 1.3×10¹³으로 7배 크다. ③ 그렇다고 SiC가 안전한 것은 아니다. SiC/SiO₂ 계면 전하가 Si보다 10배 가까이 많고, 산화막에 걸리는 전계가 크다. 실제 설계는 링 보조 JTE·필드 플레이트·두꺼운 패시베이션을 겹쳐 민감도를 낮춘다.</div>
+      <div class="sim-note">Q<sub>ss</sub>(10¹² cm⁻²)를 −0.5 ~ +3으로 바꾸며 위의 2D 솔버로 각 구조의 BV를 다시 찾는다(구조당 8점). 처음 보이는 곡선은 이 스캔을 미리 돌려 둔 결과이고, "스캔 시작"은 브라우저에서 처음부터 다시 푼다(전체 수–십수 초, 화면에 보일 때만 진행). 단면 셋은 고른 Q<sub>ss</sub>에서 항복 전압을 건 순간의 전계(노랑→빨강)와 등전위선이다. 산화막 속 + 표시의 수가 Q<sub>ss</sub>에 비례하고, 단면의 축척은 저마다 다르다. 해볼 것: ① Q<sub>ss</sub>를 0으로 내렸다가 +1로 되돌리면 등전위선이 주 접합 가장자리로 몰린다. Si 가드 링은 +1×10¹²에서 η가 절반 아래로 떨어진다 — Si에서 εE<sub>c</sub>/q가 약 2×10¹²에 불과해 같은 계면 전하가 상대적으로 크다. ② SiC JTE는 같은 전하에 몇 %만 움직인다. SiC는 εE<sub>c</sub>/q가 약 1.3×10¹³으로 7배 크다. ③ 그렇다고 SiC가 안전한 것은 아니다. SiC/SiO₂ 계면 전하가 Si보다 10배 가까이 많고, 산화막에 걸리는 전계가 크다. 실제 설계는 링 보조 JTE·필드 플레이트·두꺼운 패시베이션을 겹쳐 민감도를 낮춘다.</div>
     </div>
   </section>
 
@@ -590,6 +591,7 @@
   const sci = (x, d) => { if (!isFinite(x)) return "—"; if (x === 0) return "0"; const e = Math.floor(Math.log10(Math.abs(x)) + 1e-9); return (x / Math.pow(10, e)).toFixed(d == null ? 1 : d) + "×10" + String(e).split("").map((c) => SUP[c]).join(""); };
   const fV = (v) => (!isFinite(v) ? "—" : v >= 1000 ? (v / 1000).toPrecision(3) + " kV" : v.toPrecision(3) + " V");
   const fE = (E) => (E / 1e6).toFixed(E < 1e6 ? 3 : 2) + " MV/cm";
+  const SK = window.SimKit;
   const pct = (x) => (isFinite(x) ? (x * 100).toFixed(1) + " %" : "—");
   function rgbOf(c) {
     c = (c || "").trim();
@@ -1127,31 +1129,94 @@
       fp: { name: "Si 필드 플레이트", col: "accent", cfg: (q) => siBase({ fp: 20, qss: q * 1e12 }) },
       jte: { name: "SiC JTE", col: "sic", cfg: (q) => sicBase({ jte: { L: 40, dose: 1.2e13, t: 0.6 }, qss: q * 1e12 }) },
     };
-    let res = { flr: [], fp: [], jte: [] }, queue = [], cur = null, run = false, prevBy = {};
+    // 첫 화면: 아래 스캔을 그대로 돌려 얻은 η. "스캔 시작"은 처음부터 다시 푼다
+    const PRE = { flr: [0.6499, 0.6552, 0.3240, 0.2118, 0.1223, 0.1016, 0.0908, 0.0962], fp: [0.5852, 0.4959, 0.4231, 0.3680, 0.3607, 0.3402, 0.2081, 0.1096], jte: [0.8950, 0.8845, 0.8723, 0.8592, 0.8453, 0.8307, 0.8157, 0.8001] };
+    const keys = Object.keys(STRUCT), on = (k) => $("qs-" + k).checked;
+    let res = {}, queue = [], cur = null, run = false, prevBy = {}, pre = true; keys.forEach((k) => (res[k] = PRE[k].map((eta, i) => ({ q: QS[i], eta }))));
+    // 단면: 그 Q_ss의 항복 전압을 걸고 같은 솔버로 푼 전위
+    const VIEW = { flr: [68, 212], fp: [68, 152], jte: [9, 74] }, view = {};
+    let gQ = null;
+    function setView(k) {
+      const q = gQ(), r = res[k].find((p) => p.q === q); if (!r || !isFinite(r.eta)) { view[k] = null; return; }
+      const cfg = STRUCT[k].cfg(q), pp = bvPL(cfg.mat, cfg.N, cfg.W * 1e-4), old = view[k] && view[k].S, sol = T2D(Object.assign({}, cfg, { V: r.eta * pp.bv }));
+      if (old) { sol.phi.set(old.phi); sol.ringV.set(old.ringV); sol.V = old.V; sol.setV(r.eta * pp.bv, true); }
+      view[k] = { S: sol, q, Ec: pp.Em, img: null };
+    }
+    gQ = PW.range("qs-q", (v) => (v > 0 ? "+" : "") + v.toFixed(1) + "×10¹² cm⁻²", () => { keys.forEach(setView); if (cv) cv.redraw(); });
+    keys.forEach((k) => $("qs-" + k).addEventListener("change", () => cv.redraw()));
     $("qs-run").addEventListener("click", () => {
-      res = { flr: [], fp: [], jte: [] }; prevBy = {}; queue = [];
+      res = { flr: [], fp: [], jte: [] }; prevBy = {}; queue = []; pre = false;
       Object.keys(STRUCT).forEach((k) => { if ($("qs-" + k).checked) QS.forEach((q) => queue.push({ k, q })); });
       cur = null; run = true; cv.redraw();
     });
     $("qs-stop").addEventListener("click", () => { run = false; cv.redraw(); });
-    const cv = PW.canvas($("qs-cv"), (ctx, w, h) => {
+    // 전계 색 지도 + 등전위선(10 % 간격)을 작은 캔버스에 구워 둔다
+    function bake(o, k, W, H) {
+      const c = document.createElement("canvas"), s = 2, S = o.S, xs = S.xs, ys = S.ys, nx = S.nx, F = S.fields(), P = PW.palette(), [x0, x1] = VIEW[k], X = (x) => ((x - x0) / (x1 - x0)) * W, Y = (y) => (y / S.cfg.W) * H;
+      c.width = W * s; c.height = H * s; const g = c.getContext("2d"); g.scale(s, s);
+      const bg = rgbOf(P.bg), cf = rgbOf(P.field), cb = rgbOf(P.bad);
+      for (let j = S.j0; j < S.ny - 1; j++) for (let i = 0; i < nx - 1; i++) { if (xs[i + 1] < x0 || xs[i] > x1) continue; const t = F.Em[j * F.ncx + i] / o.Ec, q = t < 0.75 ? mix(bg, cf, Math.max(0, t / 0.75)) : mix(cf, cb, Math.min(1, (t - 0.75) / 0.3)); g.fillStyle = "rgb(" + q.map((v) => v | 0) + ")"; g.fillRect(X(xs[i]), Y(ys[j]), X(xs[i + 1]) - X(xs[i]) + 0.6, Y(ys[j + 1]) - Y(ys[j]) + 0.6); }
+      g.strokeStyle = SK.alpha(P.text, 0.5); g.lineWidth = 0.9; g.beginPath();
+      for (let L = 1; L < 10; L++) { const lv = S.V * L / 10; for (let j = S.j0; j < S.ny - 1; j++) for (let i = 0; i < nx - 1; i++) { if (xs[i + 1] < x0 || xs[i] > x1) continue; const a = S.phi[S.id(i, j)], b = S.phi[S.id(i + 1, j)], e = S.phi[S.id(i + 1, j + 1)], d = S.phi[S.id(i, j + 1)], pt = []; const ed = (p, q, xa, ya, xb, yb) => { if ((p - lv) * (q - lv) < 0) { const t = (lv - p) / (q - p); pt.push([X(xa + (xb - xa) * t), Y(ya + (yb - ya) * t)]); } }; ed(a, b, xs[i], ys[j], xs[i + 1], ys[j]); ed(b, e, xs[i + 1], ys[j], xs[i + 1], ys[j + 1]); ed(d, e, xs[i], ys[j + 1], xs[i + 1], ys[j + 1]); ed(a, d, xs[i], ys[j], xs[i], ys[j + 1]); for (let z = 0; z + 1 < pt.length; z += 2) { g.moveTo(pt[z][0], pt[z][1]); g.lineTo(pt[z + 1][0], pt[z + 1][1]); } } }
+      g.stroke();
+      // 붉은 원: 항복이 시작되는 자리
+      S.worstPath(); const i = F.pki % F.ncx, j = (F.pki - i) / F.ncx; o.pk = [(xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2];
+      return c;
+    }
+    function panel(ctx, k, x, y, w, h, P) {
+      const o = cur && cur.k === k ? { S: cur.o.S, q: cur.q, Ec: bvPL(cur.o.cfg.mat, cur.o.cfg.N, cur.o.cfg.W * 1e-4).Em, live: true } : view[k], col = P[STRUCT[k].col], r = o && res[k].find((q) => q.q === o.q);
+      SK.text(ctx, STRUCT[k].name, x, y + 8, { size: 11.5, weight: 700, color: col, align: "left", baseline: "middle" });
+      SK.text(ctx, o && o.live ? "Q " + o.q + " 푸는 중" : run ? "" : r ? "η " + pct(r.eta) : "", x + w, y + 8, { size: 12, weight: 700, color: P.text, align: "right", baseline: "middle" });
+      const oy = y + 20, oh = 24, my = oy + oh, mh = h - 20 - oh;
+      SK.block(ctx, x, oy, w, oh, "oxide", { edge: false }); ctx.fillStyle = P.bg; ctx.fillRect(x, my, w, mh);
+      if (!o) { SK.text(ctx, "스캔을 기다리는 중", x + w / 2, my + mh / 2, { size: 11, color: P.dim, align: "center", baseline: "middle" }); return; }
+      if (!o.img || o.w !== w || o.dark !== SK.isDark()) { o.img = bake(o, k, w, mh); o.w = w; o.dark = SK.isDark(); }
+      ctx.drawImage(o.img, x, my, w, mh); if (run && !o.live) { ctx.fillStyle = SK.alpha(P.bg, 0.6); ctx.fillRect(x, my, w, mh); }
+      const c = o.S.cfg, [x0, x1] = VIEW[k], X = (v) => x + ((v - x0) / (x1 - x0)) * w, Y = (v) => my + (v / c.W) * mh;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, oy, w, oh + mh); ctx.clip();
+      // p⁺ 영역(주 접합·링)과 JTE, 금속, 필드 플레이트
+      const ry = (c.rj / c.W) * mh, rx = (c.rj / (x1 - x0)) * w, well = (a, b) => { ctx.beginPath(); ctx.moveTo(X(a) - rx, my); ctx.ellipse(X(a), my, rx, ry, 0, Math.PI, Math.PI / 2, true); ctx.lineTo(X(b), my + ry); ctx.ellipse(X(b), my, rx, ry, 0, Math.PI / 2, 0, true); ctx.closePath(); ctx.fillStyle = SK.mat("p")[1]; ctx.fill(); ctx.strokeStyle = SK.mat("p")[2]; ctx.lineWidth = 1; ctx.stroke(); };
+      if (c.jte) { ctx.fillStyle = SK.alpha(P.hole, 0.35); ctx.fillRect(X(c.xj), my, X(c.xj + c.jte.L) - X(c.xj), Math.max(4, Y(c.jte.t) - my)); }
+      well(x0 - c.rj * 3, c.xj); c.rings.forEach((q) => well(q.x0, q.x1));
+      const m = X(c.xj - c.rj * 0.3), tox = 9; SK.block(ctx, x - 4, my - tox - 5, m - x + 4, tox + 5, "al"); if (c.fp != null) SK.block(ctx, x - 4, my - tox - 5, X(c.xj + c.fp) - x + 4, 5, "al");
+      // 계면 전하: 개수가 Q_ss에 비례한다
+      const nQ = Math.round(Math.abs(o.q) * (w - (m - x)) / 17), stp = (x + w - m) / Math.max(1, nQ); ctx.lineWidth = 1.6; ctx.strokeStyle = o.q > 0 ? P.red : P.blue;
+      for (let i = 0; i < nQ; i++) { const px = m + (i + 0.5) * stp, py = my - 4; ctx.beginPath(); ctx.moveTo(px - 2.8, py); ctx.lineTo(px + 2.8, py); if (o.q > 0) { ctx.moveTo(px, py - 2.8); ctx.lineTo(px, py + 2.8); } ctx.stroke(); }
+      if (o.pk) { ctx.strokeStyle = P.bad; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(SK.clamp(X(o.pk[0]), x + 8, x + w - 8), Y(o.pk[1]), 7, 0, 7); ctx.stroke(); }
+      ctx.restore(); ctx.strokeStyle = P.border; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, oy + 0.5, w - 1, oh + mh - 1);
+      const sb = k === "jte" ? 10 : 20, sw = (sb / (x1 - x0)) * w; ctx.strokeStyle = P.text; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + w - 8 - sw, my + mh - 8); ctx.lineTo(x + w - 8, my + mh - 8); ctx.stroke();
+      SK.text(ctx, sb + " µm", x + w - 8 - sw / 2, my + mh - 17, { size: 11, weight: 600, color: P.text, align: "center", baseline: "middle", halo: true });
+      SK.text(ctx, (o.S.V >= 1000 ? (o.S.V / 1000).toFixed(2) + " kV" : o.S.V.toFixed(0) + " V") + (o.S.conv || o.live ? "" : " …"), x + 7, my + mh - 12, { size: 11.5, weight: 700, color: P.text, align: "left", baseline: "middle", halo: true });
+    }
+    let cv = null;
+    cv = PW.canvas($("qs-cv"), (ctx, w, h) => {
       const P = PW.palette();
+      const nar = w < 460, act = keys.filter(on), na = Math.max(1, act.length), qv = cur ? cur.q : gQ(), sh = nar ? 26 + 3 * 126 : 226;
+      SK.stage(ctx, 6, 6, w - 12, sh, "light"); SK.caption(ctx, nar ? "항복 순간의 단면 · 등전위선 10 %" : "항복 순간의 가장자리 단면 · 등전위선 10 % 간격 · ○ 항복 시작점", 16, 14);
+      SK.text(ctx, run ? "스캔 중" : qv ? "Q_ss " + (qv > 0 ? "+" : "−") + Math.abs(qv) + "×10^{12}" : "Q_ss 0", w - 18, 21, { size: 11.5, weight: 700, color: qv < 0 ? P.blue : P.red, align: "right", baseline: "middle" });
+      const pw = nar ? w - 36 : (w - 36 - 12 * (na - 1)) / na; act.forEach((k, i) => (nar ? panel(ctx, k, 18, 34 + i * 124, pw, 116, P) : panel(ctx, k, 18 + i * (pw + 12), 36, pw, sh - 42, P)));
+      if (!act.length) SK.text(ctx, "종단을 하나 이상 고른다", w / 2, sh / 2, { size: 12, color: P.dim, align: "center", baseline: "middle" });
       const series = [], points = [];
-      Object.keys(STRUCT).forEach((k) => { const r = res[k].filter((p) => isFinite(p.eta)); if (r.length) { series.push({ data: r.map((p) => [p.q, p.eta]), color: P[STRUCT[k].col], width: 2.6 }); r.forEach((p) => points.push({ x: p.q, y: p.eta, color: P[STRUCT[k].col], r: 3.5 })); } });
-      PW.chart(ctx, { x: 56, y: 14, w: w - 74, h: h - 58 }, { x: [-0.5, 3], y: [0, 1], xLabel: "계면 전하 Q_ss (×10¹² cm⁻², 양전하)", yLabel: "종단 효율 η", series, points, vlines: [{ x: 0, color: P.faint }] });
-      ctx.font = font(12); ctx.textAlign = "right";
-      Object.keys(STRUCT).forEach((k, i) => { ctx.fillStyle = P[STRUCT[k].col]; ctx.fillText(STRUCT[k].name, w - 26, 34 + 16 * i); });
-      if (!res.flr.length && !res.fp.length && !res.jte.length) { ctx.fillStyle = P.dim; ctx.textAlign = "center"; ctx.fillText("‘스캔 시작’을 누르면 구조별로 BV를 다시 찾는다", 56 + (w - 74) / 2, h / 2); }
-      const tot = Object.keys(STRUCT).filter((k) => $("qs-" + k).checked).length * QS.length, done = res.flr.length + res.fp.length + res.jte.length;
-      PW.stat("qs-prog", run ? done + " / " + tot + (cur ? " · " + STRUCT[cur.k].name + " Q=" + cur.q : "") : done ? "완료 " + done + "점" : "대기");
+      act.forEach((k) => { const r = res[k].filter((p) => isFinite(p.eta)); if (r.length) { series.push({ data: r.map((p) => [p.q, p.eta]), color: P[STRUCT[k].col], width: 2.6, label: STRUCT[k].name }); r.forEach((p) => points.push({ x: p.q, y: p.eta, color: P[STRUCT[k].col], r: p.q === qv ? 5 : 3 })); } });
+      PW.chart(ctx, { x: 56, y: sh + 32, w: w - 74, h: h - sh - 32 - 44 }, { x: [-0.5, 3], y: [0, 1], xLabel: "계면 전하 Q_ss (×10^{12} cm^{−2}, 양전하)", yLabel: "종단 효율 η", series, points, legend: "above", vlines: [{ x: 0, color: P.faint }, { x: qv, color: P.accent }] });
+      const tot = act.length * QS.length, done = res.flr.length + res.fp.length + res.jte.length;
+      PW.stat("qs-prog", run ? done + " / " + tot + (cur ? " · " + STRUCT[cur.k].name + " Q=" + cur.q : "") : pre ? "미리 푼 " + done + "점" : "완료 " + done + "점");
       const at = (k, q) => { const p = res[k].find((r) => r.q === q); return p ? p.eta : NaN; };
       const fmt2 = (k) => (isFinite(at(k, 0)) ? pct(at(k, 0)) : "—") + " → " + (isFinite(at(k, 1)) ? pct(at(k, 1)) : "—");
       PW.stat("qs-a", fmt2("flr")); PW.stat("qs-b", fmt2("fp")); PW.stat("qs-c", fmt2("jte"));
-    }, { aspect: 0.55, minHeight: 280, maxHeight: 420 });
+    }, { height: (w) => (w < 460 ? 700 : 500) });
+    keys.forEach(setView);
+    let fr = 0;
     PW.loop($("qs-cv"), () => {
-      if (!run) return;
+      fr++;
+      if (!run) {
+        // 단면 풀이를 조금씩 이어 간다
+        const v = keys.map((k) => on(k) && view[k]).find((o) => o && !o.S.conv && o.S.it < 5000); if (!v) return;
+        v.S.run(9); if (v.S.conv || fr % 8 === 0) { v.img = null; cv.redraw(); } return;
+      }
       if (!cur) { const nx = queue.shift(); if (!nx) { run = false; cv.redraw(); return; } cur = { k: nx.k, q: nx.q, o: Search(STRUCT[nx.k].cfg(nx.q), prevBy[nx.k] || null) }; }
-      if (cur.o.step(8)) { res[cur.k].push({ q: cur.q, eta: cur.o.fail ? NaN : cur.o.eta }); prevBy[cur.k] = cur.o; cur = null; cv.redraw(); }
+      if (cur.o.step(8)) { res[cur.k].push({ q: cur.q, eta: cur.o.fail ? NaN : cur.o.eta }); prevBy[cur.k] = cur.o; const k = cur.k, q = cur.q; cur = null; if (q === gQ()) setView(k); cv.redraw(); }
+      else if (fr % 10 === 0) cv.redraw();
     });
   })();
 

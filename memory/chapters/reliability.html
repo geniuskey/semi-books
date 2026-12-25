@@ -599,7 +599,7 @@
         <div class="stat"><span class="k">UBER 추정</span><span class="v" id="nd-o3">—</span></div>
         <div class="stat"><span class="k">이 조건의 수명(P/E)</span><span class="v" id="nd-o4">—</span></div>
       </div>
-      <div class="sim-note">교육용 경험 모델이다. RBER은 P/E에 따라 지수적으로 늘고, 리텐션 열화는 로그 시간에 비례하되 마모될수록 커진다. 보관 시간은 아레니우스(E<sub>a</sub> = 1.1 eV)로 40°C 등가 시간으로 환산했다. ECC 한계선은 UBER 10⁻¹⁵을 만족하는 최대 RBER이다. BCH는 1 KB 코드워드 t = 72, LDPC는 4 KB 코드워드의 '등가 t'(하드 ≈ 230, 소프트 ≈ 500)로 근사했다. 해볼 것: ① TLC, BCH에서 정격 P/E와 약 1년(40°C) 보관을 조합하면 읽기 재시도를 켜도 RBER이 한계 바로 아래에 있고, 이 조건의 수명은 정격을 겨우 넘는다. LDPC 소프트로 바꾸면 수명이 얼마나 늘어나는지 보자. ② 보관 온도를 55°C로 올리면 같은 기간이 40°C 보관 약 6.4배에 해당한다. 리텐션 열화는 로그 시간에 비례하므로 RBER은 20%쯤 오르는 데 그치지만, 한계 근처에 있던 BCH는 이것만으로 한계를 넘는다. ③ 읽기 재시도를 끄면 리텐션 열화분이 그대로 드러난다.</div>
+      <div class="sim-note">왼쪽 산들은 셀 문턱 전압의 분포다. P/E가 쌓이면 폭이 넓어지고, 보관하면 전하가 새어 왼쪽으로 밀린다. 주황색 읽기 기준을 넘은 빨간 꼬리가 잘못 읽히는 셀이고, 읽기 재시도는 기준을 분포 쪽으로 옮긴다. 오른쪽은 코드워드 하나에 평균 몇 비트가 틀리는지(빨간 점)와 ECC가 고칠 수 있는 t를 견준다. 폭과 이동량은 아래 RBER 모델에서 거꾸로 풀어 그렸다. 교육용 경험 모델이다. RBER은 P/E에 따라 지수적으로 늘고, 리텐션 열화는 로그 시간에 비례하되 마모될수록 커진다. 보관 시간은 아레니우스(E<sub>a</sub> = 1.1 eV)로 40°C 등가 시간으로 환산했다. ECC 한계선은 UBER 10⁻¹⁵을 만족하는 최대 RBER이다. BCH는 1 KB 코드워드 t = 72, LDPC는 4 KB 코드워드의 '등가 t'(하드 ≈ 230, 소프트 ≈ 500)로 근사했다. 해볼 것: ① TLC, BCH에서 정격 P/E와 약 1년(40°C) 보관을 조합하면 읽기 재시도를 켜도 RBER이 한계 바로 아래에 있고, 이 조건의 수명은 정격을 겨우 넘는다. LDPC 소프트로 바꾸면 수명이 얼마나 늘어나는지 보자. ② 보관 온도를 55°C로 올리면 같은 기간이 40°C 보관 약 6.4배에 해당한다. 리텐션 열화는 로그 시간에 비례하므로 RBER은 20%쯤 오르는 데 그치지만, 한계 근처에 있던 BCH는 이것만으로 한계를 넘는다. ③ 읽기 재시도를 끄면 리텐션 열화분이 그대로 드러난다.</div>
     </div>
   </section>
 
@@ -1427,7 +1427,44 @@
       var base = ty.r0 * Math.pow(ty.rE / ty.r0, x);
       var M = 1 + (0.5 + 4 * x) * Math.log10(1 + teff / 10);
       if (retry) M = 1 + (M - 1) / 3;
-      return base * M;
+      return Math.min(0.5, base * M);   // 무작위로 읽을 때의 오류율이 상한
+    }
+    /* 장면: 위는 셀 문턱 전압 분포(로그 눈금)와 읽기 기준 전압, 옆은 ECC 코드워드 한 개의 비트 지도.
+       분포의 폭과 이동량은 위 모델의 RBER에서 거꾸로 푼다: 폭 σ ← 보관 직후 RBER, 이동 δ ← 보관 뒤 RBER */
+    var S = SimKit, BITS = { mlc: 2, tlc: 3, qlc: 4 };
+    function Q(z) { if (z < 0) return 1 - Q(-z); var t = 1 / (1 + 0.2316419 * z); return Math.exp(-z * z / 2) * 0.39894228 * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); }
+    function bis(f, target, lo, hi) { for (var i = 0; i < 46; i++) { var m = (lo + hi) / 2; if (f(m) > target) hi = m; else lo = m; } return (lo + hi) / 2; }
+    function vthScene(ctx, x, y, w, h, tk, ty, pe, teff, retry, P) {
+      var b = BITS[tk], n = Math.pow(2, b), g = (n - 1) / n / b, i, j;
+      var sig = bis(function (s) { return 2 * g * Q(0.5 / s); }, rber(ty, pe, 0, false), 0.05, 0.9);
+      var er = function (d) { return g * (Q((0.5 - d) / sig) + Q((0.5 + d) / sig)); };
+      var dRaw = bis(er, rber(ty, pe, teff, false), 0, 1.4), dUse = retry ? bis(er, rber(ty, pe, teff, true), 0, 1.4) : dRaw, ref = -(dRaw - dUse);
+      var x0 = -1.1, x1 = n - 0.3, X = function (v) { return x + (v - x0) / (x1 - x0) * w; }, yb = y + h - 20, yt = y + 24, LV = 5.5, Yp = function (p) { return yb - Math.max(0, 1 + Math.log10(Math.max(1e-12, p)) / LV) * (yb - yt); };
+      S.stage(ctx, x, y, w, h - 20 + 2); ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h - 18); ctx.clip();
+      for (i = 0; i < n; i++) for (var pass = 0; pass < 2; pass++) {     // 점선: 막 쓴 직후, 채운 산: 지금
+        var mu = pass ? i - dRaw : i; ctx.beginPath(); for (j = 0; j <= 60; j++) { var v = mu + (j / 30 - 1) * sig * 5.1, p = Math.exp(-Math.pow((v - mu) / sig, 2) / 2); ctx[j ? "lineTo" : "moveTo"](X(v), Yp(p)); }
+        if (pass) { ctx.fillStyle = hexA(i % 2 ? P.accent2 : P.accent, 0.3); ctx.fill(); ctx.setLineDash([]); ctx.strokeStyle = i % 2 ? P.accent2 : P.accent; ctx.lineWidth = 1.6; } else { ctx.setLineDash([3, 3]); ctx.strokeStyle = P.dim; ctx.lineWidth = 1; }
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+      for (i = 0; i < n - 1; i++) {      // 기준선을 넘어간 꼬리 = 잘못 읽히는 셀
+        var r = i + 0.5 + ref; [[i - dRaw, 1], [i + 1 - dRaw, -1]].forEach(function (q) { ctx.beginPath(); ctx.moveTo(X(r), yb); for (j = 0; j <= 24; j++) { var v = r + q[1] * j / 24 * sig * 4; ctx.lineTo(X(v), Yp(Math.exp(-Math.pow((v - q[0]) / sig, 2) / 2))); } ctx.lineTo(X(r + q[1] * sig * 4), yb); ctx.closePath(); ctx.fillStyle = hexA(P.bad, 0.6); ctx.fill(); });
+        ctx.strokeStyle = P.warn; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(X(r), yt - 6); ctx.lineTo(X(r), yb); ctx.stroke();
+      }
+      ctx.restore();
+      MB.text(ctx, n + "개 상태의 문턱 전압 분포 (세로는 로그)", x + 9, y + 12, { size: 11.5, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      var lx = x; [["읽기 기준", P.warn], ["잘못 읽히는 셀", P.bad], ["점선: 쓴 직후", null]].forEach(function (l) { if (l[1]) { ctx.fillStyle = l[1]; ctx.fillRect(lx, y + h - 11, 9, 9); lx += 13; } lx += MB.text(ctx, l[0], lx, y + h - 6, { size: 11, color: P.dim, align: "left", baseline: "middle" }) + 11; });
+    }
+    function codeword(ctx, x, y, w, h, e, cur, P) {
+      var errs = e.n * cur, over = cur > limit(gEcc()), col = over ? P.bad : P.ok, gy = y + 24, gh = h - 24 - 40, R = S.rng(17), k = Math.min(4000, Math.round(errs)), i, r = Math.max(2.4, Math.min(3.2, Math.sqrt(w * gh / e.n) * 0.9));
+      MB.text(ctx, e.name + " 코드워드 " + e.n.toLocaleString() + "비트", x, y + 12, { size: 11.5, weight: 700, color: P.text, align: "left", baseline: "middle" });
+      ctx.fillStyle = hexA(P.accent, 0.12); ctx.fillRect(x, gy, w, gh); ctx.fillStyle = hexA(P.accent2, 0.16); ctx.fillRect(x + w * e.k / e.n, gy, w * (1 - e.k / e.n), gh);
+      ctx.strokeStyle = hexA(P.dim, 0.14); ctx.lineWidth = 1; ctx.beginPath(); for (i = 1; i < 32; i++) { ctx.moveTo(x + i * w / 32, gy); ctx.lineTo(x + i * w / 32, gy + gh); } for (i = 1; i < 12; i++) { ctx.moveTo(x, gy + i * gh / 12); ctx.lineTo(x + w, gy + i * gh / 12); } ctx.stroke();
+      ctx.fillStyle = P.bad; for (i = 0; i < k; i++) ctx.fillRect(x + R() * (w - r), gy + R() * (gh - r), r, r);
+      ctx.strokeStyle = P.border; ctx.strokeRect(x, gy, w, gh);
+      var by = gy + gh + 8, mx = Math.max(e.t * 1.6, 1); S.rrect(ctx, x, by, w, 10, 5); ctx.fillStyle = hexA(P.dim, 0.18); ctx.fill(); S.rrect(ctx, x, by, Math.max(5, w * Math.min(1, errs / mx)), 10, 5); ctx.fillStyle = col; ctx.fill();
+      ctx.fillStyle = P.warn; ctx.fillRect(x + w * e.t / mx - 1, by - 4, 2.5, 18);
+      MB.text(ctx, cur >= 0.5 ? "절반이 틀림(정보 없음)" : "평균 오류 " + (errs < 10 ? errs.toFixed(1) : Math.round(errs).toLocaleString()) + "비트" + (over ? " → 한계 초과" : " → 정정 가능"), x, by + 23, { size: 11.5, weight: 700, color: col, align: "left", baseline: "middle" });
+      MB.text(ctx, "정정 t = " + e.t, x + w, by + 23, { size: 11.5, weight: 600, color: P.warn, align: "right", baseline: "middle" });
     }
     var cv = MB.canvas("#cv-nand", function (ctx, w, h) {
       var P = MB.palette(), ty = TYPES[gType()], pe = ty.rated * gPe() / 100;
@@ -1437,13 +1474,16 @@
       for (var i = 0; i <= 120; i++) { var p = X1 * i / 120; s0.push([p, rber(ty, p, 0, retry)]); s1.push([p, rber(ty, p, teff, retry)]); }
       var cur = rber(ty, pe, teff, retry);
       var over = cur > lim;
-      MB.chart(ctx, { x: 62, y: 14, w: w - 62 - 16, h: h - 14 - 46 }, { x: [0, X1], y: [1e-7, 1e-1], logY: true, xLabel: "P/E 사이클", yLabel: "RBER",
+      var nar = w < 460, sh = nar ? 322 : 236, cw = nar ? w - 24 : Math.min(230, w * 0.34);
+      vthScene(ctx, 12, 10, nar ? w - 24 : w - 24 - cw - 18, nar ? 172 : sh - 14, gType(), ty, pe, teff, retry, P);
+      codeword(ctx, nar ? 12 : w - 12 - cw, nar ? 186 : 6, cw, nar ? 136 : sh - 6, e, cur, P);
+      MB.chart(ctx, { x: 62, y: sh + 24, w: w - 62 - 16, h: h - sh - 24 - 46 }, { x: [0, X1], y: [1e-7, 1e-1], logY: true, xLabel: "P/E 사이클", yLabel: "RBER",
         xFmt: function (v) { return v >= 1000 ? (v / 1000) + "K" : String(v); },
         hbands: [{ y0: lim, y1: 1e-1, color: hexA(P.bad, 0.07) }],
         series: [{ data: s0, color: P.dim, width: 1.4, dash: [5, 4], label: "보관 직후" }, { data: s1, color: P.accent, width: 2.8, label: "보관 " + fmtHours(hrs) + " @ " + gTmp() + "°C" }],
         vlines: [{ x: ty.rated, color: P.faint, label: "정격 " + ty.rated.toLocaleString() + "회" }],
-        hlines: [{ y: lim, color: P.warn, label: e.name + " 한계 (UBER 10^{−15})", dash: [6, 3], width: 1.8 }],
-        points: [{ x: pe, y: cur, color: over ? P.bad : P.ok, r: 5.5, label: over ? "한계 초과" : "정정 가능", labelColor: over ? P.bad : P.ok }],
+        hlines: [{ y: lim, color: P.warn, label: e.name + (nar ? " 한계" : " 한계 (UBER 10^{−15})"), dash: [6, 3], width: 1.8 }],
+        points: [{ x: pe, y: cur, color: over ? P.bad : P.ok, r: 5.5 }],
         legend: "br", hover: { xFmt: function (v) { return Math.round(v).toLocaleString() + " P/E"; } } });
       var uber = binTail(e.n, cur, e.t) / e.k;
       MB.stat("nd-o1", sci(cur, 2));
@@ -1454,7 +1494,7 @@
       else if (rber(ty, 10 * ty.rated, teff, retry) <= lim) life = Infinity;
       else { var lo = 0, hi = 10 * ty.rated; for (var j = 0; j < 40; j++) { var mid = (lo + hi) / 2; if (rber(ty, mid, teff, retry) > lim) hi = mid; else lo = mid; } life = lo; }
       MB.stat("nd-o4", life === Infinity ? "&gt; 10× 정격" : Math.round(life).toLocaleString() + "<small>회</small>");
-    }, { aspect: 0.6, minHeight: 280, maxHeight: 380, hover: true });
+    }, { height: function (w) { return w < 460 ? 590 : 520; }, hover: true });
   })();
 
   /* ================================================ 4) 아레니우스 */

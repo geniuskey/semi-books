@@ -147,7 +147,7 @@
         <div class="stat"><span class="k">꼭 필요한 천이</span><span class="v" id="gl-use">—</span></div>
         <div class="stat"><span class="k">글리치 몫</span><span class="v" id="gl-ratio">—</span></div>
       </div>
-      <div class="sim-note">위: 전가산기(또는 곱셈기의 가산기 칸)마다 지금까지 쌓인 글리치 천이 수를 색으로 표시한다(진할수록 많다). 아래: 마지막 벡터를 넣은 뒤 출력 비트들이 시간에 따라 어떻게 흔들리다 자리 잡는지 보여 준다. 빨간 눈금은 최종값으로 가는 데 필요 없었던 천이다. "꼭 필요한 천이"는 이전 벡터의 최종값과 이번 최종값이 다른 노드 수로, 지연이 0인 이상적인 회로라면 이것만 일어난다. 전가산기는 XOR 2개, AND 2개, OR 1개로 만들었다.</div>
+      <div class="sim-note">위: 전가산기 안의 게이트(⊕ XOR, &amp; AND, ≥1 OR) 다섯 개가 마지막 벡터를 받아 바뀌는 모습을 느리게 되풀이한다. 필요 없이 뒤집힌 게이트는 빨갛게 번쩍인다. 칸 바탕색과 숫자는 지금까지 쌓인 글리치 천이 수다. 아래: 같은 시간의 출력 파형. 빨간 눈금은 최종값으로 가는 데 필요 없었던 천이다. 처음에는 벡터 20개를 넣은 상태로 연다. 좁은 칸에서는 게이트를 전구로 줄여 그린다. "꼭 필요한 천이"는 이전 벡터의 최종값과 이번 최종값이 다른 노드 수로, 지연이 0인 이상적인 회로라면 이것만 일어난다. 전가산기는 XOR 2개, AND 2개, OR 1개로 만들었다.</div>
     </div>
     <div class="predict"><strong>8비트 덧셈기에 0, 1, 2, 3 …처럼 1씩 늘어나는 수를 넣으면 글리치가 많을까, 적을까?</strong>
       <p>무작위 입력과 비교해 예측한 뒤 "카운터"로 바꿔 100개를 넣어 보자.</p>
@@ -784,7 +784,7 @@
 
   /* ================================================================ 시뮬레이터: 글리치 세기 */
   (function () {
-    var ckt = SB.seg("gl-ckt", rebuild), dmode = SB.seg("gl-dly", rebuild), pat = SB.seg("gl-pat", function () { resetStats(); draw(); });
+    var ckt = SB.seg("gl-ckt", rebuild), dmode = SB.seg("gl-dly", rebuild), pat = SB.seg("gl-pat", function () { resetStats(); warm(); draw(); stats(); });
     var C, info, rng, nVec, tot, use, cellG, lastWin, kCount, bConst, prevTog;
     function FA(C, k, a, b, c, dx) {
       var p = "u" + k + "_";
@@ -852,15 +852,17 @@
       if (info && info.n === 16) bConst = 0x5a3c;
       if (info && info.n === 4 && !info.mul) bConst = 5;
     }
-    function rebuild() { build(); resetStats(); draw(); stats(); }
+    function rebuild() { build(); resetStats(); warm(); draw(); stats(); }
+    function warm() { for (var i = 0; i < 20; i++) vec(); }   // 첫 화면부터 벡터 20개를 돌린 상태로 연다
     function apply(av, bv) {
       var n = info.n, t0 = C.t + 1, i;
       var prev = {}; for (var nn in C.nets) { prev[nn] = C.nets[nn]; var tr0 = C.traces[nn]; if (tr0 && tr0.length > 1) C.traces[nn] = [tr0[tr0.length - 1]]; }
       for (i = 0; i < n; i++) { C.set("a" + i, (av >> i) & 1, t0); C.set("b" + i, (bv >> i) & 1, t0); }
       C.run(t0 + 160);
-      var vecTot = 0, vecUse = 0;
+      var vecTot = 0, vecUse = 0, ev = {};
       for (nn in C.nets) {
-        var d = nTog(evsOf(nn, t0, prev[nn]), prev[nn]), u = (prev[nn] !== C.nets[nn] && (prev[nn] === 0 || prev[nn] === 1)) ? 1 : 0;
+        ev[nn] = { v0: prev[nn], e: evsOf(nn, t0, prev[nn]) };
+        var d = nTog(ev[nn].e, prev[nn]), u = (prev[nn] !== C.nets[nn] && (prev[nn] === 0 || prev[nn] === 1)) ? 1 : 0;
         vecTot += d; vecUse += u;
         var m = /^u(\d+)_/.exec(nn); if (m) cellG[m[1]] = (cellG[m[1]] || 0) + (d - u);
       }
@@ -868,7 +870,8 @@
       // 마지막 창: 출력 트레이스
       var last = t0;
       info.outs.forEach(function (o) { C.trace(o).forEach(function (e) { if (e[0] >= t0 && e[0] > last) last = e[0]; }); });
-      lastWin = { t0: t0, t1: Math.max(t0 + 6, last + 2), prev: info.outs.map(function (o) { return prev[o]; }), a: av, b: bv };
+      lastWin = { t0: t0, t1: Math.max(t0 + 6, last + 2), ev: ev };
+      play.t = SimKit.still ? 7.4 : 0; play.hold = 0;
     }
     function vec() {
       var n = info.n, mask = (1 << n) - 1, av, bv;
@@ -885,56 +888,126 @@
       SB.stat("gl-use", nVec ? use + " <small>" + (use / nVec).toFixed(1) + "/벡터</small>" : "—");
       SB.stat("gl-ratio", nVec && tot ? ((100 * (tot - use)) / tot).toFixed(0) + " %" : "—");
     }
+    /* 장면: 전가산기마다 게이트 다섯 개를 놓고 마지막 벡터의 사건을 시간 순서로 다시 돌린다 */
+    var S = SimKit, play = { t: 7.4, hold: 0 };
+    function valAt(net, t) { var o = lastWin && lastWin.ev[net]; if (!o) return C.nets[net]; var v = o.v0; for (var i = 0; i < o.e.length && o.e[i][0] <= t; i++) v = o.e[i][1]; return v; }
+    // 방금(1단위 안에) 필요 없는 천이를 했는가
+    function badAt(net, t) {
+      var o = lastWin && lastWin.ev[net]; if (!o || !o.e.length) return 0;
+      var n = o.e.length, need = o.e[n - 1][1] !== o.v0 ? 1 : 0, r = 0;
+      for (var i = 0; i < n - need; i++) if (t >= o.e[i][0] && t < o.e[i][0] + 1) r = 1 - (t - o.e[i][0]) * 0.7;
+      return r;
+    }
+    function chip(ctx, x, y, v, lab) { DG.box(ctx, x - 8, y - 8, 16, 16, DG.lv(v), v === 0 || v === 1 ? String(v) : "x", { r: 4, size: 10.5, mono: true }); if (lab) txt(ctx, lab, x + 11, y, { size: 10.5, color: SB.palette().dim, mono: true }); }
+    function gateBox(ctx, x, y, s, net, t, P) {
+      var v = valAt(net, t), b = badAt(net, t);
+      if (b) S.glow(ctx, x, y, 24, P.bad, 0.75 * b);
+      DG.box(ctx, x - 9, y - 9, 18, 18, S.isDark() ? "#1a2338" : "#ffffff", s, { r: 4, size: 12, color: b ? P.bad : DG.lv(v), stroke: b ? P.bad : DG.lv(v), lw: 1.8 });
+    }
+    function gateCell(ctx, c, x, y, cw, H, t, P) {   // 게이트 수준 가산기 한 칸
+      var X = function (u) { return x + u * cw; }, Y = function (u) { return y + u * H; }, u = "u" + c.k + "_", fa = c.lab === "FA";
+      var a = valAt("a" + c.k, t), b = valAt("b" + c.k, t), ci = fa ? valAt("u" + (c.k - 1) + "_co", t) : null, W = DG.wire;
+      var xn = fa ? valAt(u + "x", t) : null, y1 = 0.36, yc = 0.55, y2 = 0.74;
+      W(ctx, [[X(0.15), y + 12], [X(0.15), Y(y2)]], a, 1.8); W(ctx, [[X(0.35), y + 12], [X(0.35), Y(y2)]], b, 1.8);
+      if (fa) {
+        W(ctx, [[x, Y(yc)], [X(0.72), Y(yc)], [X(0.72), Y(y1)]], ci, 1.8); W(ctx, [[X(0.6), Y(yc)], [X(0.6), Y(y2)]], ci, 1.8);
+        W(ctx, [[X(0.25), Y(y1)], [X(0.72), Y(y1)]], xn, 1.8); W(ctx, [[X(0.48), Y(y1)], [X(0.48), Y(y2)]], xn, 1.8);
+        DG.dot(ctx, X(0.48), Y(y1), DG.lv(xn), 2.6); DG.dot(ctx, X(0.6), Y(yc), DG.lv(ci), 2.6);
+        W(ctx, [[X(0.25), Y(y2)], [X(0.25), Y(0.92)], [X(0.82), Y(0.92)], [X(0.82), Y(y2)]], valAt(u + "g", t), 1.8);
+        W(ctx, [[X(0.54), Y(y2)], [X(0.82), Y(y2)]], valAt(u + "p", t), 1.8);
+        W(ctx, [[X(0.82), Y(y2)], [X(0.97), Y(y2)], [X(0.97), Y(yc)], [x + cw, Y(yc)]], valAt(u + "co", t), 1.8);
+        W(ctx, [[X(0.72), Y(y1)], [X(0.72), y + 12]], valAt(u + "s", t), 1.8);
+        gateBox(ctx, X(0.25), Y(y1), "⊕", u + "x", t, P); gateBox(ctx, X(0.72), Y(y1), "⊕", u + "s", t, P);
+        gateBox(ctx, X(0.25), Y(y2), "&", u + "g", t, P); gateBox(ctx, X(0.54), Y(y2), "&", u + "p", t, P); gateBox(ctx, X(0.82), Y(y2), "≥1", u + "co", t, P);
+      } else {
+        W(ctx, [[X(0.25), Y(y1)], [X(0.72), Y(y1)], [X(0.72), y + 12]], valAt(u + "s", t), 1.8);
+        W(ctx, [[X(0.25), Y(y2)], [X(0.97), Y(y2)], [X(0.97), Y(yc)], [x + cw, Y(yc)]], valAt(u + "co", t), 1.8);
+        gateBox(ctx, X(0.25), Y(y1), "⊕", u + "s", t, P); gateBox(ctx, X(0.25), Y(y2), "&", u + "co", t, P);
+      }
+      chip(ctx, X(0.15), y + 12, a); chip(ctx, X(0.35), y + 12, b); chip(ctx, X(0.72), y + 12, valAt(u + "s", t), "S" + c.k);
+    }
+    function lampCell(ctx, c, x, y, cw, H, t, P) {   // 좁은 칸: 게이트를 전구 다섯 개로
+      var u = "u" + c.k + "_", nets = c.lab === "FA" ? ["x", "s", "g", "p", "co"] : ["s", "co"], st = Math.min(14, (cw - 14) / 5), r = Math.min(4.6, st * 0.4);
+      nets.forEach(function (n, i) {
+        var lx = x + cw / 2 + (i - (nets.length - 1) / 2) * st, ly = y + H * 0.66, b = badAt(u + n, t);
+        if (b) S.glow(ctx, lx, ly, 14, P.bad, 0.9 * b);
+        S.ball(ctx, lx, ly, b ? r + 1 : r, b ? P.bad : DG.lv(valAt(u + n, t)));
+      });
+    }
     var cv = SB.canvas("#cv-glitch", function (ctx, w, h) {
       var P = SB.palette();
       if (!info) return;
-      var narrow = w < 560;
-      var topH = info.mul ? Math.min(150, h * 0.36) : (narrow && info.cols > 8 ? 110 : 70);
-      // 셀 열 지도
+      var narrow = w < 560, cols = info.cols, perRow = narrow && !info.mul ? 4 : cols, rowsN = info.mul ? info.rows : Math.ceil(cols / perRow);
+      var gx0 = 10, gw = w - 20, cw = info.mul ? Math.min(120, gw / 6) : Math.min(190, gw / perRow), big = cw >= 96 && rowsN === 1;
+      var cellH = big ? 150 : info.mul ? 46 : narrow ? (rowsN > 2 ? 44 : 50) : 74, vg = big ? 0 : 12, topH = 26 + rowsN * (cellH + vg) + (big ? 26 : 4);
+      var ox = gx0 + (gw - cw * (info.mul ? 6 : perRow)) / 2, t = lastWin ? lastWin.t0 - 1 + play.t : 0;
+      if (lastWin) t = Math.min(t, lastWin.t1);
       var maxG = 1; info.cells.forEach(function (c) { maxG = Math.max(maxG, cellG[c.k] || 0); });
-      var cols = info.cols, rows = info.rows, wrap = !info.mul && narrow && cols > 8 ? 2 : 1;
-      var perRow = Math.ceil(cols / wrap), gx0 = 12, gw = w - 24;
-      var cw = Math.min(70, gw / (info.mul ? 6 : perRow)), chh = Math.min(40, (topH - 22) / (rows * wrap) - 6);
-      txt(ctx, info.mul ? "곱셈기 가산기 칸별 글리치 (행 = 부분곱 줄)" : "비트별 전가산기 글리치 (캐리 →)", gx0, 10, { size: 11.5, color: P.dim, weight: 600 });
+      var place = {};
       info.cells.forEach(function (c) {
-        var col = c.col, row = c.row;
-        if (wrap === 2) { row = Math.floor(c.col / perRow); col = c.col % perRow; }
-        var x = gx0 + col * cw, y = 22 + row * (chh + 6);
-        if (info.mul) { var pos = c.row + 1 + c.col; x = gx0 + (gw - 6 * cw) / 2 + (6 - pos) * cw; }
-        var g = cellG[c.k] || 0, t = g / maxG;
-        DG.box(ctx, x + 2, y, cw - 4, chh, nVec ? DG.heat(0.08 + 0.9 * t) : P.grid, null, { r: 5 });
-        var fs = cw < 34 ? 9 : 10.5;
-        txt(ctx, (info.mul ? c.lab : String(c.col)), x + cw / 2, y + chh * 0.36, { size: fs, mono: true, weight: 700, align: "center", color: "#fff" });
-        if (nVec && chh > 22) txt(ctx, String(g), x + cw / 2, y + chh * 0.74, { size: fs, mono: true, align: "center", color: "#fff" });
+        var col = info.mul ? 6 - (c.row + 1 + c.col) : c.col % perRow, row = info.mul ? c.row : Math.floor(c.col / perRow);
+        place[c.k] = [ox + col * cw, 26 + row * (cellH + vg)];
       });
+      // 칸 바탕: 지금까지 쌓인 글리치 수를 색으로
+      info.cells.forEach(function (c) {
+        var p = place[c.k], g = cellG[c.k] || 0, col = nVec ? DG.heat(0.08 + 0.9 * g / maxG) : P.dim;
+        S.rrect(ctx, p[0] + 2, p[1], cw - 4, cellH + (big ? 22 : 0), 8);
+        ctx.fillStyle = S.alpha(P.bg, 1); ctx.fill(); ctx.fillStyle = S.alpha(col, nVec ? 0.16 + 0.12 * g / maxG : 0.06); ctx.fill(); ctx.strokeStyle = S.alpha(col, 0.8); ctx.lineWidth = 1.2; ctx.stroke();
+      });
+      // 칸 사이 캐리(곱셈기는 합도 아래 줄로 내려간다)
+      if (!big) info.cells.forEach(function (c) {
+        var p = place[c.k], v = valAt("u" + c.k + "_co", t), n = info.cells[info.cells.indexOf(c) + 1], q = n && place[n.k], bad = badAt("u" + c.k + "_co", t);
+        ctx.lineWidth = bad ? 3 : 2;
+        if (info.mul) {
+          if (n && n.row === c.row) S.arrow(ctx, p[0] + 3, p[1] + cellH * 0.25, q[0] + cw - 7, q[1] + cellH * 0.25, { color: DG.lv(v), width: 2, head: 6 });
+          if (c.col === 3 && c.row < 2) { DG.wire(ctx, [[p[0] + 3, p[1] + cellH * 0.25], [p[0] - cw / 2, p[1] + cellH * 0.25]], v); S.arrow(ctx, p[0] - cw / 2, p[1] + cellH * 0.25, p[0] - cw / 2, p[1] + cellH + vg, { color: DG.lv(v), width: 2, head: 6 }); }
+          info.cells.forEach(function (d) { if (d.row === c.row + 1 && d.row + d.col === c.row + c.col) S.arrow(ctx, p[0] + cw / 2, p[1] + cellH, p[0] + cw / 2, p[1] + cellH + vg, { color: DG.lv(valAt("u" + c.k + "_s", t)), width: 2, head: 6 }); });
+        } else if (n && q[1] === p[1]) S.arrow(ctx, p[0] + cw - 5, p[1] + cellH * 0.3, q[0] + 6, q[1] + cellH * 0.3, { color: bad ? P.bad : DG.lv(v), width: 2, head: 6 });
+      });
+      info.cells.forEach(function (c) {
+        var p = place[c.k], g = cellG[c.k] || 0;
+        if (big) { gateCell(ctx, c, p[0], p[1], cw, cellH, t, P); txt(ctx, "글리치 " + g, p[0] + cw / 2, p[1] + cellH + 11, { size: 11.5, weight: 700, mono: true, align: "center", color: g ? P.text : P.dim }); }
+        else {
+          lampCell(ctx, c, p[0], p[1], cw, cellH, t, P);
+          txt(ctx, (info.mul ? c.lab : c.col + (cw < 64 ? "" : "번")) + (cw >= 50 && !(cw < 60 && info.mul) ? " +" + g : ""), p[0] + cw / 2, p[1] + cellH * 0.24, { size: 11, mono: true, weight: 700, align: "center", color: P.text });
+        }
+      });
+      txt(ctx, (info.mul ? "배열 곱셈기의 가산기 칸" : "비트별 전가산기 (캐리 →)") + (narrow ? "" : " · 칸 색 = 쌓인 글리치 천이 수"), 12, 12, { size: 11.5, color: P.dim, weight: 600 });
       // 파형
-      var wy = topH + 8, wh = h - wy - 22, nameW = narrow ? 44 : 56, x0 = 12 + nameW, x1 = w - 34;
-      var outs = info.outs, nr = outs.length, rh = wh / nr;
-      if (!lastWin) {
-        txt(ctx, "입력 벡터를 넣으면 출력 파형이 여기 나타난다", w / 2, wy + wh / 2, { size: 13, color: P.faint, align: "center" });
-        return;
-      }
-      var t0 = lastWin.t0 - 1, t1 = lastWin.t1, X = function (t) { return x0 + ((t - t0) / (t1 - t0)) * (x1 - x0); };
+      var wy = topH + 26, wh = h - wy - 22, nameW = narrow ? 34 : 44, x0 = 12 + nameW, x1 = w - 34;
+      var outs = info.outs, rh = wh / outs.length;
+      if (!lastWin) { txt(ctx, "통계를 비웠다. 벡터를 넣으면 회로와 파형이 다시 움직인다", w / 2, wy + wh / 2, { size: 12.5, color: P.faint, align: "center" }); return; }
+      var t0 = lastWin.t0 - 1, t1 = lastWin.t1, X = function (q) { return x0 + ((q - t0) / (t1 - t0)) * (x1 - x0); };
+      txt(ctx, "마지막 벡터의 출력 파형", 12, topH + 12, { size: 11.5, color: P.dim, weight: 600 });
+      txt(ctx, "빨강 = 필요 없던 천이", w - 12, topH + 12, { size: 11.5, color: P.bad, weight: 600, align: "right" });
       ctx.strokeStyle = P.grid; ctx.lineWidth = 1;
       for (var tt = Math.ceil(t0); tt <= t1; tt += Math.max(1, Math.round((t1 - t0) / 20))) { ctx.beginPath(); ctx.moveTo(X(tt), wy); ctx.lineTo(X(tt), wy + wh); ctx.stroke(); }
       outs.forEach(function (o, i) {
-        var top = wy + i * rh + rh * 0.2, bot = wy + (i + 1) * rh - rh * 0.2;
-        txt(ctx, info.outLab[i], 12, (top + bot) / 2, { size: narrow ? 10 : 11, mono: true, color: P.dim });
-        var v = lastWin.prev[i], evs = evsOf(o, lastWin.t0, v);
-        var fin = evs.length ? evs[evs.length - 1][1] : v;
-        var n = evs.length, need = (fin !== v && (v === 0 || v === 1)) ? 1 : 0, extra = Math.max(0, n - need), markN = need ? n - 1 : n;
+        var top = wy + i * rh + rh * 0.18, bot = wy + (i + 1) * rh - rh * 0.18, rec = lastWin.ev[o], v = rec.v0, evs = rec.e;
+        txt(ctx, info.outLab[i], 12, (top + bot) / 2, { size: 11, mono: true, color: P.dim });
+        var fin = evs.length ? evs[evs.length - 1][1] : v, n = evs.length, need = (fin !== v && (v === 0 || v === 1)) ? 1 : 0, extra = Math.max(0, n - need), markN = need ? n - 1 : n;
         var pts = [[t0, v]].concat(evs);
         for (var k = 0; k < pts.length; k++) {
           var ta = pts[k][0], tb = k + 1 < pts.length ? pts[k + 1][0] : t1, vv = pts[k][1], y = vv === 1 ? top : bot;
+          if (vv === 1) { ctx.fillStyle = S.alpha(DG.lv(1), 0.13); ctx.fillRect(X(ta), top, X(tb) - X(ta), bot - top); }
           ctx.strokeStyle = DG.lv(vv === 1 ? 1 : vv === 0 ? 0 : "x"); ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(X(ta), y); ctx.lineTo(X(tb), y); ctx.stroke();
-          if (k + 1 < pts.length) { var bad = k < markN; ctx.strokeStyle = bad ? P.bad : P.dim; ctx.lineWidth = bad ? 2.4 : 1.2; ctx.beginPath(); ctx.moveTo(X(tb), top - (bad ? 2 : 0)); ctx.lineTo(X(tb), bot + (bad ? 4 : 0)); ctx.stroke(); }
+          if (k + 1 < pts.length) { var bad = k < markN; ctx.strokeStyle = bad ? P.bad : P.dim; ctx.lineWidth = bad ? 2.6 : 1.4; ctx.beginPath(); ctx.moveTo(X(tb), top - (bad ? 2 : 0)); ctx.lineTo(X(tb), bot + (bad ? 2 : 0)); ctx.stroke(); }
         }
-        if (extra) txt(ctx, "+" + extra, x1 + 4, (top + bot) / 2, { size: 10.5, mono: true, weight: 700, color: P.bad });
+        if (extra) txt(ctx, "+" + extra, x1 + 5, (top + bot) / 2, { size: 11, mono: true, weight: 700, color: P.bad });
       });
+      // 재생 위치: 아직 오지 않은 시간은 흐리게
+      ctx.fillStyle = S.alpha(P.bg, 0.62); ctx.fillRect(X(t) + 1, wy - 1, Math.max(0, x1 - X(t)), wh + 2);
+      ctx.strokeStyle = P.accent; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(X(t), wy - 4); ctx.lineTo(X(t), wy + wh); ctx.stroke();
+      ctx.fillStyle = P.accent; ctx.beginPath(); ctx.moveTo(X(t) - 5, wy - 9); ctx.lineTo(X(t) + 5, wy - 9); ctx.lineTo(X(t), wy - 2); ctx.fill();
       txt(ctx, "시간 (게이트 지연 단위) →  " + (lastWin.t1 - lastWin.t0) + " 단위 안에 자리 잡음", x0, h - 9, { size: 11, color: P.dim });
-    }, adaptive("cv-glitch", 0.56, 1.25, 560, { minHeight: 380, maxHeight: 560 }));
+    }, { height: function (w) { return w < 560 ? 560 : 500; } });
     function draw() { cv.redraw(); }
+    S.animate(cv, function (dt) {
+      if (!lastWin) return;
+      var L = lastWin.t1 - lastWin.t0 + 1;
+      if (play.t < L) play.t = Math.min(L, play.t + dt * L / 6); else if ((play.hold += dt) > 1.6) { play.hold = 0; play.t = 0; }
+    });
     rebuild();
   })();
 

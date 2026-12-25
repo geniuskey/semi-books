@@ -552,7 +552,7 @@
         <div class="stat"><span class="k">99 % 노출 / 정지</span><span class="v" id="ep-o-stop">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v" id="ep-o-v">—</span></div>
       </div>
-      <div class="sim-note">평균 끝 시간은 오버버든 150 nm / 300 nm/min ≈ 30 s, σ<sub>t</sub> = 30 s × 불균일. 위: 실시간 모터 전류(상대값, 회색)와 이동 평균(굵은 선). 아래: 이동 평균의 미분. 미분 봉우리가 지나 일정 비율로 내려오면 종점으로 판정하고 오버폴리시 후 멈춘다. 해볼 것: 잡음을 키우고 마찰 비를 1에 가깝게 하면 오검출이 생긴다. 불균일이 크면 '종점'과 '99 % 노출' 사이가 벌어져 오버폴리시를 더 줘야 한다.</div>
+      <div class="sim-note">평균 끝 시간은 오버버든 150 nm / 300 nm/min ≈ 30 s, σ<sub>t</sub> = 30 s × 불균일. 단면은 이 분포에서 뽑은 웨이퍼 9곳(마지막 칸이 99 % 자리)의 남은 산화막이고, 주황 점선은 종점을 부른 순간의 표면, 회색 점선은 연마 전 표면이다. 산화막이 걷히고 질화막이 드러난 칸이 늘수록 마찰(패드 속 화살표)이 바뀐다. 연마가 끝나면 끝나기까지의 과정을 되풀이해 보여 준다. 그래프 위: 실시간 모터 전류(상대값, 회색)와 이동 평균(굵은 선). 아래: 이동 평균의 미분. 손잡이를 돌리면 같은 웨이퍼를 새 조건으로 끝까지 연마한 결과가 나온다. 미분 봉우리가 지나 일정 비율로 내려오면 종점으로 판정하고 오버폴리시 후 멈춘다. 해볼 것: 잡음을 키우고 마찰 비를 1에 가깝게 하면 오검출이 생긴다. 불균일이 크면 '종점'과 '99 % 노출' 사이가 벌어져 오버폴리시를 더 줘야 한다.</div>
     </div>
   </section>
 
@@ -1108,39 +1108,90 @@
   var $ = function (id) { return document.getElementById(id); };
   if (!$("ep-cv")) return;
   var O = window.__ox, TM = 70, DT = 0.25;
-  var gU = CB.range("ep-u", function (v) { return v + " %"; });
-  var gN = CB.range("ep-n", function (v) { return v.toFixed(1) + " %"; });
-  var gR = CB.range("ep-r", function (v) { return v.toFixed(2); });
-  var gOp = CB.range("ep-op", function (v) { return v + " s"; });
-  var st;
-  function start() { st = { t: 0, raw: [], sm: [], der: [], ep: null, stop: null, peak: 0, tmean: 30 * (1 + 0.04 * CB.randn()) }; }
-  start();
+  var gU = CB.range("ep-u", function (v) { return v + " %"; }, whole);
+  var gN = CB.range("ep-n", function (v) { return v.toFixed(1) + " %"; }, whole);
+  var gR = CB.range("ep-r", function (v) { return v.toFixed(2); }, whole);
+  var gOp = CB.range("ep-op", function (v) { return v + " s"; }, whole);
+  var K = window.SimKit, st, seed = 3, cv = null;
+  function start() {
+    var r = K.rng(seed * 977), randn = function () { return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()); };
+    st = { t: 0, raw: [], sm: [], der: [], ep: null, stop: null, peak: 0, tmean: 30 * (1 + 0.04 * randn()), randn: randn };
+  }
+  function limit() { return st.stop ? Math.min(TM, st.stop + 3) : TM; }
+  // 같은 웨이퍼(같은 난수)를 지금 조건으로 끝까지 연마해 둔다
+  function whole() { start(); while (st.t < limit()) tick(); rp = st.tmean; if (cv) cv.redraw(); }
+  // 장면의 시각: 연마 중이면 지금, 다 끝난 기록이면 되짚어 보는 시각 rp
+  var rp = 0, hold = 0;
+  function done() { return st.t >= limit(); }
+  function endT() { return st.stop ? Math.min(st.stop, TM) : TM; }
+  function clock() { return done() ? Math.min(rp, endT()) : st.stop ? Math.min(st.t, st.stop) : st.t; }
+  // 웨이퍼 위 9곳의 단면: 노출 시각이 모델의 정규 분포에서 고르게 뽑힌 자리들(마지막은 99 % 자리)
+  var QZ = [0.02, 0.1, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9, 0.99].map(function (p) { var a = -4, b = 4; for (var i = 0; i < 40; i++) { var m = (a + b) / 2; if (O.normCdf(m) < p) a = m; else b = m; } return a; });
+  function section(ctx, x, y, bw, bh, small) {
+    var P = CB.palette(), sg = 30 * gU() / 100, t = clock(), n = QZ.length, cw = bw / n, sc = (bh - 132) / 175;
+    var yN = y + bh - 72, hN = 13, yS = yN + hN, yB = y + bh - 26, td = 26;
+    function left(z, at) { return Math.max(0, 5 * (st.tmean + z * sg - at)); }   // 300 nm/min = 5 nm/s
+    // 실리콘 섬과 트렌치, 질화막, 남은 산화막
+    K.block(ctx, x, yS, bw, yB - yS, "si", { edge: false });
+    QZ.forEach(function (z, i) {
+      var cx = x + i * cw, h = left(z, t), m0 = cx + cw * 0.24, mw = cw * 0.52, open = h <= 0;
+      var g = K.mat("oxide"); ctx.fillStyle = g[1];
+      ctx.beginPath(); ctx.moveTo(cx, yN - h * sc); ctx.lineTo(cx + cw + 0.4, yN - h * sc); ctx.lineTo(cx + cw + 0.4, yS + td); ctx.lineTo(m0 + mw + 5, yS + td); ctx.lineTo(m0 + mw, yN); ctx.lineTo(m0, yN); ctx.lineTo(m0 - 5, yS + td); ctx.lineTo(cx, yS + td); ctx.closePath(); ctx.fill();
+      K.block(ctx, m0, yN, mw, hN, "nitride");
+      // 연마 전 윤곽과 종점을 부른 순간의 표면
+      ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = K.alpha(P.text, 0.3); var y0 = yN - left(z, 0) * sc; ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx + cw, y0); ctx.stroke();
+      if (st.ep && t >= st.ep) { var ye = yN - left(z, st.ep) * sc; ctx.strokeStyle = P.accent2; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx, ye); ctx.lineTo(cx + cw, ye); ctx.stroke(); }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = open ? P.ok : g[2]; ctx.lineWidth = open ? 2.4 : 1.4; ctx.beginPath(); ctx.moveTo(cx + 0.5, yN - h * sc); ctx.lineTo(cx + cw - 0.5, yN - h * sc); ctx.stroke();
+      // 패드: 화살표 길이 = 그 자리의 마찰
+      var yp = yN - h * sc, mu = open ? gR() : 1, al = cw * 0.5 * mu;
+      ctx.fillStyle = K.isDark() ? "#7c653c" : "#e6cc91"; ctx.fillRect(cx, yp - 19, cw + 0.4, 17);
+      K.arrow(ctx, cx + cw / 2 - al / 2, yp - 10.5, cx + cw / 2 + al / 2, yp - 10.5, { color: open ? P.ok : P.bad, width: 2.2 });
+      if (i) { ctx.strokeStyle = K.alpha(P.text, 0.16); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 26); ctx.lineTo(cx, yB); ctx.stroke(); }
+      K.text(ctx, open ? "노출" : h.toFixed(0) + (small ? "" : " nm"), cx + cw / 2, yB + 13, { size: 11, weight: 700, color: open ? P.ok : st.stop && t >= st.stop ? P.bad : P.text, align: "center", baseline: "middle" });
+    });
+    K.text(ctx, small ? "STI 단면 9곳 (nm)" : "웨이퍼 9곳의 STI 단면 (왼쪽부터 먼저 깎이는 자리)", x, y + 12, { size: 11.5, weight: 650, color: P.dim, baseline: "middle" });
+    if (yN - 175 * sc > y + 40) K.text(ctx, "패드가 끄는 힘 →", x + 4, y + 30, { size: 11, color: P.dim, baseline: "middle" });
+    K.text(ctx, "t = " + t.toFixed(1) + " s · " + (small ? "노출 " : "질화막 노출 ") + (100 * An(t)).toFixed(0) + " %", x + bw, y + 12, { size: 11.5, weight: 700, color: P.accent, align: "right", baseline: "middle" });
+  }
   function An(t) { return O.normCdf((t - st.tmean) / Math.max(0.5, 30 * gU() / 100)); }
   function tick() {
-    var t = st.t, a = An(t), mu = (1 - a) + gR() * a, sig = 100 * mu * (1 + gN() / 100 * CB.randn() + 0.004 * Math.sin(t * 9.7));
+    var t = st.t, a = An(t), mu = (1 - a) + gR() * a, sig = 100 * mu * (1 + gN() / 100 * st.randn() + 0.004 * Math.sin(t * 9.7));
     st.raw.push([t, sig]);
     var k = st.raw.length, win = 12, s = 0, m = Math.min(win, k); for (var i = k - m; i < k; i++) s += st.raw[i][1]; s /= m; st.sm.push([t, s]);
     if (st.sm.length > 8) { var prev = st.sm[st.sm.length - 9][1]; var dv = (s - prev) / (8 * DT); st.der.push([t, dv]);
       var mag = Math.abs(dv); if (t > 8) { if (mag > st.peak) st.peak = mag; if (!st.ep && st.peak > 1.2 && mag < 0.5 * st.peak) { st.ep = t; st.stop = t + gOp(); } } }
     st.t += DT;
   }
-  var cv = CB.canvas($("ep-cv"), function (ctx, w, h) {
-    var P = CB.palette(), h1 = h * 0.58, lo = Math.min(100, 100 * gR()) - 12, hi = Math.max(100, 100 * gR()) + 12;
+  whole();
+  cv = CB.canvas($("ep-cv"), function (ctx, w, h) {
+    var small = w < 460, sh = 204;
+    K.stage(ctx, 8, 8, w - 16, sh);
+    section(ctx, 16, 8, w - 32, sh, small);
+    var y0 = sh + 26, H = h - y0;
+    var P = CB.palette(), h1 = H * 0.56, lo = Math.min(100, 100 * gR()) - 12, hi = Math.max(100, 100 * gR()) + 12;
     var vl = []; if (st.ep) vl.push({ x: st.ep, color: P.accent2, label: "종점" }); if (st.stop) vl.push({ x: st.stop, color: P.text, label: "정지" });
     vl.push({ x: st.tmean, color: P.faint, label: "50 %" });
-    CB.chart(ctx, { x: 58, y: 12, w: w - 76, h: h1 - 50 }, { x: [0, TM], y: [lo, hi], xLabel: "시간 (s)", yLabel: "모터 전류 (상대)", series: [{ data: st.raw, color: P.faint, width: 1 }, { data: st.sm, color: P.accent, width: 2.4 }], vlines: vl });
+    CB.chart(ctx, { x: 58, y: y0, w: w - 76, h: h1 - 26 }, { x: [0, TM], y: [lo, hi], yTicks: 4, yLabel: "모터 전류 (%)", series: [{ data: st.raw, color: P.faint, width: 1, hover: false }, { data: st.sm, color: P.accent, width: 2.4 }],
+      points: st.sm.length ? [{ x: clock(), y: st.sm[Math.min(st.sm.length - 1, Math.round(clock() / DT))][1], color: P.accent2 }] : [],
+      vlines: vl.map(function (v) { return { x: v.x, color: v.color }; }),
+      after: function (c, a) { vl.forEach(function (v) { var l = v.label === "50 %"; K.text(c, l ? "실제 50 %" : v.label, a.X(v.x) + (l ? -4 : 4), a.box.y + (v.label === "정지" ? 18 : 4), { size: 11, weight: 700, color: v.color, align: l ? "right" : "left", baseline: "top", halo: true }); }); } });
     var dm = 2; st.der.forEach(function (q) { dm = Math.max(dm, Math.abs(q[1])); });
-    CB.chart(ctx, { x: 58, y: h1 + 8, w: w - 76, h: h - h1 - 52 }, { x: [0, TM], y: [-dm * 1.1, dm * 1.1], xLabel: "시간 (s)", yLabel: "d/dt", series: [{ data: st.der, color: P.accent2, width: 1.8 }], hlines: [{ y: 0, color: P.faint, dash: [] }] });
+    CB.chart(ctx, { x: 58, y: y0 + h1, w: w - 76, h: H - h1 - 46 }, { x: [0, TM], y: [-dm * 1.1, dm * 1.1], yTicks: 4, xLabel: "시간 (s)", yLabel: "d/dt (%/s)", series: [{ data: st.der, color: P.accent2, width: 1.8 }], hlines: [{ y: 0, color: P.faint, dash: [] }] });
     var t99 = st.tmean + 2.33 * 30 * gU() / 100;
     CB.stat("ep-o-ep", st.ep ? st.ep.toFixed(1) + " s" : "대기 중");
     CB.stat("ep-o-t50", st.tmean.toFixed(1) + " s");
     CB.stat("ep-o-stop", t99.toFixed(1) + " / " + (st.stop ? st.stop.toFixed(1) : "—") + " s");
     CB.stat("ep-o-v", !st.stop ? "—" : st.stop < t99 ? '<span style="color:var(--bad)">잔류 위험(정지가 99 % 노출보다 빠름)</span>' : st.ep < st.tmean - 3 * 30 * gU() / 100 ? '<span style="color:var(--warn)">오검출 의심(너무 이름)</span>' : '<span style="color:var(--ok)">정상</span>');
-  }, { aspect: 0.7, minHeight: 320, maxHeight: 500 });
-  $("ep-run").addEventListener("click", function () { start(); cv.redraw(); });
+  }, { height: function (w) { return w < 460 ? 520 : 480; } });
+  $("ep-run").addEventListener("click", function () { seed++; if (K.still) { whole(); return; } start(); cv.redraw(); });
   CB.loop($("ep-cv"), function (dt) {
-    var lim = st.stop ? Math.min(TM, st.stop + 3) : TM;
-    if (st.t >= lim) return;
+    var lim = limit();
+    if (st.t >= lim) {   // 끝난 기록을 50 % 노출 앞뒤부터 천천히 되짚는다
+      if (K.still) return;
+      if (rp < endT()) { rp += dt * 4; hold = 0; } else if ((hold += dt) > 1.6) rp = Math.max(0, st.tmean - 14);
+      cv.redraw(); return;
+    }
     var n = Math.max(1, Math.round(dt * 60)); for (var i = 0; i < n && st.t < lim; i++) tick(); cv.redraw();
   });
 })();

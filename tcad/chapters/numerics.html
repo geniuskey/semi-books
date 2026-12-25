@@ -365,7 +365,7 @@
         <div class="stat"><span class="k">실패한 시도</span><span class="v" id="rp-o-f">—</span></div>
         <div class="stat"><span class="k">Id (Vg = 1 V)</span><span class="v" id="rp-o-i">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① 기본값(ΔVg 0.1 V, 이전 해, 감쇠, Vd 1 V): 점마다 20회, 모두 200회 남짓이다. ② 초기값을 "게이트 이동"으로 바꾼다. 같은 간격에서 점마다 4~5회, 총 48회로 줄어든다. "외삽 예측"은 뒤로 갈수록 3회까지 내려간다. ③ "이전 해"에서 감쇠를 끄고 ΔVg를 0.25 V 이상으로 잡는다. 첫 점부터 실패한다. 계단 반으로 줄이기를 켜면 간격을 0.06 V 근처까지 줄여 가며 버티지만 실패한 시도에 반복을 많이 버린다. 끄면 그 자리에서 멈춘다. ④ "게이트 이동"이나 "외삽"이면 감쇠 없이 1 V를 한 번에 뛰어도 7~9회에 수렴한다. 좋은 초기값이 감쇠보다 강하다. (2D DD, coarse 격자, 점마다 최대 40회, 갱신 판정 1e-5 V)</div>
+      <div class="sim-note">위 왼쪽: 채널 표면의 전자 장벽. V<sub>g</sub>를 올리며 수렴한 해가 차례로 낮아지고, 점선은 뉴턴이 지금 고치는 중간 해다. 위 오른쪽: 호 하나가 시도 하나, 숫자는 반복 수(빨강은 실패). 해볼 것: ① 기본값(ΔVg 0.1 V, 이전 해, 감쇠, Vd 1 V): 점마다 20회, 모두 200회 남짓이다. ② 초기값을 "게이트 이동"으로 바꾼다. 같은 간격에서 점마다 4~5회, 총 48회로 줄어든다. "외삽 예측"은 뒤로 갈수록 3회까지 내려간다. ③ "이전 해"에서 감쇠를 끄고 ΔVg를 0.25 V 이상으로 잡는다. 첫 점부터 실패한다. 계단 반으로 줄이기를 켜면 간격을 0.06 V 근처까지 줄여 가며 버티지만 실패한 시도에 반복을 많이 버린다. 끄면 그 자리에서 멈춘다. ④ "게이트 이동"이나 "외삽"이면 감쇠 없이 1 V를 한 번에 뛰어도 7~9회에 수렴한다. 좋은 초기값이 감쇠보다 강하다. (2D DD, coarse 격자, 점마다 최대 40회, 갱신 판정 1e-5 V)</div>
     </div>
 
     <p>네 가지 손잡이가 서로 어떻게 맞물리는지 정리하면 이렇다. 감쇠는 나쁜 초기값으로부터 발산을 막지만 걸음을 잘라 반복을 늘린다. 계단 반으로 줄이기는 실패를 성공으로 바꾸지만 실패한 시도의 반복을 버린다. 좋은 초기값(물리를 넣은 이동, 외삽)은 둘 다 필요 없게 만든다. 실무 설정은 "작지 않은 간격 + 외삽 예측 + 가벼운 감쇠 + 계단 반으로 줄이기를 보험으로"다. 이 결론은 TN-45 하나의 것이 아니라 거의 모든 소자 시뮬레이션에 통한다.</p>
@@ -988,7 +988,7 @@
         const t0 = performance.now();
         if (!run.cur) {
           if (!S0[vd]) S0[vd] = TC.mos2d(DEV, { vg: 0, vd });
-          run.cur = S0[vd]; run.pts.push({ vg: 0, id: run.cur.Id });
+          run.cur = S0[vd]; run.pts.push({ vg: 0, id: run.cur.Id, psi: run.cur.psi });
         }
         while (performance.now() - t0 < 16 && !run.end) {
           if (!run.solver) {
@@ -1000,10 +1000,10 @@
           s.step(); run.total++;
           if (!s.done) continue;
           run.solver = null;
-          run.tries.push({ vg: s.vg, k: s.iter, ok: s.converged });
+          run.tries.push({ vg: s.vg, from: run.cur.bias.vg, k: s.iter, ok: s.converged });
           if (s.converged) {
             const sol = s.solution();
-            run.prev = run.cur; run.cur = sol; run.pts.push({ vg: s.vg, id: sol.Id });
+            run.prev = run.cur; run.cur = sol; run.pts.push({ vg: s.vg, id: sol.Id, psi: sol.psi });
             if (run.h < run.dV && s.iter < 10) run.h = Math.min(run.dV, run.h * 1.5);
             if (s.vg >= 1 - 1e-9) run.end = "완료";
           } else {
@@ -1019,16 +1019,43 @@
     }
     document.getElementById("rp-go").addEventListener("click", start);
     document.getElementById("rp-re").addEventListener("click", stop);
-    const cv = TB.canvas("#rp-cv", (ctx, w, h) => {
-      const P = TB.palette();
-      const A = { x: 66, y: 18, w: w - 86, h: (h - 120) * 0.55 }, B = { x: 66, y: A.y + A.h + 56, w: w - 86, h: (h - 120) * 0.45 };
+    // 장면: 왼쪽은 채널 표면의 전자 장벽(−ψ). 수렴한 해가 쌓이고, 뉴턴이 풀고 있는 중간 해는 점선으로 출렁인다. 오른쪽은 V_g 사다리의 시도.
+    const K = window.SimKit; let run0 = 0;
+    function barrier(ctx, w, h, P) {
+      const xm = 72, bw = w * (w < 460 ? 0.64 : 0.7), x0 = 14, W = bw - 14, y0 = 34, H = h - y0 - 30, X = (x) => x0 + W * (x + xm) / (2 * xm), T = (s, x, y, o) => K.text(ctx, s, x, y, Object.assign({ size: 11.5, weight: 650, color: P.text, align: "center", baseline: "middle" }, o));
+      K.stage(ctx, 2, 2, w - 4, h - 6);
+      if (!run || !run.cur) { T("2차원 풀이를 준비하는 중", w / 2, h / 2); return; }
+      const j = DEV.jSurf * DEV.nx, vd = run.vd, src = run.pts[0].psi[j];
+      const top = 0.42, bot = -vd - 0.1, YY = (psi) => y0 + H * (top - (src - psi)) / (top - bot), dark = TB.isDark();
+      const path = (psi) => { ctx.beginPath(); let l = null; const yy = (i) => TB.clamp(YY(psi[j + i]), y0 - 14, y0 + H + 6); for (let i = 0; i < DEV.nx; i++) { if (Math.abs(DEV.xs[i]) > xm) continue; if (l == null) ctx.moveTo(X(-xm), yy(i)); ctx.lineTo(X(DEV.xs[i]), yy(i)); l = i; } ctx.lineTo(X(xm), yy(l)); };
+      const cur = run.cur.psi, g = ctx.createLinearGradient(0, y0, 0, y0 + H); g.addColorStop(0, K.alpha(P.accent, 0.5)); g.addColorStop(1, K.alpha(P.accent, 0.08));
+      path(cur); ctx.lineTo(X(xm), y0 + H + 6); ctx.lineTo(X(-xm), y0 + H + 6); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+      run.pts.forEach((p, i) => { path(p.psi); ctx.strokeStyle = K.alpha(P.accent, 0.18 + 0.5 * (i / run.pts.length)); ctx.lineWidth = 1.2; ctx.stroke(); }); path(cur); ctx.strokeStyle = P.accent; ctx.lineWidth = 2.6; ctx.stroke();
+      if (run.solver) { path(run.solver.state.psi); ctx.strokeStyle = P.warn; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); }
+      // 전자: 소스에 고여 있다가, 장벽이 낮아지면 넘는다
+      const peak = (psi) => { let m = -9; for (let i = 0; i < DEV.nx; i++) if (Math.abs(DEV.xs[i]) < 40) m = Math.max(m, src - psi[j + i]); return m; }, pk = peak(cur);
+      const flow = TB.clamp((Math.log10(Math.max(1e-13, Math.abs(run.cur.Id))) + 9) / 6, 0, 1), at = (x) => { let i = 1; while (i < DEV.nx - 1 && DEV.xs[i] < x) i++; const f = (x - DEV.xs[i - 1]) / (DEV.xs[i] - DEV.xs[i - 1]); return cur[j + i - 1] * (1 - f) + cur[j + i] * f; };
+      for (let k = 0; k < 14; k++) K.ball(ctx, X(-xm + 3 + (k % 7) * 5.6), YY(at(-xm + 3 + (k % 7) * 5.6)) - 4 - 7 * Math.floor(k / 7), 3, "#ff8b2e");
+      const nf = Math.round(12 * flow); for (let k = 0; k < nf; k++) { const x = -34 + 100 * ((k / nf + run0 * 0.22) % 1); K.ball(ctx, X(x), YY(at(x)) - 5, 3, "#ff8b2e"); }
+      T("소스", X(-xm) + 4, h - 17, { align: "left", color: P.dim }); T("게이트 아래", X(0), h - 17, { color: P.dim }); T("드레인", X(xm) - 4, h - 17, { align: "right", color: P.dim });
+      T("표면의 전자 장벽 " + peak(run.pts[0].psi).toFixed(2) + " → " + (pk < 0.02 ? "≈ 0" : pk.toFixed(2)) + " eV", 14, 17, { align: "left", size: 12, color: P.accent });
+      // V_g 사다리: 호 하나가 시도 하나, 숫자는 뉴턴 반복 수
+      const lx = bw + 40, lh = h - 62, ly = (v) => 34 + lh * (1 - v), R = w - 14 - lx; ctx.strokeStyle = P.dim; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(lx, ly(0)); ctx.lineTo(lx, ly(1)); ctx.stroke();
+      for (let v = 0; v <= 1.001; v += 0.25) { ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(lx - 5, ly(v)); ctx.lineTo(lx, ly(v)); ctx.stroke(); if (Math.round(v * 4) % 2 === 0) T(v.toFixed(1), lx - 9, ly(v), { size: 11, align: "right", color: P.dim }); }
+      T("V_g 시도", w - 14, 17, { align: "right", size: 12 });
+      let lastY = 1e9; const arc = (a, b, c, wd, n) => { const ya = ly(a), yb = ly(b), r = Math.min(R - 22, 12 + (ya - yb) * 0.5); ctx.strokeStyle = c; ctx.lineWidth = wd; ctx.beginPath(); ctx.moveTo(lx, ya); ctx.bezierCurveTo(lx + r, ya, lx + r, yb, lx + 2, yb); ctx.stroke(); const ym = (ya + yb) / 2; if (n != null && Math.abs(lastY - ym) > 12) { T(String(n), lx + r * 0.75 + 5, ym, { size: 11, align: "left", color: c }); lastY = ym; } };
+      run.tries.filter((t) => !t.ok).forEach((t) => arc(t.from, t.vg, K.alpha(P.bad, 0.5), 1.4, null)); run.tries.filter((t) => t.ok).forEach((t) => arc(t.from, t.vg, P.ok, 2, t.k)); if (run.solver) arc(run.cur.bias.vg, run.solver.vg, P.warn, 2.4, run.solver.iter);
+      K.ball(ctx, lx, ly(run.cur.bias.vg), 5.5, P.accent);
+    }
+    const cv = TB.canvas("#rp-cv", (ctx, w, h0) => {
+      const P = TB.palette(), sh = 216, h = h0 - sh + 34; barrier(ctx, w, sh, P);
+      const A = { x: 66, y: sh + 12, w: w - 86, h: (h - 120) * 0.52 }, B = { x: 66, y: A.y + A.h + 50, w: w - 86, h: (h - 120) * 0.42 };
       const pts = run ? run.pts : [];
-      TB.chart(ctx, A, { x: [0, 1], y: [1e-12, 1e-2], logY: true, xLabel: "Vg (V)", yLabel: "Id (A/µm)", yTicks: [1e-12, 1e-10, 1e-8, 1e-6, 1e-4, 1e-2],
+      TB.chart(ctx, A, { x: [0, 1], y: [1e-12, 1e-2], logY: true, xLabel: "Vg (V)", yLabel: "Id (A/µm)", yTicks: [1e-12, 1e-8, 1e-4],
         series: [{ data: pts.map((p) => [p.vg, Math.max(Math.abs(p.id), 1e-13)]), color: P.accent, width: 2.2 }],
         points: pts.map((p) => ({ x: p.vg, y: Math.max(Math.abs(p.id), 1e-13), color: P.accent, r: 3 })) });
-      if (!run) label(ctx, "램프 시작을 누른다", A.x + A.w / 2, A.y + A.h / 2, P.dim, "center", "middle", 14);
-      else label(ctx, "Vd = " + run.vd + " V · ΔVg " + run.dV + " V · " + ({ plain: "이전 해", shift: "게이트 이동", extrap: "외삽 예측" })[run.mode] + (run.dv < 50 ? " · 감쇠" : " · 감쇠 없음"), A.x + 8, A.y + 4, P.dim, "left", "top", 11);
-      if (run && run.end && run.end !== "완료") label(ctx, run.end, A.x + A.w - 8, A.y + 4, P.bad, "right", "top", 13);
+      if (run) label(ctx, "Vd = " + run.vd + " V · ΔVg " + run.dV + " V · " + ({ plain: "이전 해", shift: "게이트 이동", extrap: "외삽 예측" })[run.mode] + (run.dv < 50 ? " · 감쇠" : " · 감쇠 없음"), A.x + 8, A.y + 4, P.dim, "left", "top", 11);
+      if (run && run.end && run.end !== "완료") label(ctx, run.end, A.x + A.w - 8, A.y + A.h - 20, P.bad, "right", "top", 13);
       const T = run ? run.tries : [], nT = Math.max(10, T.length + (run && run.solver ? 1 : 0));
       const kmax = Math.max(10, ...T.map((t) => t.k), run && run.solver ? run.solver.iter : 0);
       const c = TB.chart(ctx, B, { x: [0, nT], y: [0, kmax * 1.1], xLabel: "시도 순서", yLabel: "반복 수" });
@@ -1040,7 +1067,10 @@
       TB.stat("rp-o-k", run ? String(run.total) : "—");
       TB.stat("rp-o-f", run ? (run.fails ? tone("bad-t", String(run.fails)) : "0") : "—");
       TB.stat("rp-o-i", last && last.vg >= 1 - 1e-9 ? idStr(last.id) : "—");
-    }, { get height() { return narrowEl("rp-cv") ? 500 : 470; } });
+    }, { get height() { return 520; } });
+    K.animate(cv, (dt) => { run0 += dt; });
+    // 화면에 들어오면 기본 조건으로 한 번 푼다
+    if (window.IntersectionObserver) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); if (!run) start(); } }, { rootMargin: "120px" }); io.observe(cv.canvas); } else start();
   })();
 })();
 </script>

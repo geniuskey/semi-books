@@ -123,7 +123,7 @@
         <div class="stat"><span class="k">기하 그림자 안 에너지</span><span class="v" id="o-sl-in">—</span></div>
         <div class="stat"><span class="k">판정</span><span class="v" id="o-sl-v">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① a = 10 µm, z = 2 µm(공기)에서 세기 분포는 거의 직사각형 — 광선 그림 그대로다. ② a를 1 µm(픽셀 하나)로 줄이면 z = 2 µm만 가도 빛이 그림자 밖으로 크게 번진다. ③ 같은 1 µm 개구라도 매질을 Si로 바꾸면 파장이 4배 짧아져 \(N_F\)가 4배 커지고 번짐이 크게 줄어든다 — 실리콘 속 깊이 방향 광선 그림이 그나마 쓸 만한 이유다. 계산: 2차원 레일리–좀머펠트 적분을 개구 위에서 직접 수치 적분했다(선 광원 근사, 진폭 \(\propto e^{ikr}\,z/r^{3/2}\)).</div>
+      <div class="sim-note">위에서 내려온 평면파가 금속 막의 개구를 지나 관측면까지 퍼지는 모습이다. 밝을수록 세고(멀리서 약해진 빛은 보이도록 밝기를 올렸다), 파면이 화면에서 구별될 만큼 성기면 마루가 움직인다. 아래 그래프는 관측면의 세기로 가로축이 장면과 같다. 주황 점선은 기하광학의 그림자 경계다. 해볼 것: ① a = 10 µm, z = 2 µm(공기)에서 세기 분포는 거의 직사각형 — 광선 그림 그대로다. ② a를 1 µm(픽셀 하나)로 줄이면 z = 2 µm만 가도 빛이 그림자 밖으로 크게 번진다. ③ 같은 1 µm 개구라도 매질을 Si로 바꾸면 파장이 4배 짧아져 \(N_F\)가 4배 커지고 번짐이 크게 줄어든다 — 실리콘 속 깊이 방향 광선 그림이 그나마 쓸 만한 이유다. 계산: 2차원 레일리–좀머펠트 적분을 개구 위에서 직접 수치 적분했다(선 광원 근사, 진폭 \(\propto e^{ikr}\,z/r^{3/2}\)).</div>
     </div>
 
     <div class="callout warn">
@@ -830,6 +830,43 @@
     const gz = SB.range("sl-z", (v) => v.toFixed(1) + " µm", rd);
     const gw = SB.range("sl-wl", (v) => v + " nm", rd);
     const med = SB.seg("sl-med", rd);
+    const S = window.SimKit; let phase = 0, fld = null, tick = false;
+    // 개구에서 관측면까지의 장: 같은 적분을 깊이마다 커널의 누적합으로 구한다(x−a/2 … x+a/2 구간의 차)
+    function field(a, z, lm, W, nx, nz) {
+      const key = [a, z, lm, W, nx, nz].join(); if (fld && fld.key === key) return fld;
+      const k = (2 * Math.PI) / lm, re = new Float32Array(nx * nz), im = new Float32Array(nx * nz), U = W + a / 2;
+      for (let j = 0; j < nz; j++) {
+        const zz = ((j + 0.5) / nz) * z;
+        if (zz < 0.25 * lm) { const c = Math.cos(k * zz), q = Math.sin(k * zz); for (let i = 0; i < nx; i++) { const x = -W + (2 * W * (i + 0.5)) / nx; if (Math.abs(x) < a / 2) { re[j * nx + i] = c; im[j * nx + i] = q; } } continue; }
+        const N = Math.ceil((2 * U) / Math.min(lm / 12, zz / 4)), du = (2 * U) / N, A = new Float64Array(N + 1), B = new Float64Array(N + 1), nrm = 1 / Math.sqrt(lm);
+        for (let m = 0; m < N; m++) { const u = -U + (m + 0.5) * du, R = Math.sqrt(u * u + zz * zz), g = (zz / (R * Math.sqrt(R))) * du * nrm; A[m + 1] = A[m] + g * Math.cos(k * R - Math.PI / 4); B[m + 1] = B[m] + g * Math.sin(k * R - Math.PI / 4); }
+        const at = (T, u) => { const p = Math.max(0, Math.min(N - 1e-6, (u + U) / du)), q = Math.floor(p); return T[q] + (p - q) * (T[q + 1] - T[q]); };
+        for (let i = 0; i < nx; i++) { const x = -W + (2 * W * (i + 0.5)) / nx; re[j * nx + i] = at(A, x + a / 2) - at(A, x - a / 2); im[j * nx + i] = at(B, x + a / 2) - at(B, x - a / 2); }
+      }
+      return (fld = { key, re, im, nx, nz });
+    }
+    function scene(ctx, bx, y, bw, h, P, a, z, lm, W, wl, medName) {
+      const top = y + 46, H = h - 46, X = (x) => bx + ((x + W) / (2 * W)) * bw, col = SB.wl2rgbArr(wl);
+      const nx = Math.round(bw / 2), nz = Math.round(H / 2), f = field(a, z, lm, W, nx, nz), pxl = (lm / (2 * W)) * bw, pzl = (lm / z) * H, wave = Math.min(1, Math.max(0, (Math.min(pxl, pzl) - 4) / 4));
+      const c = document.createElement("canvas"); c.width = nx; c.height = nz; const g = c.getContext("2d"), im = g.createImageData(nx, nz), cp = Math.cos(phase), sp = Math.sin(phase);
+      const gain = new Float32Array(nz); for (let j = 0; j < nz; j++) { let m = 1e-9; for (let i = 0; i < nx; i++) { const q = f.re[j * nx + i] ** 2 + f.im[j * nx + i] ** 2; if (q > m) m = q; } gain[j] = Math.pow(Math.min(1, m), -0.65); }
+      for (let i = 0; i < nx * nz; i++) {
+        const R = f.re[i], M = f.im[i], I = R * R + M * M, e = R * cp + M * sp, v = Math.min(1, Math.pow(((1 - wave) * I + wave * (0.25 * I + 0.75 * (e > 0 ? 1.5 * e * e : 0))) * gain[(i / nx) | 0] / 1.5, 0.7)), t = v < 0.75 ? v / 0.75 : 1, u = v > 0.75 ? (v - 0.75) / 0.25 : 0;
+        im.data[4 * i] = 9 + (col[0] - 9) * t + (255 - col[0]) * u * 0.7; im.data[4 * i + 1] = 14 + (col[1] - 14) * t + (255 - col[1]) * u * 0.7; im.data[4 * i + 2] = 28 + (col[2] - 28) * t + (255 - col[2]) * u * 0.7; im.data[4 * i + 3] = 255;
+      }
+      g.putImageData(im, 0, 0); ctx.fillStyle = "#090e1c"; ctx.fillRect(bx, y, bw, h); ctx.drawImage(c, bx, top, bw, H);
+      // 들어오는 평면파의 마루
+      const gap = Math.min(16, Math.max(7, pzl || 9)), off = (((phase / (2 * Math.PI)) % 1) + 1) % 1; ctx.save(); ctx.beginPath(); ctx.rect(bx, y, bw, 31); ctx.clip(); ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},.75)`; ctx.lineWidth = 2;
+      for (let q = -1; q < 7; q++) { const yy = y + 31 - (q + 1 - off) * gap; ctx.beginPath(); ctx.moveTo(bx, yy); ctx.lineTo(bx + bw, yy); ctx.stroke(); } ctx.restore();
+      S.block(ctx, bx, y + 31, X(-a / 2) - bx, 15, "metal", { r: 0 }); S.block(ctx, X(a / 2), y + 31, bx + bw - X(a / 2), 15, "metal", { r: 0 });
+      ctx.save(); ctx.strokeStyle = P.warn; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); [-1, 1].forEach((q) => { ctx.beginPath(); ctx.moveTo(X((q * a) / 2), top); ctx.lineTo(X((q * a) / 2), y + h); ctx.stroke(); }); ctx.restore();
+      S.text(ctx, "금속 막", bx + 8, y + 39, { size: 11, weight: 700, color: S.isDark() ? "#eef3fb" : "#1d2636", baseline: "middle" });
+      const o = { size: 11.5, color: "#dbe6f7", halo: "rgba(5,10,22,.85)" };
+      S.text(ctx, medName, bx + 8, top + 8, { ...o, baseline: "top" }); S.text(ctx, "z = " + z.toFixed(1) + " µm 관측면", bx + 8, y + h - 7, { ...o, baseline: "bottom" });
+      S.text(ctx, "a = " + a.toFixed(1) + " µm", bx + bw - 8, top + 8, { ...o, align: "right", baseline: "top" });
+      ctx.strokeStyle = P.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, y + h); ctx.lineTo(bx + bw, y + h); ctx.stroke();
+      return wave > 0;
+    }
     function draw(ctx, w, h) {
       const P = SB.palette();
       const a = ga(), z = gz(), n = Number(med()), lm = gw() / 1000 / n, k = (2 * Math.PI) / lm;
@@ -855,19 +892,22 @@
       }
       const geo = [[-W, 0], [-a / 2, 0], [-a / 2, 1], [a / 2, 1], [a / 2, 0], [W, 0]];
       const yTop = Math.max(1.5, Imax * 1.08);
-      SB.chart(ctx, { x: 52, y: 16, w: w - 70, h: h - 62 }, {
+      const sh = Math.round(h * 0.54), mv = scene(ctx, 52, 6, w - 70, sh, P, a, z, lm, W, gw(), med() === "1" ? "공기" : med() === "1.6" ? "CF n = 1.6" : "Si n ≈ 4.1");
+      if (tick !== mv) tick = mv;
+      SB.chart(ctx, { x: 52, y: sh + 16, w: w - 70, h: h - sh - 62 }, {
         x: [-W, W], y: [0, yTop], xLabel: "관측면 위치 x (µm)", yLabel: "상대 세기 I/I₀",
         series: [{ data: data, color: P.accent, width: 2.2, fill: P.accent + "22" }, { data: geo, color: P.warn, width: 1.6, dash: [6, 4] }],
       });
-      text(ctx, "— 회절 계산", w - 22, 22, P.accent, "right", "top", font(11, true));
-      text(ctx, "- - 기하광학 그림자", w - 22, 38, P.warn, "right", "top", font(11, true));
+      text(ctx, "— 회절 계산", w - 22, sh + 20, P.accent, "right", "top", font(11, true));
+      text(ctx, "- - 기하광학 그림자", w - 22, sh + 36, P.warn, "right", "top", font(11, true));
       const NF = (a / 2) ** 2 / (lm * z);
       SB.stat("o-sl-nf", SB.fmt(NF, 3));
       SB.stat("o-sl-sp", spread.toFixed(2) + "<small> µm</small>");
       SB.stat("o-sl-in", ((100 * inE) / allE).toFixed(0) + "<small>%</small>");
       SB.stat("o-sl-v", NF > 10 ? "광선 근사 OK" : NF > 1 ? "프레넬 영역" : "회절 지배");
     }
-    cv = SB.canvas($("cv-slit"), draw, { aspect: 0.55, minHeight: 240, maxHeight: 380 });
+    cv = SB.canvas($("cv-slit"), draw, { height: (w) => (w < 460 ? 430 : 500) });
+    S.animate(cv, (dt) => { if (tick) phase += dt * 3; });
   })();
 
   /* =================================================== Sim 2: Fermat */

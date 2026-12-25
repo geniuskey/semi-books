@@ -189,7 +189,7 @@
         <div class="stat"><span class="k">측벽 각</span><span class="v" id="si-o-a">—</span></div>
         <div class="stat"><span class="k">상태</span><span class="v s" id="si-o-st">—</span></div>
       </div>
-      <div class="sim-note">해볼 것: ① SF₆, O₂ 0, 바이어스 0.3으로 깎는다. 마스크 아래가 둥글게 파여 언더컷이 10 nm를 넘는다. ② 바이어스를 1로 올리고 O₂를 1.3~1.5로 올린다. 측벽에 보호막이 쌓이고 바닥은 이온이 벗겨 내 언더컷이 3 nm 안팎으로 준다(점선은 바로 앞의 결과). ③ 바이어스를 0.3으로 되돌리고 O₂를 1.5로 둔다. 이번에는 바닥까지 보호막에 덮여 식각이 멈춘다. ④ Cl₂/HBr로 바꾼다. 손잡이 없이도 수직이다. (모델: ET.sim. SF₆ 레시피에서 O₂ 첨가는 보호막 전구체 유량, 바이어스는 이온 플럭스와 에너지 배수로 넣었다. 시간 80(SF₆), 70(Cl₂/HBr).)</div>
+      <div class="sim-note">페이지를 열면 지금 손잡이 값으로 끝까지 깎아 두고, 손잡이를 움직이면 다시 깎는다. 노란 화살표는 그 자리가 지금 깎이는 방향과 속도, 주황은 보호막이다(점은 깎임이 멈춘 자리). 오른쪽 막대는 트렌치 바닥과 옆벽을 따로 평균한 속도와 보호막 두께다. 해볼 것: ① SF₆, O₂ 0, 바이어스 0.3으로 깎는다. 화살표가 사방으로 비슷하다. 마스크 아래가 둥글게 파여 언더컷이 10 nm를 넘는다. ② 바이어스를 1로 올리고 O₂를 1.3~1.5로 올린다. 측벽에 보호막이 쌓이고 바닥은 이온이 벗겨 내 언더컷이 3 nm 안팎으로 준다(파란 선은 바로 앞의 결과). ③ 바이어스를 0.3으로 되돌리고 O₂를 1.5로 둔다. 이번에는 바닥까지 보호막에 덮여 식각이 멈춘다. ④ Cl₂/HBr로 바꾼다. 손잡이 없이도 수직이다. (모델: ET.sim. SF₆ 레시피에서 O₂ 첨가는 보호막 전구체 유량, 바이어스는 이온 플럭스와 에너지 배수로 넣었다. 시간 80(SF₆), 70(Cl₂/HBr).)</div>
     </div>
 
     <p>깎이는 속도만 보면 불소가 빠르다. 하지만 측벽 모양을 정하는 것은 "이온이 없을 때 무슨 일이 일어나는가"다. 불소는 이온이 없어도 깎고, 염소·브롬은 이온이 없으면 멈춘다. 이 차이 하나가 등방성과 이방성을 가른다. 실리콘 식각 속도의 온도 의존도 이 차이를 따른다. 불소 원자에 의한 실리콘의 자발 식각은 활성화 에너지가 약 0.1 eV로 작아 온도에 그다지 민감하지 않다(Flamm 외). 이온 강화 식각은 그보다 더 둔감하다.</p>
@@ -495,23 +495,79 @@
 
   /* ---------------------------------------------------------- 3. 실리콘 F 대 Cl */
   (function () {
-    const W = 64, HT = 100;
-    let s = null, run = null, prev = null;
-    const chem = EB.seg("si-chem", () => { stop(); build(); cv.redraw(); });
-    const O2 = EB.range("si-o2", (v) => v.toFixed(2), () => { if (!run) { build(); cv.redraw(); } });
-    const Bi = EB.range("si-b", (v) => v.toFixed(2), () => { if (!run) { build(); cv.redraw(); } });
+    const W = 64, HT = 100, SK = window.SimKit;
+    let s = null, run = null, prev = null, clock = 0.7, armed = true, timer = 0, avg = null;
+    const later = () => { armed = false; stop(); clearTimeout(timer); timer = setTimeout(go, 260); };
+    const chem = EB.seg("si-chem", later);
+    const O2 = EB.range("si-o2", (v) => v.toFixed(2), later);
+    const Bi = EB.range("si-b", (v) => v.toFixed(2), later);
     function recipe() {
       if (chem() === "cl") return ET.recipe("silicon");
       const b = Bi();
       return ET.recipe("sf6", { ion: { flux: b, energy: b, sigma: 3 + 3 * (1 - b) / 0.7 }, pol: { flux: O2() } });
     }
-    function build() { s = ET.sim({ width: W, height: HT, dx: 1, seed: 5 }); s.layer("si", 76).layer("ox", 10); s.open("ox", [[24, 40]]); s.setRecipe(recipe()); }
+    function build() { avg = null; s = ET.sim({ width: W, height: HT, dx: 1, seed: 5 }); s.layer("si", 76).layer("ox", 10); s.open("ox", [[24, 40]]); s.setRecipe(recipe()); }
     function stop() { if (run) run.stop(); run = null; }
+    // 단면을 전자현미경 사진처럼 입체로 칠한다(셀 값은 그대로, 가장자리만 매끈하게). s가 바뀐 때만 다시 칠한다
+    function relief(s, o) {
+      const k = o.k || 3, W = s.W, H = s.H, N = W * H, key = [s.t, s.steps, SK.isDark(), o.tag].join();
+      if (s._rel && s._relKey === key) return s._rel;
+      const occ = new Float32Array(N), bl = new Float32Array(N), tmp = new Float32Array(N), col = new Float32Array(N * 3), has = new Uint8Array(N), C = {}, film = ET.parseColor(o.film || "#e08a3c");
+      for (let c = 0; c < N; c++) { const m = s.mat[c]; if (!m) continue; occ[c] = s.phi[c]; has[c] = 1; const q = C[m] || (C[m] = ET.parseColor((o.colors && o.colors[ET.MAT[m].key]) || ET.matColor(ET.MAT[m].key))), f = Math.min(0.9, s.poly[c]); for (let i = 0; i < 3; i++) col[c * 3 + i] = q[i] + (film[i] - q[i]) * f; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 0; for (let d = -3; d <= 3; d++) v += occ[y * W + ((x + d) % W + W) % W]; tmp[y * W + x] = v / 7; }
+      for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) { let v = 0; for (let d = -3; d <= 3; d++) { const j = y + d; v += j < 0 ? 0 : tmp[Math.min(H - 1, j) * W + x]; } bl[y * W + x] = v / 7; }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = y * W + x; if (has[c]) continue; for (const [a, b] of [[0, 1], [-1, 0], [1, 0], [0, -1], [1, 1], [-1, 1]]) { const j = y + b; if (j < 0 || j >= H) continue; const e = j * W + ((x + a) % W + W) % W; if (s.mat[e]) { for (let i = 0; i < 3; i++) col[c * 3 + i] = col[e * 3 + i]; break; } } }
+      const cv = s._rel || document.createElement("canvas"); cv.width = W * k; cv.height = H * k;
+      const g = cv.getContext("2d"), im = g.createImageData(W * k, H * k), D = im.data;
+      for (let j = 0, p = 0; j < H * k; j++) {
+        const v = (j + 0.5) / k - 0.5, y0 = Math.max(0, Math.floor(v)), y1 = Math.min(H - 1, y0 + 1), fy = Math.max(0, v - y0), cy = Math.floor(j / k);
+        for (let i = 0; i < W * k; i++, p += 4) {
+          const u = (i + 0.5) / k - 0.5, x0 = Math.floor(u), fx = u - x0, a = (x0 + W) % W, b = (x0 + 1) % W;
+          const w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy, A = y0 * W, B = y1 * W;
+          const q = occ[A + a] * w0 + occ[A + b] * w1 + occ[B + a] * w2 + occ[B + b] * w3, al = Math.max(0, Math.min(1, (q - 0.5) * k * 0.8 + 0.5)); if (al <= 0) continue;
+          const z = bl[A + a] * w0 + bl[A + b] * w1 + bl[B + a] * w2 + bl[B + b] * w3, gx = (bl[A + b] - bl[A + a]) * (1 - fy) + (bl[B + b] - bl[B + a]) * fy, gy = (bl[B + a] - bl[A + a]) * (1 - fx) + (bl[B + b] - bl[A + b]) * fx;
+          const edge = Math.max(0, Math.min(1, (1 - z) * 2)), rim = q < 0.86 && z < 0.8 ? 0.3 : 0, sh = 0.86 + edge * (1.7 * gy + 0.7 * gx) + rim + 0.05 * (((i * 7919 + j * 104729 + i * j * 31) % 97) / 97 - 0.5), c = (cy * W + Math.floor(i / k)) * 3;
+          D[p] = col[c] * sh + rim * 60; D[p + 1] = col[c + 1] * sh + rim * 60; D[p + 2] = col[c + 2] * sh + rim * 60; D[p + 3] = 255 * al;
+        }
+      }
+      g.putImageData(im, 0, 0); s._rel = cv; s._relKey = key; return cv;
+    }
+    // 지금 이 단면에서 자리마다 깎이는 속도: 복사본으로 12걸음을 날려 셀마다 평균한다(s는 건드리지 않는다)
+    function local() {
+      if (avg && avg.t === s.t) return avg;
+      if (run && avg && s.steps - avg.steps < 14) return avg;
+      const q = ET.sim({ width: W, height: HT, dx: 1, seed: 9 }), st = s.save(), R = new Float32Array(W * HT), n = 12; q.setRecipe(s.recipe); q.marks = s.marks;
+      for (let i = 0; i < n; i++) { q.load(st); q.step(0.002); q.flux.cells.forEach((c, j) => { R[c] += q.flux.rate[j] / ET.R0 / n; }); }
+      const top = s.marks.siTop, sum = { b: [0, 0, 0], w: [0, 0, 0] }, pts = [];
+      for (let c = 0; c < W * HT; c++) {
+        const x = c % W, y = (c / W) | 0; if (y < top || !s.mat[c] || s.mat[c] === ET.MI.cfx) continue;
+        const open = !s.occ(x - 1, y) || !s.occ(x + 1, y) || !s.occ(x, y - 1) || !s.occ(x, y + 1) || R[c] > 0; if (!open) continue;
+        const nn = s.normal(x, y); let v = 0, k = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const j = y + b; if (j < top || j >= HT) continue; const e = j * W + ((x + a) % W + W) % W; if (R[e] > 0 || s.mat[e] && !s.occ(x + a, j - 1)) { v += R[e]; k++; } } v = k ? v / k : 0;
+        const g = nn[1] < -0.8 ? sum.b : Math.abs(nn[0]) > 0.8 ? sum.w : null; if (g) { g[0]++; g[1] += R[c]; g[2] += Math.min(3, s.poly[c]); }
+        pts.push([x + 0.5, y + 0.5, nn[0], nn[1], v]);
+      }
+      const M = (g) => (g[0] ? [g[1] / g[0], g[2] / g[0]] : [0, 0]);
+      avg = { t: s.t, steps: s.steps, pts, bottom: M(sum.b), wall: M(sum.w) }; return avg;
+    }
     const cv = EB.canvas("#si-cv", (ctx, w, h) => {
       const P = EB.palette();
       if (!s) build();
-      const v = ET.draw(ctx, { x: 10, y: 8, w: w - 20, h: h - 16 }, s, { x0: -16, x1: W + 16, keepAspect: true, history: true, outline: P.axis, outlineWidth: 1 });
-      if (prev) ghost(ctx, v, prev, 1, P.accent2);
+      const nar = w < 460, sw = nar ? w - 12 : Math.round(w * 0.63), sh = nar ? 350 : h - 12, x0 = 6, y0 = 6, k = Math.min(sw / 84, (sh + 26) / HT), top = y0 + sh - HT * k, X = (n) => x0 + sw / 2 + (n - 32) * k, Y = (n) => top + n * k, D = s.marks.siTop;
+      SK.stage(ctx, x0, y0, sw, sh, "vacuum"); ctx.save(); SK.rrect(ctx, x0, y0, sw, sh, 10); ctx.clip();
+      const gl = ctx.createLinearGradient(0, y0, 0, y0 + 80); gl.addColorStop(0, chem() === "cl" ? "rgba(200,140,255,.36)" : "rgba(90,235,220,.3)"); gl.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = gl; ctx.fillRect(x0, y0, sw, 80);
+      const im = relief(s, { k: 5, colors: { si: "#8290ad" }, film: "#f0a04a" });
+      for (let q = -1; q <= 1; q++) ctx.drawImage(im, X(q * W) - 0.3, Y(0), W * k + 0.6, HT * k);
+      const line = (seg, y1) => { ctx.beginPath(); for (let q = -1; q <= 1; q++) for (let z = 0; z < seg.length; z += 4) { if (seg[z + 1] > HT - 1 || seg[z + 1] < y1) continue; ctx.moveTo(X(q * W + seg[z]), Y(seg[z + 1])); ctx.lineTo(X(q * W + seg[z + 2]), Y(seg[z + 3])); } ctx.stroke(); };
+      ctx.lineWidth = 1; s.snaps.forEach((sn, i) => { ctx.strokeStyle = "rgba(205,224,255," + (0.16 + 0.22 * i / s.snaps.length) + ")"; line(sn.seg, D - 1); });
+      if (prev) { ctx.strokeStyle = "#7cc4ff"; ctx.lineWidth = 2; line(prev, D - 1); }
+      // 표면 화살표: 방향은 파고드는 쪽, 길이는 그 자리의 식각 속도
+      const A = local(), mid = 0.5 + 0.5 * Math.sin(clock * 2.6), done = []; let any = 0;
+      if (s.t > 0) A.pts.forEach((q) => {
+        if (q[0] < 4 || q[0] > 60) return; const L = q[4] * 36; if (done.some((d) => Math.hypot(d[0] - q[0], d[1] - q[1]) < 4.6)) return; done.push(q);
+        const ax = X(q[0]) + q[2] * 3, ay = Y(q[1]) + q[3] * 3; if (L < 2.2) { ctx.fillStyle = "#f0a04a"; ctx.beginPath(); ctx.arc(ax, ay, 2, 0, 7); ctx.fill(); return; }
+        any++; SK.arrow(ctx, ax, ay, ax - q[2] * (L + 5 + 2 * mid), ay - q[3] * (L + 5 + 2 * mid), { color: "#ffe27a", width: 2.6, head: 8 });
+      });
+      ctx.restore();
       const m = ET.measure(s, { x: 32, target: "si", mask: "ox" });
       const fl = s.t > 0;
       EB.stat("si-o-d", fl ? f1(m.depth) + "<small>nm</small>" : "—");
@@ -526,14 +582,34 @@
         else st = sp("수직에 가깝다", "ok-t");
       }
       EB.stat("si-o-st", st);
-    }, { aspect: 0.8, minHeight: 260, maxHeight: 400 });
-    $("si-go").addEventListener("click", () => {
+      SK.text(ctx, "t = " + s.t.toFixed(0), x0 + 12, y0 + 17, { size: 14, weight: 750, color: "#fff", halo: "rgba(8,12,26,.75)", align: "left", baseline: "middle" });
+      SK.text(ctx, "노란 화살표 = 지금 깎이는 방향과 속도", x0 + sw / 2, y0 + sh - 14, { size: 11.5, weight: 650, color: "#ffe9a3", halo: "rgba(20,26,44,.85)", align: "center", baseline: "middle" });
+      if (prev) SK.text(ctx, "파란 선: 바로 앞", x0 + sw - 12, y0 + 17, { size: 11.5, weight: 650, color: "#9fd4ff", halo: "rgba(8,12,26,.75)", align: "right", baseline: "middle" });
+      // 바닥과 옆벽의 저울: 속도와 보호막 두께
+      const bx = nar ? 6 : x0 + sw + 16, bw = nar ? (w - 28) / 2 : w - bx - 8, by = nar ? y0 + sh + 26 : 26, col = (x, y, title, unit, v, mx, c, fix) => {
+        SK.text(ctx, title, x, y, { size: 12.5, weight: 700, color: P.text, align: "left", baseline: "middle" }); SK.text(ctx, unit, x, y + 16, { size: 11, color: P.dim, align: "left", baseline: "middle" });
+        [["바닥", v[0]], ["옆벽", v[1]]].forEach((q, i) => { const yy = y + 34 + i * 30, L = bw - 34 - 38; SK.text(ctx, q[0], x, yy + 10, { size: 12, weight: 600, color: P.dim, align: "left", baseline: "middle" }); SK.rrect(ctx, x + 32, yy, L, 20, 4); ctx.fillStyle = SK.alpha(P.dim, 0.13); ctx.fill(); const u = SK.clamp(q[1] / mx, 0, 1) * L; if (u > 1) { SK.rrect(ctx, x + 32, yy, Math.max(3, u), 20, 4); ctx.fillStyle = c; ctx.fill(); } SK.text(ctx, q[1].toFixed(fix), x + 32 + L + 6, yy + 10, { size: 12, weight: 650, color: P.text, align: "left", baseline: "middle" }); });
+      };
+      const B = fl ? [A.bottom, A.wall] : [[0, 0], [0, 0]];
+      col(bx, by, "깎이는 속도", "nm / 시간", [B[0][0], B[1][0]], 1, SK.isDark() ? "#e9c34d" : "#d79a12", 2);
+      col(nar ? bx + bw + 16 : bx, nar ? by : by + 128, "보호막 두께", "nm", [B[0][1], B[1][1]], 3, "#d98436", 1);
+      const ratio = B[1][0] > 0.004 ? B[0][0] / B[1][0] : Infinity, ry = nar ? by + 116 : by + 262, blocked = fl && B[0][0] < 0.05;
+      if (fl) { SK.text(ctx, "바닥 ÷ 옆벽", bx, ry, { size: 12, weight: 600, color: P.dim, align: "left", baseline: "middle" });
+        SK.text(ctx, blocked ? "둘 다 멈춤" : isFinite(ratio) ? "×" + ratio.toFixed(ratio < 10 ? 1 : 0) : "옆벽은 멈춤", nar ? bx + 80 : bx, nar ? ry : ry + 25, { size: 21, weight: 800, color: blocked ? P.bad : ratio > 2.5 ? P.ok : P.warn, align: "left", baseline: "middle" });
+        SK.text(ctx, blocked ? "보호막이 바닥까지 덮었다" : ratio > 10 ? "아래로만 판다" : ratio > 2.5 ? "주로 아래로 판다" : "옆으로도 판다", nar ? w - 8 : bx, nar ? ry : ry + 50, { size: 12, weight: 600, color: P.dim, align: nar ? "right" : "left", baseline: "middle" }); }
+    }, { height: (w) => (w < 460 ? 520 : 400) });
+    function go() {
+      armed = false; clearTimeout(timer);
+      const T0 = chem() === "cl" ? 70 : 80;
       if (s && s.t > 0) prev = ET.contour(s);
       stop(); build();
-      const T = chem() === "cl" ? 70 : 80;
-      run = ET.runAsync(s, T, { budget: 12, snapEvery: T / 8, onFrame: () => cv.redraw(), onDone: () => { run = null; cv.redraw(); } });
-    });
-    $("si-re").addEventListener("click", () => { stop(); prev = null; build(); cv.redraw(); });
+      run = ET.runAsync(s, T0, { budget: 12, snapEvery: T0 / 8, onFrame: () => cv.redraw(), onDone: () => { run = null; cv.redraw(); } });
+    }
+    $("si-go").addEventListener("click", go);
+    $("si-re").addEventListener("click", () => { armed = false; clearTimeout(timer); stop(); prev = null; build(); cv.redraw(); });
+    // 화면 가까이 오면 한 번 스스로 깎아 둔다(처음부터 결과가 보이게)
+    new IntersectionObserver((e, io) => { if (e[0].isIntersecting) { io.disconnect(); if (armed) go(); } }, { rootMargin: "700px" }).observe($("si-cv"));
+    SK.animate(cv, (dt) => { clock += dt; });
   })();
 
   /* ---------------------------------------------------------- 4. F/C 지도 */

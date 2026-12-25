@@ -262,7 +262,7 @@
         <div class="stat"><span class="k">시간 tω_pe</span><span class="v" id="cy-t">—</span></div>
         <div class="stat"><span class="k">전체 에너지</span><span class="v" id="cy-e">—</span></div>
       </div>
-      <div class="sim-note">주기 경계, 정규화 단위(ω_pe = 1, 이온은 균일한 양전하 바탕), Δt = 0.3. 위: 입자(점, 화살표 = 속도)와 격자점, 막대 = 할당된 전하 밀도 ρ_j. 아래: 전위 φ_j(선)와 전기장 E_j(점선). 한 번 누를 때마다 할당 → 장 풀이 → 보간(입자 위 화살표 = 힘) → 밀기 → 충돌(주황 테두리 = 이번에 충돌한 입자, 속도 방향이 무작위로 바뀜) 순서로 진행한다.</div>
+      <div class="sim-note">주기 경계, 정규화 단위(ω_pe = 1, 이온은 균일한 양전하 바탕), Δt = 0.3. 네 층은 같은 격자 눈금(맨 아래 숫자)을 쓴다. 맨 위: 입자(점, 화살표 = 속도), 그 아래: 할당된 전하 밀도 ρ_j(주황 = 양, 파랑 = 음), 전위 φ_j(실선)와 전기장 E_j(점선), 맨 아래: 위상 공간의 입자 위치와 속도. 노란 테두리가 지금 단계가 만지는 층이다. 첫 화면은 한 사이클을 마친 상태이며, 한 번 누를 때마다 할당(선 굵기 = 두 격자점에 나누는 비율) → 장 풀이 → 보간(노란 화살표 = 힘) → 밀기 → 충돌(주황 = 이번에 충돌한 입자, 속도 방향이 무작위로 바뀜) 순서로 진행한다.</div>
     </div>
 
     <h3>안정 조건: 무엇을 풀어야 하나</h3>
@@ -787,13 +787,16 @@
     if (!$("cy-cv")) return;
     const NG = 8, L = 8, NP = 12, dt = 0.3, wq = L / NP;
     const STG = ["① 전하 할당", "② 장 풀이", "③ 보간", "④ 입자 밀기", "⑤ 충돌(MCC)"];
-    let x, v, rho, E, phi, Ep, stage, t, hit, r;
+    let x, v, rho, E, phi, Ep, stage, t, hit, r, xs = null, vs = null, xp0 = [], vp0 = [], an = 1;
+    const S = SimKit, SHORT = ["할당", "장 풀이", "보간", "밀기", "충돌"];
     const gnu = PB.range("cy-nu", (q) => q.toFixed(2));
     function init() {
       r = rng(4); x = []; v = []; Ep = new Array(NP).fill(0); hit = [];
       for (let p = 0; p < NP; p++) { const x0 = (p + 0.5) * L / NP; x.push((x0 + 0.5 * Math.sin(2 * Math.PI * x0 / L) + L) % L); v.push(0.25 * gauss(r)); }
-      rho = new Array(NG).fill(0); E = new Array(NG).fill(0); phi = new Array(NG).fill(0); stage = -1; t = 0;
-      txt("‘다음 단계’를 누르면 한 사이클을 단계별로 진행한다.");
+      rho = new Array(NG).fill(0); E = new Array(NG).fill(0); phi = new Array(NG).fill(0); stage = -1; t = 0; xp0 = x.slice(); vp0 = v.slice(); an = 1;
+      // 첫 화면이 비지 않도록 한 사이클을 먼저 돌려 둔다
+      for (let k = 0; k < 5; k++) advance();
+      an = 1; txt("한 사이클을 마친 상태다. ‘다음 단계’를 누르면 다음 사이클을 단계별로 진행한다.");
       cv && cv.redraw();
     }
     function txt(s) { $("cy-txt").textContent = s; }
@@ -812,43 +815,58 @@
     }
     function energy() { let k = 0, f = 0; v.forEach((q) => (k += 0.5 * wq * q * q)); E.forEach((q) => (f += 0.5 * q * q)); return k + f; }
     function advance() {
-      stage = (stage + 1) % 5; hit = [];
+      stage = (stage + 1) % 5; hit = []; xp0 = x.slice(); vp0 = v.slice(); an = 0;
       if (stage === 0) { weight(); txt("각 입자의 전하를 이웃 두 격자점에 거리에 따라 선형으로(가까운 점에 더 많이) 나눈다(CIC). ρ = [" + rho.map((q) => q.toFixed(2)).join(", ") + "] (이온 바탕 +1 포함)"); }
       else if (stage === 1) { field(); txt("격자에서 dE/dx = ρ(가우스 법칙)를 적분하고 평균을 빼 주기 경계 장을 얻는다. E = [" + E.map((q) => q.toFixed(2)).join(", ") + "]"); }
       else if (stage === 2) { x.forEach((xp, p) => { const j = Math.floor(xp), f = xp - j; Ep[p] = E[j % NG] * (1 - f) + E[(j + 1) % NG] * f; }); txt("같은 CIC 가중치로 격자 장을 입자 위치로 보간한다. 화살표는 전자에 걸리는 힘 −eE(전자는 장의 반대 방향)."); }
       else if (stage === 3) { for (let p = 0; p < NP; p++) { v[p] += -Ep[p] * dt; x[p] = ((x[p] + v[p] * dt) % L + L) % L; } t += dt; txt("립프로그: v ← v − E·Δt, x ← x + v·Δt (정규화 q/m = −1, Δt = 0.3). 경계를 넘은 입자는 반대편으로 들어온다."); }
       else { const P = 1 - Math.exp(-gnu() * dt); for (let p = 0; p < NP; p++) if (r() < P) { v[p] = (r() < 0.5 ? -1 : 1) * Math.abs(v[p]); hit.push(p); } txt("각 입자가 확률 P = 1 − exp(−νΔt) = " + P.toFixed(3) + "로 무거운 중성과 탄성 충돌: 속력은 그대로, 방향은 무작위. 이번 단계 충돌 " + hit.length + "개."); }
       PB.stat("cy-st", STG[stage]); PB.stat("cy-t", t.toFixed(1)); PB.stat("cy-e", stage >= 1 ? energy().toFixed(4) : "—");
-      cv.redraw();
+      cv && cv.redraw();
     }
     $("cy-step").addEventListener("click", advance);
     $("cy-reset").addEventListener("click", init);
     let acc = 0;
-    const loop = PB.loop($("cy-cv"), (d) => { if (!$("cy-auto").checked) return; acc += d; if (acc > 0.9) { acc = 0; advance(); } });
-    const cv = PB.canvas($("cy-cv"), (ctx, w, h) => {
+    let cv = null;
+    const loop = PB.loop($("cy-cv"), (d) => { if (an < 1) { an = Math.min(1, an + d * 1.8); cv.redraw(); } if (!$("cy-auto").checked) return; acc += d; if (acc > 0.9) { acc = 0; advance(); } });
+    // 네 층(입자·전하·장·위상 공간)을 같은 x 눈금에 쌓고, 지금 단계가 만지는 층을 밝힌다
+    cv = PB.canvas($("cy-cv"), (ctx, w, h) => {
       if (!x) return;
-      const P = PB.palette(), x0 = 40, ww = w - 70, X = (q) => x0 + q / L * ww;
-      const yA = h * 0.36, h1 = Math.round(h * 0.55);
-      ctx.strokeStyle = P.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0, yA); ctx.lineTo(x0 + ww, yA); ctx.stroke();
-      ctx.font = "11px sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = P.dim;
-      for (let j = 0; j <= NG; j++) { ctx.strokeStyle = P.grid; ctx.beginPath(); ctx.moveTo(X(j), 10); ctx.lineTo(X(j), h1 - 10); ctx.stroke(); if (j < NG) ctx.fillText("j=" + j, X(j), h1 - 2); }
-      if (stage >= 0) rho.forEach((q, j) => { ctx.fillStyle = alpha(q >= 0 ? P.ion : P.electron, 0.45); const bh = clamp(q, -1.5, 1.5) * h * 0.1; ctx.fillRect(X(j) - 8, yA - Math.max(bh, 0), 16, Math.abs(bh)); });
-      x.forEach((xp, p) => {
-        const px = X(xp), py = yA + 22;
-        if (stage === 0) { const j = Math.floor(xp); ctx.strokeStyle = alpha(P.electron, 0.4); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(X(j), yA); ctx.moveTo(px, py); ctx.lineTo(X(j + 1), yA); ctx.stroke(); }
-        ctx.fillStyle = P.electron; ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill();
-        if (hit.indexOf(p) >= 0) { ctx.strokeStyle = P.warn; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(px, py, 8, 0, 7); ctx.stroke(); ctx.lineWidth = 1; }
-        ctx.strokeStyle = P.electron; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(px, py + 12); ctx.lineTo(px + v[p] * 40, py + 12); ctx.stroke();
-        if (stage === 2) { ctx.strokeStyle = P.warn; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, py - 10); ctx.lineTo(px - Ep[p] * 60, py - 10); ctx.stroke(); }
-        ctx.lineWidth = 1;
-      });
-      if (stage >= 1 || stage === -1) {
-        const ph = [], ee = []; for (let j = 0; j <= NG; j++) { ph.push([j, phi[j % NG]]); ee.push([j, E[j % NG]]); }
-        const lim = Math.max(0.3, ...phi.map(Math.abs), ...E.map(Math.abs)) * 1.2;
-        PB.chart(ctx, { x: x0, y: h1 + 8, w: ww, h: h - h1 - 46 }, { x: [0, L], y: [-lim, lim], xLabel: "x (격자 단위)", series: [{ data: ph, color: P.accent, width: 2.2 }, { data: ee, color: P.accent2, width: 1.8, dash: [5, 4] }], yFmt: (q) => q.toFixed(1) });
-        ctx.fillStyle = P.accent; ctx.textAlign = "left"; ctx.fillText("φ_j", x0 + 6, h1 + 20); ctx.fillStyle = P.accent2; ctx.fillText("E_j", x0 + 40, h1 + 20);
+      const P = PB.palette(), nar = w < 460, x0 = 52, ww = w - x0 - 30, X = (q) => x0 + q / L * ww, k = an * an * (3 - 2 * an), lite = "#c5d1ea";
+      // 단계 띠
+      const sw = (w - 16) / 5; SHORT.forEach((s, i) => { const on = i === stage, xx = 8 + i * sw; ctx.beginPath(); ctx.moveTo(xx, 8); ctx.lineTo(xx + sw - 9, 8); ctx.lineTo(xx + sw - 1, 21); ctx.lineTo(xx + sw - 9, 34); ctx.lineTo(xx, 34); if (i) ctx.lineTo(xx + 7, 21); ctx.closePath(); ctx.fillStyle = on ? P.accent : P.grid; ctx.fill(); S.text(ctx, nar ? s : (i + 1) + " " + s, xx + sw / 2, 21, { size: nar ? 11 : 12, weight: on ? 750 : 550, color: on ? (S.isDark() ? "#150a20" : "#ffffff") : P.dim, align: "center", baseline: "middle" }); });
+      const top = 46, gap = 10, H = h - top - 26, hA = H * 0.25, hB = H * 0.18, hC = H * 0.26, hD = H - hA - hB - hC - 3 * gap, yA = top, yB = yA + hA + gap, yC = yB + hB + gap, yD = yC + hC + gap;
+      const card = (y, hh, on, s) => { S.stage(ctx, 8, y, w - 16, hh, "vacuum"); if (on) { ctx.strokeStyle = "#ffc14d"; ctx.lineWidth = 2; S.rrect(ctx, 8, y, w - 16, hh, 10); ctx.stroke(); } S.text(ctx, s, 16, y + 7, { size: 11.5, weight: 650, color: on ? "#ffd98a" : lite, align: "left", baseline: "top", halo: "#0b1222" }); };
+      card(yA, hA, stage === 0 || stage === 2 || stage === 3 || stage === 4, "입자: 전자 12개"); card(yB, hB, stage === 0, "격자 전하 ρ_j"); card(yC, hC, stage === 1 || stage === 2, "전위 φ_j · 장 E_j"); card(yD, hD, stage === 3 || stage === 4, "위상 공간 (x, v)");
+      ctx.strokeStyle = "rgba(143,176,230,.22)"; ctx.lineWidth = 1; for (let j = 0; j <= NG; j++) { ctx.beginPath(); ctx.moveTo(X(j), yA + 22); ctx.lineTo(X(j), h - 26); ctx.stroke(); S.text(ctx, String(j % NG), X(j), h - 13, { size: 11, color: P.dim, align: "center", baseline: "middle" }); }
+      // ρ 막대
+      const zB = yB + hB * 0.52, sB = hB * 0.36, bw = Math.min(22, ww / NG * 0.42);
+      ctx.strokeStyle = "rgba(200,215,245,.5)"; ctx.beginPath(); ctx.moveTo(x0, zB); ctx.lineTo(x0 + ww, zB); ctx.stroke();
+      for (let j = 0; j <= NG; j++) { const q = rho[j % NG], b = clamp(q, -1.2, 1.2) * sB * (stage === 0 ? k : 1); ctx.fillStyle = q >= 0 ? "#ffb066" : "#7fb2ff"; ctx.fillRect(X(j) - bw / 2, zB - Math.max(b, 0), bw, Math.max(1, Math.abs(b))); }
+      // φ, E
+      const lim = Math.max(0.3, ...phi.map(Math.abs), ...E.map(Math.abs)) * 1.15, zC = yC + hC * 0.6, YC = (q) => zC - q / lim * hC * 0.32, aC = stage === 1 ? 0.25 + 0.75 * k : 1;
+      ctx.strokeStyle = "rgba(200,215,245,.35)"; ctx.beginPath(); ctx.moveTo(x0, zC); ctx.lineTo(x0 + ww, zC); ctx.stroke();
+      [[phi, "#c58bff", []], [E, "#5fd0a0", [5, 4]]].forEach(([a, c, d]) => { ctx.globalAlpha = aC; ctx.strokeStyle = c; ctx.lineWidth = 2.2; ctx.setLineDash(d); ctx.beginPath(); for (let j = 0; j <= NG; j++) { const yy = YC(a[j % NG]); j ? ctx.lineTo(X(j), yy) : ctx.moveTo(X(j), yy); } ctx.stroke(); ctx.setLineDash([]); for (let j = 0; j <= NG; j++) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(X(j), YC(a[j % NG]), 3, 0, 7); ctx.fill(); } ctx.globalAlpha = 1; });
+      S.text(ctx, "φ", w - 34, yC + 7, { size: 12, weight: 750, color: "#c58bff", align: "right", baseline: "top" }); S.text(ctx, "E", w - 18, yC + 7, { size: 12, weight: 750, color: "#5fd0a0", align: "right", baseline: "top" });
+      [lim / 1.15, -lim / 1.15].forEach((q) => S.text(ctx, q.toFixed(1), x0 - 8, YC(q), { size: 11, color: lite, align: "right", baseline: "middle" }));
+      // 입자: 밀기 단계에서는 이전 위치에서 새 위치로 옮겨 간다
+      const pos = (p) => { let a = xp0[p], b = x[p]; if (stage !== 3) return b; if (b - a > L / 2) a += L; if (a - b > L / 2) a -= L; return ((a + (b - a) * k) % L + L) % L; };
+      const vel = (p) => (stage >= 3 ? vp0[p] + (v[p] - vp0[p]) * k : v[p]), yp = yA + hA * 0.62, vmax = Math.max(0.8, ...v.map(Math.abs), ...vp0.map(Math.abs)) * 1.15;
+      const zD = yD + hD * 0.6, YD = (q) => zD - q / vmax * hD * 0.32;
+      ctx.strokeStyle = "rgba(200,215,245,.35)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0, zD); ctx.lineTo(x0 + ww, zD); ctx.stroke();
+      [vmax / 1.15, 0, -vmax / 1.15].forEach((q) => S.text(ctx, q.toFixed(1), x0 - 8, YD(q), { size: 11, color: lite, align: "right", baseline: "middle" }));
+      for (let p = 0; p < NP; p++) {
+        const xx = pos(p), px = X(xx), py = yp + (p % 2 ? 7 : -7), vv = vel(p), was = hit.indexOf(p) >= 0;
+        if (stage === 0) { const j = Math.floor(xx), f = xx - j; [[j, 1 - f], [j + 1, f]].forEach(([g, wt]) => { ctx.strokeStyle = "rgba(127,178,255," + (0.25 + 0.6 * wt) + ")"; ctx.lineWidth = 0.6 + 3.2 * wt; ctx.beginPath(); ctx.moveTo(px, py + 5); ctx.lineTo(px + (X(g) - px) * k, py + 5 + (yB + 3 - py - 5) * k); ctx.stroke(); }); }
+        if (stage === 2) { ctx.strokeStyle = "rgba(95,208,160,.4)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(px, yC + 4); ctx.lineTo(px, yC + 4 + (py + 6 - yC - 4) * k); ctx.stroke(); ctx.setLineDash([]); const f = -Ep[p] * 60 * k; if (Math.abs(f) > 3) S.arrow(ctx, px, py - 13, px + f, py - 13, { color: "#ffc14d", width: 2.4, head: 6 }); }
+        else if (Math.abs(vv) > 0.03) S.arrow(ctx, px, py, px + clamp(vv * 40, -70, 70), py, { color: "rgba(159,198,255,.9)", width: 1.8, head: 5 });
+        if (was) S.glow(ctx, px, py, 16, "#ff8a4d", 0.9);
+        S.ball(ctx, px, py, 5.4, was ? "#ff9a5a" : "#7fb2ff");
+        if (stage >= 3) { ctx.strokeStyle = was ? "rgba(255,154,90,.8)" : "rgba(127,178,255,.45)"; ctx.lineWidth = 1.4; ctx.beginPath(); const dx = Math.abs(xx - xp0[p]) > L / 2 ? 0 : 1; if (dx) { ctx.moveTo(X(xp0[p]), YD(vp0[p])); ctx.lineTo(px, YD(vv)); ctx.stroke(); } }
+        S.ball(ctx, px, YD(vv), 3.6, was ? "#ff9a5a" : "#7fb2ff");
       }
-    }, { aspect: 0.62, maxHeight: 420, minHeight: 320 });
+      S.text(ctx, stage === 2 ? "화살표 = 힘 −eE" : "화살표 = 속도", w - 18, yA + 7, { size: 11.5, color: stage === 2 ? "#ffc14d" : lite, align: "right", baseline: "top", halo: "#0b1222" });
+    }, { height: (w) => (w < 460 ? 520 : 510) });
     init();
     loop.start();
   })();

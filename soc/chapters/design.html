@@ -185,7 +185,7 @@
         <div class="stat"><span class="k">투입 노력</span><span class="v" id="cg-eff">—</span></div>
         <div class="stat"><span class="k">남은 구멍</span><span class="v" id="cg-hole">—</span></div>
       </div>
-      <div class="sim-note">오른쪽(좁은 화면에서는 위쪽) 격자의 칸 256개가 커버리지 항목이다. 칸이 진할수록 랜덤 테스트 한 번에 걸릴 확률이 낮은 드문 상황이다(확률은 약 1/5에서 1/1,000,000까지 흩어 놓았다). 숨은 버그 15개는 드문 칸에 더 자주 숨어 있고, 그 칸이 처음 실행될 때 발견된다(✕). 노력의 단위는 "랜덤 테스트 1개를 돌리고 분석하는 시간"이다. 방향성 테스트는 남은 구멍 중 가장 어려운 칸을 사람이 직접 겨냥해 쓰는 테스트로, 하나에 30단위가 든다. 제약 조건을 다듬으면 드문 칸의 확률이 오르지만, 다듬는 데 엔지니어 시간이 든다.</div>
+      <div class="sim-note">점 256개가 커버리지 항목이고, 깊이는 랜덤 테스트 한 번에 걸릴 확률이다(약 1/5에서 1/1,000,000까지 흩어 놓았다). 랜덤 테스트는 비처럼 대부분 얕은 곳에 떨어지고, 초록 점선은 지금까지 돌린 개수만큼 던졌을 때 63% 확률로 한 번은 걸리는 깊이다. 방향성 테스트는 가장 깊은 점까지 곧장 뚫는 노란 시추공이다. 처음에는 랜덤 300개를 돌린 상태로 연다. 숨은 버그 15개는 드문 항목에 더 자주 숨어 있고, 그 항목이 처음 실행될 때 발견된다(✕). 노력의 단위는 "랜덤 테스트 1개를 돌리고 분석하는 시간"이다. 방향성 테스트는 남은 구멍 중 가장 어려운 항목을 사람이 직접 겨냥해 쓰는 테스트로, 하나에 30단위가 든다. 제약 조건을 다듬으면 드문 항목의 확률이 올라 점들이 얕은 쪽으로 떠오르지만, 다듬는 데 엔지니어 시간이 든다.</div>
     </div>
     <p>몇 번 눌러 보면 패턴이 보인다. 처음 500개 테스트로 커버리지가 77% 안팎까지 금세 차지만, 테스트를 열 배(5,000개)로 늘려도 10%포인트쯤, 거기서 다시 열 배로 늘려도 4%포인트쯤밖에 오르지 않는다. 남은 칸은 랜덤으로는 좀처럼 걸리지 않는 <span class="term">커버리지 구멍</span><span class="en">(Coverage hole)</span>이고, 하필 버그는 그런 곳에 숨어 있다. 마지막 몇 %는 제약 조건을 고치거나 사람이 직접 겨냥한 방향성 테스트, 또는 수학적으로 모든 경우를 따지는 <span class="term">형식 검증</span><span class="en">(Formal verification)</span>으로 메운다. 시뮬레이션이 너무 느리면 설계를 FPGA나 전용 <span class="term">에뮬레이터</span>에 올려 수천 배 빠르게 돌리며 실제 운영체제를 부팅해 본다.</p>
     <div class="predict"><strong>커버리지 100%면 버그가 없을까?</strong>
@@ -762,55 +762,81 @@
 
   /* ---------------------------------------------------------------- 5. 커버리지 */
   (function () {
-    var N = 256, bins = [], hist = [], eff = 0, bias = 0, paid = 0, NB = 15;
+    var N = 256, bins = [], hist = [], eff = 0, bias = 0, paid = 0, NB = 15, nRand = 0, rnd = SB.rng(5);
     function init() {
       var rng = SB.rng(17); bins = [];
       for (var i = 0; i < N; i++) { var r = rng(), u = r < 0.62 ? -0.7 - rng() * 1.0 : r < 0.9 ? -2 - rng() * 1.5 : -4.5 - rng() * 1.5; bins.push({ p: Math.pow(10, u), cov: false, bug: false, found: false }); }
       // 버그: 드문 칸일수록 숨기 쉽다
       var placed = 0;
       while (placed < NB) { var k = Math.floor(rng() * N), wgt = Math.pow(-Math.log10(bins[k].p) / 6, 2); if (!bins[k].bug && rng() < wgt) { bins[k].bug = true; placed++; } }
-      eff = 0; paid = bias; hist = [[0, 0, 0]];
+      eff = 0; paid = bias; hist = [[0, 0, 0]]; nRand = 0; fresh = {}; drops = [];
     }
     function pe(p) { return Math.pow(p, 1 - 0.5 * bias); }
     function stats() { var c = 0, f = 0; bins.forEach(function (b) { if (b.cov) c++; if (b.found) f++; }); return { c: c, f: f }; }
     function push() { var s = stats(); hist.push([eff, s.c / N * 100, s.f / NB * 100]); }
     function run(n) {
-      var steps = 25, ch = n / steps;
+      var steps = 25, ch = n / steps, was = bins.map(function (b) { return b.cov; });
       for (var k = 0; k < steps; k++) {
-        bins.forEach(function (b) { if (b.cov) return; var q = 1 - Math.pow(1 - pe(b.p), ch); if (Math.random() < q) { b.cov = true; if (b.bug) b.found = true; } });
+        bins.forEach(function (b) { if (b.cov) return; var q = 1 - Math.pow(1 - pe(b.p), ch); if (rnd() < q) { b.cov = true; if (b.bug) b.found = true; } });
         eff += ch; push();
       }
+      nRand += n; fresh = {}; bins.forEach(function (b, i) { if (b.cov && !was[i]) fresh[i] = 1; });
+      // 비는 실제 확률로 항목을 뽑아 떨어뜨린다: 대부분 얕은 곳에 떨어진다
+      var sum = bins.reduce(function (a, b) { return a + pe(b.p); }, 0); drops = [];
+      for (k = 0; k < 90; k++) { var u = rnd() * sum, j = 0; while (j < N - 1 && (u -= pe(bins[j].p)) > 0) j++; drops.push([j, k / 90, pe(bins[j].p)]); }
+      fx = S.still ? 0 : 1;
       upd();
     }
     function directed(n) {
       var un = bins.filter(function (b) { return !b.cov; }).sort(function (a, b) { return a.p - b.p; }).slice(0, n);
-      un.forEach(function (b) { b.cov = true; if (b.bug) b.found = true; eff += 30; push(); });
+      fresh = {}; drops = []; fx = S.still ? 0 : 1; un.forEach(function (b) { fresh[bins.indexOf(b)] = 1; });
+      un.forEach(function (b) { b.cov = true; b.dir = true; if (b.bug) b.found = true; eff += 30; push(); });
       if (!un.length) return;
       upd();
     }
-    var cv = SB.canvas("#cv-cov", function (ctx, w, h) {
-      var wide = w >= 560, gs, gx, gy, box;
-      if (wide) { gs = Math.min(h - 40, w * 0.36); gx = w - gs - 14; gy = 26; box = { x: 58, y: 16, w: gx - 58 - 28, h: h - 16 - 46 }; }
-      else { gs = Math.min(w - 28, 190); gx = (w - gs) / 2; gy = 22; box = { x: 50, y: gy + gs + 22, w: w - 50 - 14, h: h - (gy + gs + 22) - 46 }; }
-      var xmax = Math.max(500, eff * 1.08);
-      SB.chart(ctx, box, {
-        x: [0, xmax], y: [0, 100], xLabel: "투입 노력 (테스트 단위)", yLabel: wide ? "커버리지 · 찾은 버그 (%)" : "%",
-        xFmt: function (v) { return v >= 1000 ? (v / 1000) + "k" : String(v); },
-        series: [{ data: hist.map(function (q) { return [q[0], q[1]]; }), color: P.ok, width: 2.4 }, { data: hist.map(function (q) { return [q[0], q[2]]; }), color: P.bad, width: 2, dash: [5, 4] }],
-      });
-      ctx.font = SB.font(11, false, 700); ctx.textAlign = "left"; ctx.textBaseline = "middle";
-      ctx.fillStyle = P.ok; ctx.fillRect(box.x + 8, box.y + 10, 14, 3); ctx.fillText("커버리지", box.x + 26, box.y + 12);
-      ctx.fillStyle = P.bad; ctx.fillRect(box.x + 92, box.y + 10, 14, 3); ctx.fillText("찾은 버그", box.x + 110, box.y + 12);
-      // grid
-      var c = gs / 16;
-      ctx.fillStyle = P.dim; ctx.font = SB.font(11, false, 700); ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("커버리지 항목 256개", gx, gy - 4);
+    /* 장면: 항목 256개를 '한 번에 걸릴 확률'의 깊이에 놓은 단면. 랜덤 테스트는 위에서 떨어지는 비, 방향성 테스트는 한 점을 파는 시추공 */
+    var S = SimKit, fx = 0, drops = [], fresh = {};
+    var DEP = function (p) { return Math.pow(Math.max(0, -Math.log10(p)), 0.72); }, DMIN = DEP(0.6), DMAX = DEP(8e-7);
+    function sea(ctx, x, y, w, h) {
+      var dk = S.isDark(), top = y + 30, bot = y + h - 8, lx = x + 62, rx = x + w - 12, Y = function (p) { return top + (DEP(p) - DMIN) / (DMAX - DMIN) * (bot - top); };
+      var g = ctx.createLinearGradient(0, top, 0, bot), c0 = dk ? "#16324a" : "#dcecf7", c1 = dk ? "#0a1120" : "#8fa6c4";
+      g.addColorStop(0, c0); g.addColorStop(1, c1); S.rrect(ctx, x, y, w, h, 10); ctx.fillStyle = dk ? "#0f1a2b" : "#f3f8fc"; ctx.fill();
+      ctx.save(); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(x, top - 4, w, h);
+      // 랜덤 테스트가 닿는 깊이: 이만큼 돌리면 이 확률의 항목이 한 번쯤(63%) 걸린다
+      var yR = nRand ? S.clamp(Y(1 / nRand), top, bot) : top;
+      if (nRand) { var gl = ctx.createLinearGradient(0, top, 0, yR); gl.addColorStop(0, S.alpha(P.ok, 0.30)); gl.addColorStop(1, S.alpha(P.ok, 0.06)); ctx.fillStyle = gl; ctx.fillRect(x, top - 4, w, yR - top + 4); }
+      ctx.restore();
+      [0.1, 0.01, 1e-3, 1e-4, 1e-5, 1e-6].forEach(function (p, i) { var yy = Y(p); ctx.strokeStyle = S.alpha(dk ? "#ffffff" : "#1f3350", 0.12); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(lx - 6, yy); ctx.lineTo(rx, yy); ctx.stroke(); S.text(ctx, "1/10" + (i ? "^" + (i + 1) : ""), lx - 10, yy, { size: 11, color: dk ? "#b9c8e0" : "#2c3f5c", align: "right", baseline: "middle" }); });
+      S.text(ctx, "확률", lx - 10, y + 16, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle" });
+      var X = function (i) { return lx + 8 + ((i * 0.618034 + 0.13) % 1) * (rx - lx - 16); }, r = w < 420 ? 4 : 4.8;
+      // 방향성 테스트의 시추공
+      bins.forEach(function (b, i) { if (!b.dir) return; ctx.strokeStyle = S.alpha(P.warn, 0.75); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(i), top - 4); ctx.lineTo(X(i), Y(pe(b.p))); ctx.stroke(); });
+      // 랜덤 테스트의 비
+      drops.forEach(function (d) { var u = S.clamp((1 - fx) * 1.9 - d[1] * 0.9, 0, 1); if (u <= 0 || u >= 1) return; var yy = top + 10 + (Y(d[2]) - top - 10) * u; ctx.strokeStyle = S.alpha(P.accent2, 0.7); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(X(d[0]), yy - 12); ctx.lineTo(X(d[0]), yy); ctx.stroke(); });
       bins.forEach(function (b, i) {
-        var x = gx + (i % 16) * c, y = gy + Math.floor(i / 16) * c, rar = Math.min(1, -Math.log10(b.p) / 6);
-        ctx.fillStyle = b.cov ? SOC.alpha(P.ok, 0.35 + 0.5 * rar) : SOC.alpha(P.text, 0.06 + 0.55 * rar);
-        ctx.fillRect(x + 0.5, y + 0.5, c - 1, c - 1);
-        if (b.found) { ctx.strokeStyle = P.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + c * 0.2, y + c * 0.2); ctx.lineTo(x + c * 0.8, y + c * 0.8); ctx.moveTo(x + c * 0.8, y + c * 0.2); ctx.lineTo(x + c * 0.2, y + c * 0.8); ctx.stroke(); }
+        var bx = X(i), by = Y(pe(b.p));
+        if (b.found) { if (fresh[i] && fx > 0) S.glow(ctx, bx, by, 26, P.bad, fx); S.ball(ctx, bx, by, r + 2, P.bad); ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(bx - 2.6, by - 2.6); ctx.lineTo(bx + 2.6, by + 2.6); ctx.moveTo(bx + 2.6, by - 2.6); ctx.lineTo(bx - 2.6, by + 2.6); ctx.stroke(); }
+        else if (b.cov) { if (fresh[i] && fx > 0) S.glow(ctx, bx, by, 18, P.ok, fx); S.ball(ctx, bx, by, r, P.ok); }
+        else { ctx.beginPath(); ctx.arc(bx, by, r - 0.6, 0, Math.PI * 2); ctx.fillStyle = dk ? "rgba(150,170,205,.22)" : "rgba(255,255,255,.75)"; ctx.fill(); ctx.strokeStyle = dk ? "#8296b8" : "#51657f"; ctx.lineWidth = 1.2; ctx.stroke(); }
       });
-    }, { aspect: 0.45, minHeight: 420, maxHeight: 440 });
+      if (nRand && yR < bot - 6) { ctx.strokeStyle = P.ok; ctx.lineWidth = 1.6; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(lx - 6, yR); ctx.lineTo(rx, yR); ctx.stroke(); ctx.setLineDash([]); S.badge(ctx, "랜덤 " + nRand.toLocaleString("en-US") + "개면 닿는 깊이", rx - 2, yR + 13, { align: "right", bg: P.bg, fg: P.ok, border: P.ok, r: 5 }); }
+      // 범례
+      var kx = lx + 2, ky = y + 16; [["실행됨", P.ok], ["찾은 버그", P.bad], ["아직 구멍", null]].forEach(function (k) { if (k[1]) S.ball(ctx, kx + 4, ky, 4.5, k[1]); else { ctx.beginPath(); ctx.arc(kx + 4, ky, 4, 0, 7); ctx.strokeStyle = P.dim; ctx.lineWidth = 1.2; ctx.stroke(); } kx += 13 + S.text(ctx, k[0], kx + 13, ky, { size: 11.5, weight: 600, color: P.text, align: "left", baseline: "middle" }) + 12; });
+    }
+    var cv = SB.canvas("#cv-cov", function (ctx, w, h) {
+      if (!hist.length) return;
+      var wide = w >= 560, sw = wide ? Math.round(w * 0.56) : w - 16, sh = wide ? h - 16 : 330;
+      sea(ctx, 8, 8, sw, sh);
+      var box = wide ? { x: sw + 62, y: 22, w: w - sw - 62 - 16, h: h - 22 - 46 } : { x: 46, y: sh + 26, w: w - 46 - 14, h: h - sh - 26 - 46 };
+      var xmax = Math.max(500, eff * 1.08), last = hist[hist.length - 1];
+      SB.chart(ctx, box, {
+        x: [0, xmax], y: [0, 100], xLabel: "투입 노력 (테스트 단위)", yLabel: "%", xTicks: 4, legend: { pos: "tl" },
+        xFmt: function (v) { return v >= 1000 ? (v / 1000) + "k" : String(v); },
+        series: [{ data: hist.map(function (q) { return [q[0], q[1]]; }), color: P.ok, width: 2.6, fill: true, label: "커버리지" }, { data: hist.map(function (q) { return [q[0], q[2]]; }), color: P.bad, width: 2, dash: [5, 4], label: "찾은 버그" }],
+        points: [{ x: last[0], y: last[1], color: P.ok, r: 5 }, { x: last[0], y: last[2], color: P.bad, r: 5 }],
+      });
+    }, { height: function (w) { return w < 560 ? 580 : 440; } });
+    SB.loop(cv.canvas, function (dt) { if (fx > 0) { fx = Math.max(0, fx - dt / 1.6); cv.redraw(); } });
     function upd() {
       var s = stats();
       SB.stat("cg-cov", (s.c / N * 100).toFixed(1) + "<small>%</small>");
@@ -824,7 +850,7 @@
     document.getElementById("cv-dir").onclick = function () { directed(5); };
     document.getElementById("cv-reset").onclick = function () { init(); upd(); };
     SB.range("cv-b", function (v) { return Math.round(v * 100) + "%"; }, function (v) { bias = v; if (v > paid) { eff += 400 * (v - paid); paid = v; push(); } upd(); });
-    init(); upd();
+    init(); run(300);   // 첫 화면: 랜덤 테스트 300개를 돌린 상태
   })();
 
   /* ---------------------------------------------------------------- 6. 버그 비용 */

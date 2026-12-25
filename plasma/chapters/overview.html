@@ -333,7 +333,7 @@
         <div class="stat"><span class="k">평균 에너지 / eV_s</span><span class="v" id="cl-e">—</span></div>
         <div class="stat"><span class="k">평균 입사각</span><span class="v" id="cl-a">—</span></div>
       </div>
-      <div class="sim-note">왼쪽: 이온 에너지 분포(IEDF), 오른쪽: 입사각 분포(MC 2,000개). Tₑ = 3 eV로 두었다. 해볼 것: ① 10 mTorr, 200 V에서 무충돌 비율 약 90 %, 에너지 분포는 eV_s에 날카로운 봉우리. ② 300 mTorr 이상이면 대부분 충돌해 낮은 에너지 꼬리와 넓은 각도가 생긴다 — 고압 PECVD에서 이온이 "방향성 도구"가 아닌 이유다. ③ 밀도를 높이면 λ_D와 시스가 얇아져 같은 압력에서도 무충돌 비율이 오른다(고밀도 소스의 장점).</div>
+      <div class="sim-note">위 장면은 플라즈마 아래 시스와 식각 중인 홈이다(시스는 가로세로 같은 비율, 홈은 크게 확대). 선은 몬테카를로로 계산한 이온 길 30개로, 주황은 무충돌, 노랑은 도중에 부딪친 이온이고 번쩍임이 충돌 자리다. 홈에 들어간 이온은 마지막 각도로 곧장 날아 바닥(주황 빛)이나 옆벽(빨간 점)에 닿는다. 아래 왼쪽: 이온 에너지 분포(IEDF), 오른쪽: 입사각 부채(아래가 수직 입사, 넓이가 비율)(MC 2,000개). Tₑ = 3 eV로 두었다. 해볼 것: ① 10 mTorr, 200 V에서 무충돌 비율 약 90 %, 에너지 분포는 eV_s에 날카로운 봉우리. ② 300 mTorr 이상이면 대부분 충돌해 낮은 에너지 꼬리와 넓은 각도가 생기고 옆벽에 맞는 이온이 는다 — 고압 PECVD에서 이온이 "방향성 도구"가 아닌 이유다. ③ 밀도를 높이면 λ_D와 시스가 얇아져 같은 압력에서도 무충돌 비율이 오른다(고밀도 소스의 장점).</div>
     </div>
     <div class="callout tip"><strong>정리: 플라즈마 공정의 세 손잡이</strong>래디컬 플럭스(기체 종류·유량·해리, <a href="chemistry.html">13장</a>), 이온 플럭스(플라즈마 밀도, <a href="global.html">8장</a>), 이온 에너지(시스 전압·바이어스, <a href="sheath.html">7장</a>). 좋은 플라즈마 장비는 이 셋을 <b>따로</b> 돌릴 수 있게 만든다. ICP의 코일 전력과 정전척 바이어스, CCP의 이중 주파수(<a href="ccp.html">9장</a>)가 그 설계다.</div>
   </section>
@@ -1032,56 +1032,98 @@ var OV = (function () {
 
 /* ---------- 5. 시스 이온 몬테카를로 ---------- */
 (function () {
-  var TE = 3, TI = 0.026;
+  var S = SimKit, TE = 3, TI = 0.026, AR = 5, NP = 30, rnd = S.rng(41);
+  function gauss() { return Math.sqrt(-2 * Math.log(Math.max(1e-12, rnd()))) * Math.cos(6.28318 * rnd()); }
   var gp = PB.range("cl-p", function (v) { var p = Math.pow(10, v); return (p < 10 ? p.toPrecision(2) : Math.round(p)) + " mTorr"; }, sched);
   var gv = PB.range("cl-v", function (v) { return v + " V"; }, sched);
   var gn = PB.range("cl-n", function (v) { return OV.sci(Math.pow(10, v - 6), 2) + " cm⁻³"; }, sched);
-  var res = null, pend = false;
+  var res = null, pend = false, tm = 1.5;
   function sched() { if (pend) return; pend = true; setTimeout(function () { pend = false; run(); cv.redraw(); }, 30); }
   function run() {
+    rnd = S.rng(41);
     var p = Math.pow(10, gp()), V = gv(), n = Math.pow(10, gn());
     var lD = OV.debye(TE, n), s = (Math.SQRT2 / 3) * lD * Math.pow(2 * V / TE, 0.75);
     var li = 1 / (3.2e19 * p * 1e-18), ratio = s / li;
     var N = ratio > 60 ? 600 : 2000;
     var step = Math.min(s / 200, li / 3);
-    var eH = new Float64Array(50), aH = new Float64Array(45), sumE = 0, sumA = 0, cnt = 0, nocol = 0;
+    var eH = new Float64Array(50), aH = new Float64Array(45), sumE = 0, sumA = 0, cnt = 0, nocol = 0, bot = 0, paths = [];
     for (var k = 0; k < N; k++) {
-      var y = 0, z = 0, vy = Math.sqrt(TI / 2) * PB.randn(), vz = Math.sqrt(TE / 2), col = 0;
+      var y = 0, z = 0, vy = Math.sqrt(TI / 2) * gauss(), vz = Math.sqrt(TE / 2), col = 0, rec = paths.length < NP ? { pts: [[0, 0]], hits: [] } : null, zl = 0, yl = 0;
       for (var it = 0; it < 30000; it++) {
         var sp = Math.hypot(vy, vz), dt = step / Math.max(sp, 0.3);
         var E = (4 / 3) * (V / s) * Math.cbrt(Math.max(z, 0) / s);
         vz += 0.5 * E * dt; y += vy * dt; z += vz * dt;
         if (z < 0) { z = 0; vz = Math.abs(vz); }
+        if (rec && Math.hypot(z - zl, y - yl) > s / 60) { rec.pts.push([y / s, Math.min(1, z / s)]); zl = z; yl = y; }
         if (z >= s) break;
-        if (Math.random() < Math.hypot(vy, vz) * dt / li) {
-          col++;
-          if (Math.random() < 0.5) { vy = Math.sqrt(TI / 2) * PB.randn(); vz = Math.sqrt(TI / 2) * PB.randn(); }
-          else { var sp2 = Math.hypot(vy, vz) * Math.SQRT1_2, ang = Math.random() * 2 * Math.PI; vy = sp2 * Math.cos(ang); vz = sp2 * Math.sin(ang); }
+        if (rnd() < Math.hypot(vy, vz) * dt / li) {
+          col++; if (rec) { rec.hits.push([y / s, z / s]); rec.pts.push([y / s, z / s]); }
+          if (rnd() < 0.5) { vy = Math.sqrt(TI / 2) * gauss(); vz = Math.sqrt(TI / 2) * gauss(); }
+          else { var sp2 = Math.hypot(vy, vz) * Math.SQRT1_2, ang = rnd() * 2 * Math.PI; vy = sp2 * Math.cos(ang); vz = sp2 * Math.sin(ang); }
         }
       }
       if (z < s) continue;
-      var En = vy * vy + vz * vz, an = Math.atan2(Math.abs(vy), Math.max(vz, 1e-9)) * 180 / Math.PI;
+      var En = vy * vy + vz * vz, sl = vy / Math.max(vz, 1e-9), an = Math.atan2(Math.abs(vy), Math.max(vz, 1e-9)) * 180 / Math.PI;
       eH[Math.min(49, Math.floor(En / (1.05 * (V + TE / 2)) * 50))]++; aH[Math.min(44, Math.floor(an / 2))]++;
       sumE += En; sumA += an; cnt++; if (!col) nocol++;
+      // 폭 1, 깊이 AR인 홈: 입구의 무작위 자리로 들어가 곧장 바닥에 닿는가
+      var u = rnd() + sl * AR; if (u > 0 && u < 1) bot++;
+      if (rec) { rec.pts.push([y / s, 1]); rec.E = En / V; rec.sl = sl; rec.x = rnd(); rec.ph = rnd(); rec.len = rec.pts.length; paths.push(rec); }
     }
-    res = { s: s, li: li, ratio: ratio, eH: eH, aH: aH, mE: cnt ? sumE / cnt / V : NaN, mA: cnt ? sumA / cnt : NaN, f: Math.exp(-ratio), fmc: cnt ? nocol / cnt : NaN, V: V, cnt: cnt };
+    res = { s: s, li: li, ratio: ratio, eH: eH, aH: aH, mE: cnt ? sumE / cnt / V : NaN, mA: cnt ? sumA / cnt : NaN, f: Math.exp(-ratio), fmc: cnt ? nocol / cnt : NaN, V: V, cnt: cnt, bot: cnt ? bot / cnt : 0, paths: paths };
     PB.stat("cl-s", OV.len(s));
     PB.stat("cl-li", OV.len(li));
     PB.stat("cl-f", Math.round(res.f * 100) + " % <small>MC " + Math.round(res.fmc * 100) + " %</small>");
     PB.stat("cl-e", isFinite(res.mE) ? res.mE.toFixed(2) : "—");
     PB.stat("cl-a", isFinite(res.mA) ? res.mA.toFixed(1) + "°" : "—");
   }
+  function scene(ctx, x0, y0, w, h) {
+    var nar = w < 440, top = y0 + 32, H = nar ? 128 : 150, zs = top + H, pit = nar ? 34 : 40, ow = 15, dep = ow * AR, mk = 9, np = Math.floor((w - 10) / pit), ox = x0 + (w - np * pit) / 2, i, heat = function (e) { return "rgb(" + S.cmap("inferno", 0.35 + 0.6 * S.clamp(e, 0, 1)) + ")"; };
+    S.stage(ctx, x0, y0, w, h, "vacuum");
+    ctx.save(); S.rrect(ctx, x0, y0, w, h, 10); ctx.clip();
+    var g = ctx.createLinearGradient(0, y0, 0, top + 26); g.addColorStop(0, "rgba(176,112,255,.6)"); g.addColorStop(1, "rgba(176,112,255,0)"); ctx.fillStyle = g; ctx.fillRect(x0, y0, w, top + 26 - y0);
+    // 기체 원자: 수 ∝ log 압력
+    var r2 = S.rng(9), na = Math.round(14 + 62 * gp()); for (i = 0; i < na; i++) { ctx.fillStyle = "rgba(170,185,215,.3)"; ctx.beginPath(); ctx.arc(x0 + 6 + r2() * (w - 12), top + 4 + r2() * (H - 14), 1.7, 0, 6.283); ctx.fill(); }
+    // 마스크를 얹은 홈 배열
+    S.block(ctx, x0 - 2, zs, w + 4, y0 + h - zs + 4, "si", { edge: false }); S.block(ctx, x0 - 2, zs, w + 4, mk, "resist", { edge: false });
+    ctx.fillStyle = "#070c17"; for (i = 0; i < np; i++) ctx.fillRect(ox + i * pit + (pit - ow) / 2, zs - 1, ow, dep + 1);
+    res.paths.forEach(function (q) {
+      var last = q.pts[q.pts.length - 1], sc = H, wm = np * pit, sx = ox + q.x * wm, col = heat(q.E), P = [], k;
+      for (k = 0; k < q.pts.length; k++) P.push([sx + q.pts[k][0] * sc, top + q.pts[k][1] * sc]);
+      // 시스를 지난 뒤: 홈이면 안으로, 마스크면 거기서 끝
+      var X = sx + last[0] * sc, wx = ((X - ox) % pit + pit) % pit, inn = wx > (pit - ow) / 2 && wx < (pit + ow) / 2, end = [X, zs], wall = false;
+      if (inn) { var rx = wx - (pit - ow) / 2, d = dep; if (q.sl > 1e-6) d = Math.min(d, (ow - rx) / q.sl); else if (q.sl < -1e-6) d = Math.min(d, rx / -q.sl); wall = d < dep - 0.5; end = [X + q.sl * d, zs + d]; P.push(end); }
+      ctx.strokeStyle = S.alpha(q.hits.length ? "#ffd65a" : "#ff965a", 0.42); ctx.lineWidth = 1.2; ctx.beginPath(); P.forEach(function (pt, m) { m ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]); }); ctx.stroke();
+      q.hits.slice(0, 14).forEach(function (c) { S.glow(ctx, sx + c[0] * sc, top + c[1] * sc, 6, "#ffe08a", 0.75); });
+      if (inn) { S.glow(ctx, end[0], end[1], 5 + 11 * Math.sqrt(q.E), wall ? "#ff5a5a" : "#ffb066", 0.85); if (wall) { ctx.fillStyle = "#ff7a7a"; ctx.beginPath(); ctx.arc(end[0], end[1], 2.4, 0, 7); ctx.fill(); } }
+      var u = (tm * 0.35 + q.ph) % 1.15; if (u < 1) { var f = Math.pow(u, 0.6) * (P.length - 1), a = Math.floor(f), b = Math.min(P.length - 1, a + 1), t = f - a; S.ball(ctx, S.lerp(P[a][0], P[b][0], t), S.lerp(P[a][1], P[b][1], t), 3, col); }
+    });
+    ctx.restore();
+    S.caption(ctx, nar ? "플라즈마 → 시스 → 홈" : "플라즈마 → 시스 → 홈(깊이/폭 5)", x0 + 12, y0 + 8, { color: "#f0e4ff" });
+    S.text(ctx, "홈 바닥에 닿음 " + Math.round(res.bot * 100) + " %", x0 + w - 12, y0 + 8, { size: 11.5, weight: 700, color: res.bot > 0.8 ? "#5fd08c" : res.bot > 0.4 ? "#ffc14d" : "#ff8a7a", align: "right", baseline: "top" });
+    S.text(ctx, "시스 " + OV.len(res.s) + " · λ_i " + OV.len(res.li), x0 + 12, zs - 8, { size: 11, weight: 650, color: "#c5d1ea", align: "left", baseline: "bottom", halo: "#0b1222" });
+  }
+  // 입사각 부채: 아래가 수직 입사, 반지름 ∝ √비율
+  function fan(ctx, cx, cy, R, P) {
+    var mx = Math.max.apply(null, res.aH) || 1, j, s; ctx.save();
+    ctx.strokeStyle = P.grid; ctx.lineWidth = 1; [0.5, 1].forEach(function (f) { ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI); ctx.stroke(); });
+    [0, 30, 60, 90].forEach(function (d) { [-1, 1].forEach(function (g) { var a = Math.PI / 2 - g * d * Math.PI / 180; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + R * Math.cos(a), cy + R * Math.sin(a)); ctx.stroke(); }); });
+    for (j = 0; j < 45; j++) for (s = -1; s <= 1; s += 2) { var a0 = Math.PI / 2 - s * j * 2 * Math.PI / 180, a1 = Math.PI / 2 - s * (j + 1) * 2 * Math.PI / 180, L = R * Math.sqrt(res.aH[j] / mx); if (L < 0.5) continue; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, L, Math.min(a0, a1), Math.max(a0, a1)); ctx.closePath(); ctx.fillStyle = S.alpha(P.accent, 0.55); ctx.fill(); }
+    [["0°", 0], ["30°", 30], ["60°", 60]].forEach(function (q) { var a = Math.PI / 2 - q[1] * Math.PI / 180; S.text(ctx, q[0], cx + (R + 12) * Math.cos(a), cy + (R + 11) * Math.sin(a), { size: 11, color: P.dim, align: "center", baseline: "middle" }); });
+    ctx.restore();
+    S.text(ctx, "입사각 분포", cx, cy - 9, { size: 11.5, weight: 650, color: P.dim, align: "center", baseline: "bottom" });
+  }
   var cv = PB.canvas(document.getElementById("cl-cv"), function (ctx, w, h) {
     if (!res) return;
-    var P = PB.palette(), half = Math.floor(w / 2);
-    var me = Math.max.apply(null, res.eH) || 1, ma = Math.max.apply(null, res.aH) || 1;
-    var de = [], da = [];
-    for (var i = 0; i < 50; i++) { var e = (i + 0.5) / 50 * 1.05 * (1 + 1.5 / res.V); de.push([e, res.eH[i] / me]); }
-    for (var j = 0; j < 45; j++) da.push([j * 2 + 1, res.aH[j] / ma]);
-    PB.chart(ctx, { x: 46, y: 12, w: half - 60, h: h - 56 }, { x: [0, 1.1], y: [0, 1.05], xLabel: "이온 에너지 / eV_s", yLabel: "IEDF (상대)", series: [{ data: de, color: P.ion, width: 2, fill: "rgba(128,128,128,0.15)" }], vlines: [{ x: 1, color: P.dim }] });
-    PB.chart(ctx, { x: half + 40, y: 12, w: w - half - 54, h: h - 56 }, { x: [0, 90], y: [0, 1.05], xLabel: "입사각 (°)", series: [{ data: da, color: P.accent, width: 2, fill: "rgba(128,128,128,0.15)" }] });
-  }, { aspect: 0.48, maxHeight: 320, minHeight: 220 });
-  run(); cv.redraw();
+    var P = PB.palette(), nar = w < 460, sh = nar ? 262 : 280, by = sh + 38, de = [];
+    scene(ctx, 8, 8, w - 16, sh);
+    for (var i = 0; i < 50; i++) { var e = (i + 0.5) / 50 * 1.05 * (1 + 1.5 / res.V); de.push([e, res.eH[i] / Math.max(1, res.cnt) * 100]); }
+    var mx = Math.max.apply(null, de.map(function (q) { return q[1]; })) || 1, bh = nar ? 130 : h - by - 46;
+    PB.chart(ctx, { x: 52, y: by, w: nar ? w - 68 : w * 0.6 - 60, h: bh }, { x: [0, 1.1], y: [0, mx * 1.1], yTicks: 4, xLabel: "이온 에너지 / eV_s", yLabel: "이온 비율 (%)", vlines: [{ x: 1, color: P.dim }],
+      after: function (c, m) { var bw = m.X(de[1][0]) - m.X(de[0][0]); de.forEach(function (q) { var t = m.Y(q[1]); c.fillStyle = S.alpha(P.ion, 0.8); c.fillRect(m.X(q[0]) - bw / 2, t, Math.max(1, bw - 1), m.box.y + m.box.h - t); }); } });
+    var R = nar ? 110 : Math.min(h - by - 22, w * 0.2 - 16); fan(ctx, nar ? w / 2 : w * 0.8 + 6, nar ? by + bh + 78 : by + 4, R, P);
+  }, { height: function (w) { return w < 460 ? 640 : 480; } });
+  run(); cv.redraw(); S.animate(cv, function (dt) { tm += dt; });
 })();
 
 /* ---------- 6. 장비 블록 다이어그램 ---------- */

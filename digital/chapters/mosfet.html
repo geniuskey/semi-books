@@ -167,7 +167,7 @@
         <div class="stat"><span class="k">누설 전력 (트랜지스터 10억 개)</span><span class="v" id="vt-pl">—</span></div>
         <div class="stat"><span class="k">스위칭 에너지 (CV², 상대)</span><span class="v" id="vt-e">—</span></div>
       </div>
-      <div class="sim-note">왼쪽: 로그 축 전달 특성. 진한 곡선이 현재 설정, 흐린 곡선이 기준(SVT, 0.75 V)이다. 오른쪽: 문턱 전압을 0.15~0.45 V로 훑을 때 (누설 전력, FO4 지연)이 그리는 트레이드오프 곡선. 현재 V<sub>DD</sub>에서의 곡선(파랑)과 기준 V<sub>DD</sub>=0.75 V 곡선(흐림)을 함께 그렸다. FO4는 기준 공정 7.5 ps를 C·V<sub>DD</sub>/I<sub>on</sub> 비율로 늘이고 줄인 1차 추정이고, 누설 전력은 단위 트랜지스터 10억 개 중 절반이 꺼져 있다고 보고 ½·N·I<sub>off</sub>·V<sub>DD</sub>로 셈한 값이다(25 °C). 실제 칩은 온도가 높아 누설이 몇 배 더 크다.</div>
+      <div class="sim-note">위 그림은 전자가 소스에서 드레인으로 가며 만나는 에너지 언덕이다. 꺼졌을 때는 V<sub>t</sub> 높이의 언덕이 막고, 열로 그보다 높이 튀어 오른 전자(빨강)만 새어 나간다. 소스 위의 전자 더미는 로그 눈금이라, 한 줄 위로 갈 때마다 실제 수는 몇 분의 1로 준다. 켜면 언덕이 소스보다 V<sub>DD</sub> − V<sub>t</sub>만큼 낮아져 채널에 전자(초록)가 찬다. 언덕을 낮추면 채널이 깊어져 인버터 줄을 빨리 지나지만, 새는 전자도 자릿수로 는다. 아래 왼쪽: 로그 축 전달 특성. 진한 곡선이 현재 설정, 흐린 곡선이 기준(SVT, 0.75 V)이다. 아래 오른쪽: 문턱 전압을 0.15~0.45 V로 훑을 때 (누설 전력, FO4 지연)이 그리는 트레이드오프 곡선. 현재 V<sub>DD</sub>에서의 곡선(파랑)과 기준 V<sub>DD</sub>=0.75 V 곡선(흐림)을 함께 그렸다. FO4는 기준 공정 7.5 ps를 C·V<sub>DD</sub>/I<sub>on</sub> 비율로 늘이고 줄인 1차 추정이고, 누설 전력은 단위 트랜지스터 10억 개 중 절반이 꺼져 있다고 보고 ½·N·I<sub>off</sub>·V<sub>DD</sub>로 셈한 값이다(25 °C). 실제 칩은 온도가 높아 누설이 몇 배 더 크다.</div>
     </div>
     <p>오른쪽 곡선의 모양이 이 장에서 가장 중요한 그림 중 하나다. 곡선 위 어디에 설 것인지가 설계 결정이다. 그래서 공정은 같은 칩 안에서 쓸 수 있도록 문턱 전압이 다른 트랜지스터 여러 벌(ULVT·LVT·SVT·HVT)을 제공한다. 타이밍이 빠듯한 임계 경로에는 LVT를, 나머지 대부분의 셀에는 HVT를 써서 누설을 줄이는 <b>다중 문턱 전압</b><span class="en">(Multi-Vt)</span> 설계가 표준이다(<a href="power.html">15장</a>).</p>
     <div class="callout warn"><strong>왜 전압을 더 낮추지 못하는가</strong><p>1970~2000년대에는 트랜지스터를 줄일 때마다 \(V_{DD}\)와 \(V_t\)를 함께 낮춰 전력 밀도를 일정하게 유지했다(데나드 스케일링). 그런데 \(S\)는 60 mV/dec 아래로 줄지 않으므로, \(V_t\)를 낮추면 누설이 기하급수로 커진다. 2005년 무렵 누설 전력이 전체 전력의 수십 %에 이르자 \(V_t\)는 0.3 V 근처에서, \(V_{DD}\)는 0.7~1.0 V 근처에서 멈췄다. 클럭 주파수가 4 GHz 언저리에서 정체하고 업계가 멀티코어로 방향을 튼 근본 이유가 이 60 mV/dec다.</p></div>
@@ -790,11 +790,58 @@
     function fo4(v, d) { return TK.fo4 * (d / ion(v, d)) / (0.75 / I0); }
     function pleak(v, d) { return 0.5 * NTR * ioff(v, d) * d; }
     var flav = SB.seg("vt-flav", function (v) { setRange(gvt, Number(v)); });
+    /* 장면: 게이트가 다루는 에너지 장벽. 꺼짐에서는 V_t 높이의 장벽을 열로 넘는 전자가 누설, 켜짐에서는 장벽이 꺼지며 V_DD − V_t 깊이의 채널이 찬다 */
+    var S = SimKit, play = { t: 40, hold: 0, u: 0.3 }, NST = 8;
+    var SS = 0.05 / Math.log10(ioff(0.25, 0.75) / ioff(0.30, 0.75));   // V/dec, 모델에서 읽은 값
+    function lane(ctx, x, y, w, n, col, label, val, hot) {
+      S.text(ctx, label, x, y - 21, { size: 11.5, weight: 700, color: col, baseline: "middle" }); S.text(ctx, val, x + w, y - 21, { size: 11.5, weight: 700, color: col, align: "right", baseline: "middle" });
+      var p = w / NST; for (var i = 0; i < NST; i++) {
+        var x0 = x + i * p, f = S.clamp(n - i, 0, 1), tw = Math.min(18, p * 0.5);
+        ctx.lineWidth = 2.5; ctx.strokeStyle = P.border; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + p, y); ctx.stroke();
+        if (f > 0) { ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + p * f, y); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(x0 + 5, y - 9); ctx.lineTo(x0 + 5 + tw, y); ctx.lineTo(x0 + 5, y + 9); ctx.closePath(); ctx.fillStyle = f > 0.5 ? S.mix(P.bg || "#ffffff", col, 0.45) : (P.bg || (SB.isDark() ? "#0f1420" : "#ffffff")); ctx.fill(); ctx.strokeStyle = f > 0.5 ? col : P.faint; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+      if (n > 0) S.ball(ctx, x + Math.min(NST, n) * p, y, 5, col, { glow: 0.5 });
+    }
+    function barrier(ctx, x, y, w, h, on) {
+      var nar = w < 220, k = (h - 40) / 1.42, y0 = y + 28 + 0.45 * k, Y = function (e) { return y0 - e * k; }, top = on ? vt - vdd : vt, xs = x + w * 0.34, xd = x + w * 0.7, sl = w * 0.035, base = y + h;
+      S.text(ctx, on ? "켜짐: V_{GS} = V_{DD}" : "꺼짐: V_{GS} = 0", x, y + 8, { size: 12, weight: 700, color: on ? P.ok : P.bad, baseline: "middle" });
+      // 전자가 있을 수 있는 가장 낮은 에너지: 소스 → 장벽 → 드레인
+      var path = function () { ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(xs, y0); ctx.bezierCurveTo(xs + sl, y0, xs + sl * 0.4, Y(top), xs + sl * 1.6, Y(top)); ctx.lineTo(xd - sl, Y(top)); ctx.bezierCurveTo(xd + sl, Y(top), xd, Y(-vdd), xd + sl * 2.4, Y(-vdd)); ctx.lineTo(x + w, Y(-vdd)); };
+      ctx.save(); path(); ctx.lineTo(x + w, base); ctx.lineTo(x, base); ctx.closePath(); var g = ctx.createLinearGradient(0, y, 0, base); g.addColorStop(0, S.alpha(P.nmos, 0.34)); g.addColorStop(1, S.alpha(P.nmos, 0.1)); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+      path(); ctx.strokeStyle = P.nmos; ctx.lineWidth = 2.4; ctx.stroke();
+      // 소스 전자의 에너지 분포: SS만큼 올라갈 때마다 10분의 1 (가로 길이는 로그)
+      var row = 7, dec = 6.6, R = 3; for (var yy = y0 - 5; yy > y + 20; yy -= row) { var e = (y0 - yy) / k, l = 1 - e / SS / dec; if (l <= 0) break; var hi = !on && e > vt, n = Math.max(1, Math.round((w * 0.3 / 8) * l)); for (var i = 0; i < n; i++) S.ball(ctx, xs - 6 - i * 8, yy, R, hi ? P.bad : P.accent); }
+      if (on) {   // 채널에 찬 전자: 깊이 V_DD − V_t
+        ctx.save(); ctx.beginPath(); ctx.rect(xs + sl * 1.3, y0, x + w - xs, base - y0); ctx.clip(); var depth = Y(top) - y0, rows = Math.floor(depth / 9), np = Math.floor((xd - xs) / 10);
+        for (var r = 0; r < rows; r++) for (var c = 0; c < np; c++) S.ball(ctx, xs + sl * 1.6 + ((c / np + play.u * 1.0 + (r % 2) * 0.05) % 1) * (xd - xs - sl * 2.2), Y(top) - 6 - r * 9, 3, P.ok);
+        for (var q = 0; q < rows; q++) { var uu = (q / Math.max(1, rows) + play.u) % 1; S.ball(ctx, xd + sl * 2.6 + uu * (x + w - xd - sl * 3), Y(-vdd) - 6 - (q % 3) * 7, 3, P.ok); }
+        ctx.restore();
+        S.arrow(ctx, xs + (xd - xs) * 0.5, y0 - 2, xs + (xd - xs) * 0.5, Y(top) + 0, { color: P.text, width: 1.6, head: 6, both: true });
+        S.text(ctx, "V_{DD} − V_t = " + (vdd - vt).toFixed(2) + " V", xs + 4, y0 - 15, { size: nar ? 11 : 12, weight: 700, color: P.text, align: "left", baseline: "middle", halo: true });
+      } else {
+        S.arrow(ctx, xs + (xd - xs) * 0.55, y0, xs + (xd - xs) * 0.55, Y(top), { color: P.text, width: 1.6, head: 6, both: true });
+        S.text(ctx, "V_t " + vt.toFixed(3) + " V", xs + (xd - xs) * 0.55, y0 + 14, { size: nar ? 11 : 12, weight: 700, color: P.text, align: "center", baseline: "middle", halo: true });
+        // 넘어간 전자: 자릿수 하나에 두 개씩
+        var m = Math.max(1, Math.round(2 * (Math.log10(ioff(vt, vdd)) - Math.log10(ioff(0.45, 0.45))))); for (var j = 0; j < m; j++) { var u = (j / m + play.u) % 1, bx = xs + sl + u * (x + w - xs - sl), t2 = S.clamp((bx - xd + sl) / (sl * 3), 0, 1); S.ball(ctx, bx, S.lerp(Y(vt) - 6, Y(-vdd) - 6, t2 * t2 * (3 - 2 * t2)), R, P.bad); }
+      }
+      S.text(ctx, "소스", x + 4, base - 9, { size: 11, weight: 600, color: P.dim, baseline: "middle" }); S.text(ctx, "채널", (xs + xd) / 2, base - 9, { size: 11, weight: 600, color: P.dim, align: "center", baseline: "middle" }); S.text(ctx, "드레인", x + w - 2, base - 9, { size: 11, weight: 600, color: P.dim, align: "right", baseline: "middle" });
+    }
+    function race(ctx, x, y, w) {
+      var f = fo4(vt, vdd) * 1e12, f0 = fo4(0.30, 0.75) * 1e12;
+      lane(ctx, x, y + 34, w - 8, play.t / f0, P.dim, "기준 (SVT, 0.75 V)", f0.toFixed(1) + " ps/단"); lane(ctx, x, y + 88, w - 8, play.t / f, P.accent, "지금 설정", f.toFixed(1) + " ps/단");
+      S.text(ctx, "출발 " + play.t.toFixed(0) + " ps 뒤: " + Math.min(NST, play.t / f).toFixed(1) + "단 통과", x, y + 114, { size: 11.5, color: P.text, baseline: "middle" });
+      // 쉬는 칩의 누설: 밝기는 로그
+      var p = pleak(vt, vdd), p0 = pleak(0.30, 0.75), b = S.clamp((Math.log10(p) + 3) / 4.5, 0, 1), cy = y + 164; S.glow(ctx, x + 26, cy, 16 + 34 * b, "#f97316", 0.15 + 0.85 * b); S.block(ctx, x + 8, cy - 18, 36, 36, "si", { r: 3 }); ctx.fillStyle = S.alpha("#f97316", b * 0.85); ctx.fillRect(x + 13, cy - 13, 26, 26);
+      S.text(ctx, "쉬는 동안에도 새는 전력", x + 62, cy - 9, { size: 11.5, color: P.dim, baseline: "middle" }); S.text(ctx, SB.si(p, "W", 3) + " (기준의 " + (p / p0 >= 10 ? (p / p0).toFixed(0) : (p / p0).toPrecision(2)) + "배)", x + 62, cy + 10, { size: 13, weight: 700, color: "#ea580c", baseline: "middle" });
+    }
     var cv = SB.canvas("#cv-vt", function (ctx, w, h) {
       pal();
-      var narrow = w < 600;
-      var L = narrow ? { x: 0, y: 0, w: w, h: h / 2 } : { x: 0, y: 0, w: w / 2, h: h };
-      var R = narrow ? { x: 0, y: h / 2, w: w, h: h / 2 } : { x: w / 2, y: 0, w: w / 2, h: h };
+      var narrow = w < 600, sh = narrow ? 416 : 236, pw = narrow ? (w - 34) / 2 : (w - 80) * 0.32;
+      barrier(ctx, 12, 8, pw, 208, false); barrier(ctx, narrow ? 22 + pw : 36 + pw, 8, pw, 208, true);
+      if (narrow) race(ctx, 14, 222, w - 28); else race(ctx, 64 + 2 * pw, 10, w - 78 - 2 * pw);
+      var L = narrow ? { x: 0, y: sh, w: w, h: (h - sh) / 2 } : { x: 0, y: sh, w: w / 2, h: h - sh };
+      var R = narrow ? { x: 0, y: sh + (h - sh) / 2, w: w, h: (h - sh) / 2 } : { x: w / 2, y: sh, w: w / 2, h: h - sh };
       var bl = chartBox(L.x, L.y + 14, L.w, L.h - 14), br = chartBox(R.x + 6, R.y + 14, R.w - 6, R.h - 14);
       var cur = [], ref = [];
       for (var g = 0; g <= 0.9 + 1e-9; g += 0.005) { if (g <= vdd + 1e-9) cur.push([g, DG.ids({ vgs: g, vds: vdd, vt: vt })]); if (g <= 0.75 + 1e-9) ref.push([g, DG.ids({ vgs: g, vds: 0.75, vt: 0.30 })]); }
@@ -817,7 +864,11 @@
         points: flavPts,
       });
       T(ctx, "FO4 지연 (ps) ↔ 누설", br.x, R.y + 10, { size: 11.5, color: P.dim, weight: 700 });
-    }, aopt("#cv-vt", 0.46, 1.25, 600, { minHeight: 300, maxHeight: 640 }));
+    }, { height: function (w) { return w < 600 ? 860 : 520; } });
+    S.animate(cv, function (dt) {
+      play.u = (play.u + dt * 0.35) % 1; if (play.hold > 0) { play.hold -= dt; if (play.hold <= 0) play.t = 0; return; }
+      play.t += dt * 16; var lim = NST * 1e12 * Math.min(fo4(vt, vdd), fo4(0.30, 0.75)); if (play.t >= lim) { play.t = lim; play.hold = 1.6; }   // 화면 1초 = 16 ps
+    });
     function upd() {
       SB.stat("vt-on", htm(ion(vt, vdd), "A"));
       SB.stat("vt-off", htm(ioff(vt, vdd), "A"));
